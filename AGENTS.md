@@ -75,7 +75,8 @@ Headless run (no TTY) logs to stderr.
   non-zero RCODE (§18.11), both `Event::is_ignored`, stop at ingest but
   stay in the packet log, and are dropped before the analyzer (#435);
   non-zero-OPCODE ones are also counted in diagnostics.
-  Out-of-scope records, known answers and questions go to `sightings`
+  Out-of-scope records, known answers and questions, and in-scope
+  questions no row owns (#429), go to `sightings`
   (never rows, never query drivers; capped, expired by TTL/time), with
   owners resolved at analysis time: instance names to their service,
   hostnames once to the host (`anomalies::host_id`), shown in every
