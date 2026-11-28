@@ -164,8 +164,10 @@ impl App {
             ),
         );
         for entry in &self.enum_entries {
-            let live_answers = entry
-                .answers
+            // The row's PTRs are the cache's, filed under the
+            // enumeration name (#462).
+            let answers = self.records.ptrs_of_type(&entry.name);
+            let live_answers = answers
                 .iter()
                 .filter(|r| r.ttl > 0 && r.received_at.elapsed().as_secs() as u32 <= r.ttl)
                 .count();
@@ -182,7 +184,7 @@ impl App {
                     "{} Q current ({} queriers) · {} answers ({} live)",
                     entry.questions.len(),
                     eq.len(),
-                    entry.answers.len(),
+                    answers.len(),
                     live_answers,
                 ),
             );
@@ -493,7 +495,9 @@ impl App {
             }
         }
         for entry in &self.enum_entries {
-            for rec in &entry.answers {
+            // Enumeration rows are views over the cache's PTR store
+            // (#462); their rows count like the copies' did.
+            for rec in self.records.ptrs_of_type(&entry.name) {
                 count(rec);
             }
         }

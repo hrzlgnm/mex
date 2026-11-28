@@ -303,8 +303,8 @@ fn app_with_stale_enum_row() -> App {
     );
     stale.source = "192.168.1.4:5353".parse().unwrap();
     stale.received_at = Instant::now() - Duration::from_secs(3825); // 85%
-    app.enum_entries[0].answers.push(fresh);
-    app.enum_entries[0].answers.push(stale);
+    ingest(&mut app, &fresh);
+    ingest(&mut app, &stale);
     app
 }
 
@@ -371,11 +371,9 @@ fn due_query_setup() -> App {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 12 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
+        if rec.rtype == 12 {
+            rec.received_at = Instant::now() - Duration::from_secs(100);
         }
     }
     app.scheduler.continuous_mut().insert(

@@ -128,7 +128,10 @@ fn pending_instance_rows_get_the_80_percent_refresh() {
     let key = Scheduler::provenance_key("Test._http._tcp.local", 16);
     assert!(app.next_refresh_due(&key).is_some(), "refresh is projected");
     // Age the TXT (TTL 120) past 80% of its lifetime.
-    for rec in &mut app.pending_instances[0].answers {
+    for rec in app
+        .records
+        .instance_rows_mut(&service_key("Test", "_http._tcp.local."))
+    {
         if rec.rtype == 16 {
             rec.received_at = Instant::now() - Duration::from_secs(100);
         }
@@ -335,11 +338,9 @@ fn requery_ignores_expired_rows() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     // Age the PTR past 100% TTL: no live row remains for the key.
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 12 {
-                rec.received_at = Instant::now() - Duration::from_secs(130);
-            }
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
+        if rec.rtype == 12 {
+            rec.received_at = Instant::now() - Duration::from_secs(130);
         }
     }
     app.requery_expiring();
@@ -387,8 +388,9 @@ fn new_answer_rearms_a_spent_row() {
     assert_eq!(app.diagnostics.q_sent_refresh, 4);
     // The responder re-announces late, then that row ages into its
     // window again: it is a new row and gets its own refresh cycle.
-    let row = app.enum_entries[0]
-        .answers
+    let row = app
+        .records
+        .ptrs_of_type_mut("_services._dns-sd._udp.local.")
         .iter_mut()
         .find(|r| r.ttl == 4500)
         .unwrap();
@@ -439,16 +441,18 @@ fn shared_address_row_counts_one_attempt_per_query() {
 #[test]
 fn newly_due_sibling_is_not_held_by_a_pending_deadline() {
     let mut app = App::new().unwrap();
-    app.enum_entries[0]
-        .answers
-        .push(enum_row("_ipp._tcp.local.", 4500, "192.168.1.4:5353", 3600));
+    app.records.insert(&enum_row(
+        "_ipp._tcp.local.",
+        4500,
+        "192.168.1.4:5353",
+        3600,
+    ));
     app.requery_expiring();
     assert_eq!(app.diagnostics.q_sent_refresh, 1);
     // A TTL 60 sibling reaches 80% while the 4500s row's next attempt
     // is ~225s away: it must be asked about in its own window.
-    app.enum_entries[0]
-        .answers
-        .push(enum_row("_http._tcp.local.", 60, "192.168.1.3:5353", 48));
+    app.records
+        .insert(&enum_row("_http._tcp.local.", 60, "192.168.1.3:5353", 48));
     app.requery_expiring();
     assert_eq!(app.diagnostics.q_sent_refresh, 2);
 }
@@ -456,9 +460,8 @@ fn newly_due_sibling_is_not_held_by_a_pending_deadline() {
 #[test]
 fn late_sibling_gets_its_own_four_attempts() {
     let mut app = App::new().unwrap();
-    app.enum_entries[0]
-        .answers
-        .push(enum_row("_ipp._tcp.local.", 100, "192.168.1.4:5353", 80));
+    app.records
+        .insert(&enum_row("_ipp._tcp.local.", 100, "192.168.1.4:5353", 80));
     let key = "_services._dns-sd._udp.local";
     for _ in 0..3 {
         app.requery_expiring();
@@ -467,9 +470,8 @@ fn late_sibling_gets_its_own_four_attempts() {
     assert_eq!(app.diagnostics.q_sent_refresh, 3);
     // The sibling enters its window just before the first row's
     // fourth attempt; that shared query is only its first.
-    app.enum_entries[0]
-        .answers
-        .push(enum_row("_http._tcp.local.", 100, "192.168.1.3:5353", 80));
+    app.records
+        .insert(&enum_row("_http._tcp.local.", 100, "192.168.1.3:5353", 80));
     for _ in 0..8 {
         app.requery_expiring();
         make_refresh_due(&mut app, key, 12);
@@ -747,11 +749,9 @@ fn requery_postpones_continuous_for_same_key() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     // Age PTR into the 80-100% window so a refresh is due.
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 12 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
+        if rec.rtype == 12 {
+            rec.received_at = Instant::now() - Duration::from_secs(100);
         }
     }
     // Continuous stream is due right now.
@@ -1115,8 +1115,8 @@ fn goodbyes_and_unrefreshable_types_get_no_refresh() {
         "_x._tcp.local.",
         0,
     );
-    app.services[0].answers.push(hinfo);
-    app.enum_entries[0].answers.push(goodbye.clone());
+    app.records.insert(&hinfo);
+    app.records.insert(&goodbye.clone());
     app.update_refreshes(true);
     assert!(!app.scheduler.refresh_rows().keys().any(|r| r.1 == 13));
     assert!(!app
@@ -1126,7 +1126,8 @@ fn goodbyes_and_unrefreshable_types_get_no_refresh() {
         .any(|r| r.0 == "_services._dns-sd._udp.local"));
     // A goodbye promises no refresh either.
     let key = Scheduler::provenance_key("_services._dns-sd._udp.local", 12);
-    app.enum_entries[0].answers = vec![goodbye];
+    *app.records
+        .ptrs_of_type_mut("_services._dns-sd._udp.local.") = vec![goodbye];
     assert_eq!(app.next_refresh_due(&key), None);
 }
 
@@ -1169,7 +1170,6 @@ fn a_service_without_a_hostname_asks_for_no_addresses() {
         hostname: String::new(),
         port: 0,
         subtypes: Vec::new(),
-        answers: Vec::new(),
         questions: Vec::new(),
         questions_dropped: 0,
         last_seen: Instant::now(),

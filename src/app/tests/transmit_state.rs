@@ -81,11 +81,13 @@ fn held_records_still_expire_at_ttl() {
     // TTL runs out during the outage expires as usual.
     let mut app = app_with_stale_enum_row();
     app.query_tx.transmit().pin(false, false);
-    app.enum_entries[0].answers[1].received_at = Instant::now() - Duration::from_secs(4600);
+    app.records
+        .ptrs_of_type_mut("_services._dns-sd._udp.local.")[1]
+        .received_at = Instant::now() - Duration::from_secs(4600);
     app.send_queries();
     assert_eq!(app.diagnostics.q_sent_refresh, 0);
     assert_eq!(
-        record_liveness(&app.enum_entries[0].answers[1]),
+        record_liveness(app.records.ptrs_of_type("_services._dns-sd._udp.local.")[1]),
         RecordLiveness::Expired
     );
 }
@@ -148,7 +150,9 @@ fn hold_drops_expired_refresh_summaries_and_keeps_live_attempts() {
     assert_eq!(attempts(&app), 1, "no attempt used while held");
     assert_eq!(app.diagnostics.q_sent_refresh, 1);
     // The record expires during the hold: its summary goes too.
-    app.enum_entries[0].answers[1].received_at = Instant::now() - Duration::from_secs(4600);
+    app.records
+        .ptrs_of_type_mut("_services._dns-sd._udp.local.")[1]
+        .received_at = Instant::now() - Duration::from_secs(4600);
     app.send_queries();
     assert!(
         !app.scheduler.requeries().contains_key(&key),

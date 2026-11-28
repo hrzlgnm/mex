@@ -473,6 +473,9 @@ impl App {
     /// known-answer suppression is for shared answers. Each answer carries
     /// the interface it was observed on; the transport only sends it back
     /// out that same link, where it can actually suppress something.
+    /// The rows come from the cache's PTR stores (#462): the rows the
+    /// services and pending instances of the type hold — the same
+    /// records, per link, as when each held its copies.
     pub(super) fn known_ptrs(&self, owner: &str) -> Vec<browse::KnownAnswer> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -498,7 +501,7 @@ impl App {
             if !s.service_type.eq_ignore_ascii_case(owner) {
                 continue;
             }
-            for rec in &s.answers {
+            for rec in self.records.instance_ptrs(&s.instance, &s.service_type) {
                 push_rec(rec, &mut out);
             }
         }
@@ -506,7 +509,7 @@ impl App {
             if !p.service_type.eq_ignore_ascii_case(owner) {
                 continue;
             }
-            for rec in &p.answers {
+            for rec in self.records.instance_ptrs(&p.instance, &p.service_type) {
                 push_rec(rec, &mut out);
             }
         }
@@ -579,27 +582,35 @@ impl App {
                 .push((row, rec.ttl, due));
         };
         for svc in &self.services {
-            for rec in &svc.answers {
-                scan(rec);
-            }
-            // SRV, TXT and instance NSEC rows are the cache's per
-            // instance (#461): the same rows the per-service copies
-            // held, one observation per source and link.
+            // The service's PTR and subtype PTR rows are the cache's
+            // per-type store's (#462); its SRV, TXT and instance NSEC
+            // rows the per-instance store's (#461): the same rows the
+            // per-service copies held, one observation per source and
+            // link.
             for rec in self
                 .records
-                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+                .instance_ptrs(&svc.instance, &svc.service_type)
+                .into_iter()
+                .chain(
+                    self.records
+                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
+                )
             {
                 scan(rec);
             }
         }
         for entry in &self.enum_entries {
-            entry.answers.iter().for_each(&mut scan);
+            for rec in self.records.ptrs_of_type(&entry.name) {
+                scan(rec);
+            }
         }
         // Pending instances (PTR seen, SRV not yet) keep their rows fresh
         // too: their unique answers dampen discovery, so this refresh is
-        // what maintains them.
+        // what maintains them. Their rows are the cache's (#462).
         for p in &self.pending_instances {
-            p.answers.iter().for_each(&mut scan);
+            for rec in self.pending_answers(p) {
+                scan(rec);
+            }
         }
         // Host-owned rows are held once per host (#460): the scan asks
         // each address once, however many services live on its host,
@@ -939,20 +950,24 @@ impl App {
                 && Self::remaining_ttl(rec) > 0
         };
         self.services.iter().any(|s| {
-            s.answers.iter().any(&live_row)
+            self.records
+                .instance_ptrs(&s.instance, &s.service_type)
+                .into_iter()
+                .any(&live_row)
                 || self
                     .records
                     .instance_rows(&service_key(&s.instance, &s.service_type))
                     .into_iter()
                     .any(&live_row)
+        }) || self.enum_entries.iter().any(|e| {
+            self.records
+                .ptrs_of_type(&e.name)
+                .into_iter()
+                .any(&live_row)
         }) || self
-            .enum_entries
+            .pending_instances
             .iter()
-            .any(|e| e.answers.iter().any(&live_row))
-            || self
-                .pending_instances
-                .iter()
-                .any(|p| p.answers.iter().any(&live_row))
+            .any(|p| self.pending_answers(p).into_iter().any(&live_row))
             || self.records.host_records().any(|rec| {
                 live_row(rec)
                     && (!self.host_claimed(&anomalies::host_id(&rec.name))
@@ -1001,17 +1016,26 @@ impl App {
             .services
             .iter()
             .flat_map(|s| {
-                // The instance's SRV/TXT/NSEC rows are the cache's
-                // (#461), alongside the service's PTR rows.
-                let mut rows: Vec<&browse::RawRecord> = s.answers.iter().collect();
+                // The service's PTR rows are the cache's per-type
+                // store's (#462), alongside its instance's rows (#461).
+                let mut rows: Vec<&browse::RawRecord> =
+                    self.records.instance_ptrs(&s.instance, &s.service_type);
                 rows.extend(
                     self.records
                         .instance_rows(&service_key(&s.instance, &s.service_type)),
                 );
                 rows
             })
-            .chain(self.enum_entries.iter().flat_map(|e| e.answers.iter()))
-            .chain(self.pending_instances.iter().flat_map(|p| p.answers.iter()))
+            .chain(
+                self.enum_entries
+                    .iter()
+                    .flat_map(|e| self.records.ptrs_of_type(&e.name)),
+            )
+            .chain(
+                self.pending_instances
+                    .iter()
+                    .flat_map(|p| self.pending_answers(p)),
+            )
             .filter_map(deadline)
             .min();
         // The hosts' own rows, as the scan walks them: once per host,
@@ -1626,9 +1650,9 @@ impl App {
 
     /// The live unique answers for `key` still before their 80%-TTL
     /// refresh window. The instance's SRV/TXT rows count as the views
-    /// show them (#461), the hosts' rows as the views show them
-    /// (#460): one denied everywhere never did, one parked with no
-    /// service to claim it waits for its SRV.
+    /// show them (#461), the service's PTR rows and the hosts' rows as
+    /// the views show them (#460, #462): one denied everywhere never
+    /// did, one parked with no service to claim it waits for its SRV.
     fn fresh_unique_answers<'s>(
         &'s self,
         key: &'s (String, u16),
@@ -1639,7 +1663,8 @@ impl App {
             .services
             .iter()
             .flat_map(|s| {
-                let mut rows: Vec<&'s browse::RawRecord> = s.answers.iter().collect();
+                let mut rows: Vec<&'s browse::RawRecord> =
+                    self.records.instance_ptrs(&s.instance, &s.service_type);
                 rows.extend(
                     self.records
                         .instance_rows(&service_key(&s.instance, &s.service_type)),
@@ -1647,7 +1672,11 @@ impl App {
                 rows
             })
             .collect();
-        own.extend(self.pending_instances.iter().flat_map(|p| p.answers.iter()));
+        own.extend(
+            self.pending_instances
+                .iter()
+                .flat_map(|p| self.pending_answers(p)),
+        );
         let hosts = self
             .records
             .host_records()

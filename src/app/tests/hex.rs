@@ -180,12 +180,11 @@ fn clicking_record_field_highlights_its_wire_bytes() {
     use ratatui::style::{Color, Modifier};
 
     let mut app = two_group_app();
+    // The Shell service's PTR row, planted with wire bytes for the
+    // hex pane: the cache's per-type store holds it (#462).
     let record = app
-        .services
-        .iter_mut()
-        .find(|service| service.instance == "Shell")
-        .expect("selected service")
-        .answers
+        .records
+        .ptrs_of_type_mut("_ssh._tcp.local")
         .iter_mut()
         .find(|record| record.rtype == 12)
         .expect("PTR record");

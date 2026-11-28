@@ -361,19 +361,32 @@ fn select_host_header(app: &mut App, key: &str) {
 }
 
 /// Age every answer of this type past its TTL, turning live rows
-/// into expired ones. PTR rows sit on the service, the instance
-/// kinds in the cache (#461).
+/// into expired ones. PTR rows live in the cache's per-type store
+/// (#462), the instance kinds in its per-instance store (#461).
 fn expire_rtype(app: &mut App, rtype: u16, secs: u64) {
     let backdate = |rec: &mut browse::RawRecord| {
         rec.received_at = Instant::now()
             .checked_sub(Duration::from_secs(secs))
             .unwrap_or_else(Instant::now);
     };
-    for svc in &mut app.services {
-        let key = service_key(&svc.instance, &svc.service_type);
-        for rec in svc.answers.iter_mut().filter(|r| r.rtype == rtype) {
-            backdate(rec);
+    let types: Vec<String> = app
+        .services
+        .iter()
+        .map(|s| s.service_type.clone())
+        .collect();
+    for svc_type in types {
+        for rec in app.records.ptrs_of_type_mut(&svc_type).iter_mut() {
+            if rec.rtype == rtype {
+                backdate(rec);
+            }
         }
+    }
+    let keys: Vec<String> = app
+        .services
+        .iter()
+        .map(|s| service_key(&s.instance, &s.service_type))
+        .collect();
+    for key in keys {
         for rec in app.records.instance_rows_mut(&key).iter_mut() {
             if rec.rtype == rtype {
                 backdate(rec);

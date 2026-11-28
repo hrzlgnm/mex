@@ -67,13 +67,14 @@ impl App {
                     .denied_types(&service_key(&s.instance, &s.service_type)),
             })
             .collect();
-        // Pending instances hold PTR/TXT rows that arrived before their
-        // SRV: they deserve the same checks. Dedup in the analyzer keeps
+        // Pending instances hold rows that arrived before their SRV
+        // (PTR, subtype PTR, TXT, instance NSEC): they deserve the same
+        // checks, read from the cache (#462). Dedup in the analyzer keeps
         // rows already represented on a confirmed service to one finding;
         // the identity format matches so shared findings collapse.
         let mut pending_rows: Vec<Vec<&browse::RawRecord>> = Vec::new();
         for p in &self.pending_instances {
-            pending_rows.push(p.answers.iter().collect());
+            pending_rows.push(self.pending_answers(p));
         }
         for (p, rows) in self.pending_instances.iter().zip(&pending_rows) {
             services.push(anomalies::ServiceView {
@@ -89,7 +90,7 @@ impl App {
         let enum_answers: Vec<&browse::RawRecord> = self
             .enum_entries
             .iter()
-            .flat_map(|e| e.answers.iter())
+            .flat_map(|e| self.records.ptrs_of_type(&e.name))
             .collect();
         // Hosts with observations no service claims — the parked
         // addresses of old, still suppressing unresolved targets.

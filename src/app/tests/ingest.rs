@@ -212,7 +212,7 @@ fn enum_query_kas_never_become_answers() {
     app.ingest_event(&ev);
     assert_eq!(app.enum_entries[0].questions.len(), 1);
     assert!(
-        app.enum_entries[0].answers.is_empty(),
+        app.enum_ordered_answers(&app.enum_entries[0]).is_empty(),
         "query KAs must not become enumeration answers"
     );
     assert!(
@@ -230,7 +230,7 @@ fn enum_query_kas_never_become_answers() {
     );
     let ev = event_for(&ans);
     app.ingest_event(&ev);
-    assert_eq!(app.enum_entries[0].answers.len(), 1);
+    assert_eq!(app.enum_ordered_answers(&app.enum_entries[0]).len(), 1);
     assert!(app.scheduler.enum_known().contains_key("_dacp._tcp.local"));
     assert!(app.scheduler.known_types().contains("_dacp._tcp.local"));
 }
@@ -261,7 +261,7 @@ fn enum_answers_coalesce_wire_case_variants() {
             120,
         ),
     );
-    assert_eq!(app.enum_entries[0].answers.len(), 1);
+    assert_eq!(app.enum_ordered_answers(&app.enum_entries[0]).len(), 1);
 }
 
 #[test]
@@ -301,8 +301,7 @@ fn enum_subtype_targets_with_lossy_collisions_remain_distinct() {
     let mut app = App::new().unwrap();
     app.ingest_event(&event);
 
-    assert_eq!(app.enum_entries[0].answers.len(), 2);
-    assert_eq!(app.enum_entries[0].ordered_answers().len(), 2);
+    assert_eq!(app.enum_ordered_answers(&app.enum_entries[0]).len(), 2);
     let messages: Vec<_> = app
         .anomalies()
         .into_iter()
@@ -967,19 +966,20 @@ fn has_live_a(app: &App, instance: &str) -> bool {
         })
 }
 
-/// Backdate every answer of `rtype` past its TTL. PTR rows sit on the
-/// service, the instance kinds in the cache (#461).
+/// Backdate every answer of `rtype` past its TTL. PTR rows live in the
+/// cache's per-type store (#462), the instance kinds in its
+/// per-instance store (#461).
 fn expire_answers(app: &mut App, rtype: u16) {
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local").iter_mut() {
+        if rec.rtype == rtype {
+            rec.received_at = Instant::now() - Duration::from_secs(u64::from(rec.ttl) + 1);
+        }
+    }
     let keys: Vec<String> = app
         .services
         .iter()
         .map(|s| service_key(&s.instance, &s.service_type))
         .collect();
-    for svc in &mut app.services {
-        for rec in svc.answers.iter_mut().filter(|r| r.rtype == rtype) {
-            rec.received_at = Instant::now() - Duration::from_secs(u64::from(rec.ttl) + 1);
-        }
-    }
     for key in keys {
         for rec in app.records.instance_rows_mut(&key).iter_mut() {
             if rec.rtype == rtype {
@@ -1043,9 +1043,8 @@ fn enumeration_goodbyes_withdraw_the_row_or_file_a_new_one() {
     let responder = "192.168.1.2:5353";
     ingest(&mut app, &enum_row("_http._tcp.local.", 4500, responder, 0));
     let enum_answers = |app: &App| {
-        app.enum_entries
-            .iter()
-            .flat_map(|e| e.answers.iter())
+        app.enum_ordered_answers(&app.enum_entries[0])
+            .into_iter()
             .map(|r| (r.rdata.clone(), r.ttl))
             .collect::<Vec<_>>()
     };
@@ -1167,29 +1166,34 @@ fn srv_without_target_claims_no_pending_addresses() {
 }
 
 #[test]
-fn enumeration_rows_long_past_ttl_are_pruned_txt_kept_expanded() {
-    let Some(old) = Instant::now().checked_sub(Duration::from_secs(200)) else {
-        return; // host clock too young to backdate
-    };
+fn enumeration_rows_long_past_ttl_expire_with_their_entry() {
+    // The enumeration row's PTRs live in the cache's store under the
+    // enumeration name (#462): a row long past its TTL goes with its
+    // whole entry (`ttl` + 120, like every other kind), not per-row.
     let mut app = App::new().unwrap();
-    let mut stale = raw_record(ENUM_SERVICE, 12, "PTR", "_http._tcp.local.", 10);
-    stale.received_at = old;
-    let txt = raw_record(ENUM_SERVICE, 16, "TXT", "note=1", 4500);
-    app.expanded_txt.insert(App::txt_key(&txt));
-    app.enum_entries[0].answers = vec![stale, txt.clone()];
-    let generation = app.state_gen;
+    let stale = enum_row("_http._tcp.local.", 10, "192.168.1.2:5353", 200);
+    app.records.ptrs_of_type_mut(ENUM_SERVICE).push(stale);
     app.evict_expired();
-    let left: Vec<_> = app.enum_entries[0]
-        .answers
-        .iter()
-        .map(|r| r.rtype)
-        .collect();
-    assert_eq!(left, [16], "the stale PTR went, the live TXT stayed");
-    assert_ne!(app.state_gen, generation, "the view was told");
-    assert!(
-        app.is_txt_expanded(&txt),
-        "a live enum TXT keeps its expansion"
-    );
+    assert!(app.records.ptrs_of_type(ENUM_SERVICE).is_empty());
+    assert!(app.enum_ordered_answers(&app.enum_entries[0]).is_empty());
+}
+
+#[test]
+fn a_live_txt_row_keeps_its_expansion_through_eviction() {
+    // TXT rows keep their expansion while they live: the pruning walks
+    // the services' live TXT keys.
+    let mut app = test_service_app();
+    ingest(&mut app, &txt_record("a=1"));
+    let txt = app
+        .records
+        .instance_rows_mut("Test._http._tcp.local")
+        .iter_mut()
+        .find(|r| r.rtype == 16)
+        .expect("the service's TXT")
+        .clone();
+    app.expanded_txt.insert(App::txt_key(&txt));
+    app.evict_expired();
+    assert!(app.is_txt_expanded(&txt));
 }
 
 #[test]
@@ -1490,7 +1494,7 @@ fn a_query_s_additional_records_are_never_filed_nor_known_answers() {
     )];
     app.ingest_event(&ev);
     assert_eq!(app.enum_entries[0].questions.len(), 1);
-    assert!(app.enum_entries[0].answers.is_empty());
+    assert!(app.enum_ordered_answers(&app.enum_entries[0]).is_empty());
     assert!(app.scheduler.enum_known().is_empty());
     assert!(app.sightings.is_empty(), "{:#?}", app.sightings.len());
     let overheard = app
@@ -1848,5 +1852,35 @@ fn multicast_rate_findings_are_opt_in() {
     assert!(
         !App::new().unwrap().multicast_rate_findings,
         "off by default"
+    );
+}
+
+#[test]
+fn stale_cached_ptr_does_not_reactivate_service_on_promotion() {
+    let mut app = test_service_app();
+    assert!(app.services[0].is_active);
+
+    ingest(&mut app, &ptr_record(0));
+    assert!(!app.services[0].is_active);
+
+    // A stale PTR (expired, still in grace) sitting in the cache for a
+    // pending instance of the same name. Promoting it must not replay it
+    // as a live announcement.
+    let mut stale = ptr_record(10);
+    stale.received_at = Instant::now() - Duration::from_secs(50);
+    app.records.insert(&stale);
+    app.pending_instances.push(PendingService {
+        instance: "Test".to_string(),
+        service_type: "_http._tcp.local.".to_string(),
+        subtypes: Vec::new(),
+        questions: Vec::new(),
+        questions_dropped: 0,
+        last_seen: Instant::now(),
+    });
+
+    ingest(&mut app, &srv_record(120));
+    assert!(
+        !app.services[0].is_active,
+        "stale grace-period PTR must not reactivate a withdrawn service"
     );
 }
