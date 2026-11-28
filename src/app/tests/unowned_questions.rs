@@ -292,3 +292,70 @@ fn a_violation_on_one_link_stays_on_that_link() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].source.as_deref(), Some("192.168.1.70:5353@eth0"));
 }
+
+// --- #453: a service whose SRV is gone no longer claims its host ---
+
+#[test]
+fn a_storm_for_the_former_host_of_an_expired_srv_is_unattributed() {
+    let mut app = service_with_expired_srv();
+    storm_at(&mut app, "test.local.", 4, Duration::from_millis(200));
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].service, anomalies::UNATTRIBUTED_SERVICE);
+    assert!(
+        app.services[0].questions.is_empty(),
+        "no Questions row on the service"
+    );
+}
+
+#[test]
+fn a_sibling_still_naming_the_host_claims_the_storm() {
+    let mut app = service_with_expired_srv();
+    let mut ptr = raw_record(
+        "_ipp._tcp.local.",
+        12,
+        "PTR",
+        "Other._ipp._tcp.local.",
+        4500,
+    );
+    ptr.flush_bit = false;
+    ingest(&mut app, &ptr);
+    let mut srv = raw_record(
+        "Other._ipp._tcp.local.",
+        33,
+        "SRV",
+        "0 0 631 test.local.",
+        120,
+    );
+    srv.flush_bit = true;
+    ingest(&mut app, &srv);
+    storm_at(&mut app, "test.local.", 4, Duration::from_millis(200));
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(
+        found[0].service, "Other._ipp._tcp.local",
+        "the sibling's row"
+    );
+}
+
+#[test]
+fn a_new_srv_naming_the_host_restores_routing_to_the_service() {
+    let mut app = service_with_expired_srv();
+    ingest(&mut app, &srv_record(120));
+    storm_at(&mut app, "test.local.", 4, Duration::from_millis(200));
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].service, "Test._http._tcp.local");
+}
+
+#[test]
+fn a_goodbye_srv_releases_the_former_host() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    ingest(&mut app, &srv_record(0));
+    storm_at(&mut app, "test.local.", 4, Duration::from_millis(200));
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].service, anomalies::UNATTRIBUTED_SERVICE);
+}

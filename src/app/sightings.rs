@@ -4,25 +4,6 @@
 use super::*;
 
 impl App {
-    /// Hostnames a service lives on, lowercased without the root dot:
-    /// every live SRV target. The selected hostname alone is no evidence:
-    /// it outlives an expired SRV while the PTR is still live.
-    pub(crate) fn service_hosts(svc: &ServiceEntry) -> Vec<String> {
-        let mut hosts = Vec::new();
-        for r in &svc.answers {
-            if r.rtype != 33 || r.ttl <= r.received_at.elapsed().as_secs() as u32 {
-                continue;
-            }
-            if let Some(target) = srv_target(&r.rdata) {
-                let target = anomalies::host_id(target);
-                if !hosts.contains(&target) {
-                    hosts.push(target);
-                }
-            }
-        }
-        hosts
-    }
-
     /// Finding owners for an out-of-scope record or question:
     /// * enumeration names belong to the enumeration row;
     /// * an instance name belongs to that live or pending service
@@ -49,7 +30,7 @@ impl App {
             if full == name || (question && svc.service_type.to_ascii_lowercase() == name) {
                 add(anomalies::service_id(&svc.instance, &svc.service_type));
             }
-            if Self::service_hosts(svc).contains(&name) {
+            if svc.live_hosts().contains(&name) {
                 add(anomalies::host_id(&name));
             }
         }

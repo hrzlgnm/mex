@@ -581,7 +581,17 @@ impl App {
                 .push((row, rec.ttl, due));
         };
         for svc in &self.services {
-            svc.answers.iter().for_each(&mut scan);
+            // A service's address rows are refreshed only for a host a
+            // live SRV of its names (#453): one that outlived its SRV is no
+            // interest of this service. A sibling whose live SRV names the
+            // host still keeps the shared row fresh.
+            let hosts = svc.live_hosts();
+            svc.answers
+                .iter()
+                .filter(|r| {
+                    !matches!(r.rtype, 1 | 28) || hosts.contains(&anomalies::host_id(&r.name))
+                })
+                .for_each(&mut scan);
         }
         for entry in &self.enum_entries {
             entry.answers.iter().for_each(&mut scan);
@@ -1101,15 +1111,14 @@ impl App {
             let full = crate::browse::instance_name(&svc.instance, &svc.service_type);
             want(full.clone(), 33);
             want(full, 16);
-            if !svc.hostname.is_empty() {
+            let key = service_key(&svc.instance, &svc.service_type);
+            for host in svc.live_host_names() {
                 // A denied address type is no interest of this service:
                 // only other services (or other demand) keep asking.
-                let host = svc.hostname.trim_end_matches('.').to_string();
-                let key = service_key(&svc.instance, &svc.service_type);
                 let host_key = host.to_ascii_lowercase();
                 for rtype in [1, 28] {
                     if !self.address_denials.covers(&key, rtype, &host_key) {
-                        want(host.clone(), rtype);
+                        want(host.to_string(), rtype);
                     }
                 }
             }

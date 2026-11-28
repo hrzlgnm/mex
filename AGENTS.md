@@ -85,6 +85,12 @@ Headless run (no TTY) logs to stderr.
   hostnames once to the host (`anomalies::host_id`), shown in every
   sibling service's pane. Questions for a pending instance park on it,
   ours and other queriers' alike, and move to the service on promotion.
+  A service lives on a host only while a live SRV of its names it
+  (`ServiceEntry::live_hosts`, #453) for question routing, sightings and
+  its A/AAAA refreshes; address queries and interest pruning ask every
+  live host (`ServiceEntry::live_host_names`, wire case kept, alternate
+  targets included). `hostname` stays the last known host for pane grouping and record
+  routing, so a device that goes quiet keeps its header and its rows.
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA
   (legacy zeroconf form) keeps that address type off that one service

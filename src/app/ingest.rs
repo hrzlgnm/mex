@@ -717,7 +717,7 @@ impl App {
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase()
                     == name
                     || svc.hostname.trim_end_matches('.').to_ascii_lowercase() == name
-                    || Self::service_hosts(svc).contains(&name)
+                    || svc.live_hosts().contains(&name)
             })
             .map(|(i, _)| i)
             .collect();

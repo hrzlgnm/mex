@@ -31,19 +31,7 @@ impl App {
             }
         } else {
             for i in 0..self.services.len() {
-                let full = crate::browse::instance_name(
-                    &self.services[i].instance,
-                    &self.services[i].service_type,
-                )
-                .to_ascii_lowercase();
-                let host = self.services[i]
-                    .hostname
-                    .trim_end_matches('.')
-                    .to_ascii_lowercase();
-                if full == name
-                    || host == name
-                    || self.services[i].service_type.to_ascii_lowercase() == name
-                {
+                if self.services[i].claims_question(&name) {
                     owned = true;
                     let svc = &mut self.services[i];
                     Self::file_question_counted(
@@ -204,19 +192,7 @@ impl App {
             return;
         }
         for i in 0..self.services.len() {
-            let full = crate::browse::instance_name(
-                &self.services[i].instance,
-                &self.services[i].service_type,
-            )
-            .to_ascii_lowercase();
-            let host = self.services[i]
-                .hostname
-                .trim_end_matches('.')
-                .to_ascii_lowercase();
-            if full == key
-                || host == key
-                || self.services[i].service_type.to_ascii_lowercase() == key
-            {
+            if self.services[i].claims_question(&key) {
                 let svc = &mut self.services[i];
                 Self::file_question_counted(
                     &mut svc.questions,

@@ -975,6 +975,59 @@ pub struct ServiceEntry {
 }
 
 impl ServiceEntry {
+    /// The service's live SRVs, oldest first: the records that name the
+    /// hosts it lives on.
+    fn live_srvs(&self) -> impl Iterator<Item = &browse::RawRecord> {
+        self.answers
+            .iter()
+            .filter(|r| r.rtype == 33 && r.ttl > r.received_at.elapsed().as_secs() as u32)
+    }
+
+    /// The hosts the service lives on (`anomalies::host_id`): its live
+    /// SRVs' targets, alternate targets included. A host whose SRV expired
+    /// or said goodbye is no longer one (#453).
+    pub(crate) fn live_hosts(&self) -> Vec<String> {
+        let mut hosts = Vec::new();
+        for r in self.live_srvs() {
+            if let Some(target) = srv_target(&r.rdata) {
+                let target = anomalies::host_id(target);
+                if !hosts.contains(&target) {
+                    hosts.push(target);
+                }
+            }
+        }
+        hosts
+    }
+
+    /// Whether a question for `name` (an ASCII-folded key, no root dot)
+    /// asks for this service: its instance name, a host it lives on
+    /// (`live_hosts`), or its service type.
+    pub(super) fn claims_question(&self, name: &str) -> bool {
+        crate::browse::instance_name(&self.instance, &self.service_type).to_ascii_lowercase()
+            == name
+            || self.live_hosts().iter().any(|h| h == name)
+            || self.service_type.to_ascii_lowercase() == name
+    }
+
+    /// The hosts the service lives on as its live SRVs name them, wire
+    /// case kept, without the root dot: one per host (`live_hosts`), for
+    /// address queries and interest pruning (#453). Alternate targets are
+    /// asked too, and a host whose SRV lapsed isn't, though `hostname`
+    /// keeps it as the last known host for the pane, so a device that goes
+    /// quiet keeps its header. A new SRV brings its host back.
+    pub(super) fn live_host_names(&self) -> Vec<&str> {
+        let mut seen = Vec::new();
+        let mut names = Vec::new();
+        for target in self.live_srvs().filter_map(|r| srv_target(&r.rdata)) {
+            let key = anomalies::host_id(target);
+            if !seen.contains(&key) {
+                seen.push(key);
+                names.push(target);
+            }
+        }
+        names
+    }
+
     /// Raw answers deduped by name/type/rdata/source (latest wins), sorted by
     /// type then source for display. Same record announced by different
     /// responders counts as distinct observations, grouped adjacently.
@@ -1684,8 +1737,8 @@ impl App {
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
             live.insert((full.clone(), 33));
             live.insert((full, 16));
-            if !svc.hostname.is_empty() {
-                let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
+            for host in svc.live_host_names() {
+                let host = host.to_ascii_lowercase();
                 live.insert((host.clone(), 1));
                 live.insert((host, 28));
             }
