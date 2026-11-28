@@ -70,8 +70,8 @@ pub struct Summary {
     pub malformed: u64,
     /// Everything else: not IP/UDP, another port, fragments.
     pub skipped: u64,
-    /// Capture timestamps of the first and the latest record, since the
-    /// epoch.
+    /// Capture timestamps of the earliest and the latest record, since
+    /// the epoch (a merged capture may list them out of order).
     pub first_ts: Option<Duration>,
     pub last_ts: Option<Duration>,
     /// The whole capture was read and delivered.
@@ -83,7 +83,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// Time between the first and the latest record.
+    /// Time between the earliest and the latest record.
     pub fn span(&self) -> Duration {
         match (self.first_ts, self.last_ts) {
             (Some(first), Some(last)) => last.saturating_sub(first),
@@ -96,8 +96,7 @@ impl Summary {
         UNIX_EPOCH + ts
     }
 
-    /// One line for the log and stderr.
-    pub fn line(&self, info: &Info) -> String {
+    fn line(&self, info: &Info) -> String {
         let mut line = format!(
             "capture {}: {} packets read, {} mDNS candidates, {} parsed, {} malformed, {} skipped; link type {} ({}), span {:.3}s, replay speed {}",
             info.source,
@@ -139,6 +138,11 @@ impl Info {
             .clone()
     }
 
+    /// The summary as one line, for the log and stderr.
+    pub fn line(&self) -> String {
+        self.summary().line(self)
+    }
+
     fn update(&self, f: impl FnOnce(&mut Summary)) {
         let mut guard = self
             .summary
@@ -156,11 +160,17 @@ pub struct Replay {
     pub info: Arc<Info>,
 }
 
-/// Open the capture and start replaying it. The header is checked here,
-/// so a pcapng or unsupported file fails before the TUI starts.
-pub fn open(source: &Source, speed: f64, iface: Option<String>) -> Result<Replay> {
+/// Open the capture and start replaying it, `stdin` standing in for the
+/// process's own for `Source::Stdin`. The header is checked here, so a
+/// pcapng or unsupported file fails before the TUI starts.
+pub fn open(
+    source: &Source,
+    speed: f64,
+    iface: Option<String>,
+    stdin: Box<dyn Read + Send>,
+) -> Result<Replay> {
     let reader: Box<dyn Read + Send> = match source {
-        Source::Stdin => Box::new(std::io::stdin()),
+        Source::Stdin => stdin,
         Source::Path(path) => Box::new(std::io::BufReader::new(
             std::fs::File::open(path)
                 .with_context(|| format!("cannot open capture {}", path.display()))?,
@@ -231,9 +241,13 @@ impl Player {
 
     /// Deliver each packet once its scaled capture offset has passed.
     fn paced(&self, reader: &mut CaptureReader, speed: f64) -> Result<()> {
+        // Offsets run from the first record read: a record stamped before
+        // it (a merged capture out of order) is delivered at once.
+        let mut first = None;
         let mut start = None;
         while let Some(record) = reader.next_packet()? {
-            let offset = self.note_read(record.ts);
+            self.note_read(record.ts);
+            let offset = record.ts.saturating_sub(*first.get_or_insert(record.ts));
             let target = *start.get_or_insert_with(Instant::now) + offset.div_f64(speed);
             let now = Instant::now();
             if target > now {
@@ -246,16 +260,16 @@ impl Player {
         Ok(())
     }
 
-    /// Read the whole capture, then deliver it at once with the last
-    /// packet stamped now.
+    /// Read the whole capture, then deliver it at once with the latest
+    /// packet stamped now and the others their capture offset before it.
     fn fast(&self, reader: &mut CaptureReader) -> Result<()> {
         let mut records = Vec::new();
         let mut failed = None;
         loop {
             match reader.next_packet() {
                 Ok(Some(record)) => {
-                    let offset = self.note_read(record.ts);
-                    records.push((offset, record.data));
+                    self.note_read(record.ts);
+                    records.push((record.ts, record.data));
                 }
                 Ok(None) => break,
                 // Deliver what was read before the error, as paced
@@ -266,7 +280,9 @@ impl Player {
                 }
             }
         }
-        let span = records.iter().map(|(o, _)| *o).max().unwrap_or_default();
+        let latest = records.iter().map(|(ts, _)| *ts).max().unwrap_or_default();
+        let earliest = records.iter().map(|(ts, _)| *ts).min().unwrap_or_default();
+        let span = latest - earliest;
         let now = Instant::now();
         let base = now.checked_sub(span);
         if base.is_none() {
@@ -275,25 +291,21 @@ impl Player {
                 span.as_secs_f64()
             );
         }
-        for (offset, data) in records {
-            if !self.deliver(&data, base.map_or(now, |b| b + offset)) {
+        for (ts, data) in records {
+            if !self.deliver(&data, base.map_or(now, |b| b + (ts - earliest))) {
                 break;
             }
         }
         failed.map_or(Ok(()), Err)
     }
 
-    /// Count a record read and return its offset from the first one
-    /// (zero for timestamps before it: captures merged out of order).
-    fn note_read(&self, ts: Duration) -> Duration {
-        let mut offset = Duration::ZERO;
+    /// Count a record read and widen the capture's time span.
+    fn note_read(&self, ts: Duration) {
         self.info.update(|s| {
             s.packets += 1;
-            let first = *s.first_ts.get_or_insert(ts);
+            s.first_ts = Some(s.first_ts.map_or(ts, |f| f.min(ts)));
             s.last_ts = Some(s.last_ts.map_or(ts, |l| l.max(ts)));
-            offset = ts.saturating_sub(first);
         });
-        offset
     }
 
     /// Classify, parse and send one frame. Returns `false` once the app
@@ -301,11 +313,8 @@ impl Player {
     fn deliver(&self, data: &[u8], at: Instant) -> bool {
         let datagram = match frame::extract(self.linktype, data) {
             frame::Frame::Mdns(d) => d,
-            frame::Frame::Malformed => {
-                self.info.update(|s| {
-                    s.mdns_candidates += 1;
-                    s.malformed += 1;
-                });
+            frame::Frame::Malformed(source) => {
+                self.note_malformed(source);
                 return true;
             }
             frame::Frame::Other => {
@@ -326,23 +335,30 @@ impl Player {
             datagram.ifindex.unwrap_or(0),
             at,
         );
-        self.info.update(|s| {
-            s.mdns_candidates += 1;
-            if parsed.is_some() {
-                s.parsed += 1;
-            } else {
-                s.malformed += 1;
-            }
-        });
         match parsed {
-            Some(ev) => self.tx.send(ev).is_ok(),
+            Some(ev) => {
+                self.info.update(|s| {
+                    s.mdns_candidates += 1;
+                    s.parsed += 1;
+                });
+                self.tx.send(ev).is_ok()
+            }
             None => {
-                // The counter live capture bumps for an undecodable
-                // datagram, so diagnostics read the same.
-                self.drops.note_malformed(datagram.source);
+                self.note_malformed(datagram.source);
                 true
             }
         }
+    }
+
+    /// An mDNS candidate mex cannot read: counted in the summary and in
+    /// the counter live capture bumps for an undecodable datagram, so
+    /// the two agree.
+    fn note_malformed(&self, source: std::net::SocketAddr) {
+        self.info.update(|s| {
+            s.mdns_candidates += 1;
+            s.malformed += 1;
+        });
+        self.drops.note_malformed(source);
     }
 }
 

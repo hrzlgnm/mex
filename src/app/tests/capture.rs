@@ -244,6 +244,57 @@ fn mixed_traffic_is_summarised_and_malformed_mdns_is_counted() {
 }
 
 #[test]
+fn every_malformed_candidate_lands_in_the_diagnostics_counter() {
+    // Cut short by the snaplen, and undecodable: the summary and the
+    // counter live capture uses agree.
+    let mut cut = mdns_frame(&announcement("Printer"));
+    cut.truncate(cut.len() - 10);
+    let app = replay(
+        pcap(&[(at(0), cut), (at(10), mdns_frame(b"\x00\x01garbage"))]),
+        0.0,
+        None,
+    );
+    let dump = app.state_dump();
+    assert_eq!(dump.capture.as_ref().unwrap().malformed, 2);
+    assert_eq!(dump.diagnostics["malformed_packets"], 2);
+}
+
+#[test]
+fn fast_replay_of_a_capture_out_of_order_measures_from_its_earliest_packet() {
+    // Merged captures may list a later packet first: the span runs from
+    // the earliest packet to the latest, and the latest is now.
+    let app = replay(
+        pcap(&[
+            (at(50_000), mdns_frame(&announcement("Middle"))),
+            (at(0), mdns_frame(&announcement("Old"))),
+            (at(100_000), mdns_frame(&announcement("New"))),
+        ]),
+        0.0,
+        None,
+    );
+    let dump = app.state_dump();
+    let age = |instance: &str| {
+        dump.services
+            .iter()
+            .find(|s| s.instance == instance)
+            .unwrap()
+            .answers
+            .iter()
+            .find(|r| r.rtype_str == "PTR")
+            .unwrap()
+            .age_secs
+    };
+    assert_eq!((age("Old"), age("Middle"), age("New")), (100, 50, 0));
+    let cap = dump.capture.as_ref().unwrap();
+    assert_eq!(cap.span_secs, 100.0);
+    assert!(
+        cap.first_packet.starts_with("2023-11-14T22:13:20"),
+        "{}",
+        cap.first_packet
+    );
+}
+
+#[test]
 fn the_diagnostics_overlay_shows_a_capture_section() {
     let app = replay(
         pcap(&[(at(0), mdns_frame(&announcement("Printer")))]),
@@ -270,6 +321,23 @@ fn the_diagnostics_overlay_shows_a_capture_section() {
         value("packets")
     );
     assert_eq!(value("replay"), "complete, speed 0 (fast)");
+}
+
+#[test]
+fn a_capture_on_stdin_replays_under_that_name() {
+    let bytes = pcap(&[(at(0), mdns_frame(&announcement("Printer")))]);
+    let replay = capture::open(
+        &capture::Source::from_arg("-"),
+        0.0,
+        None,
+        Box::new(std::io::Cursor::new(bytes)),
+    )
+    .unwrap();
+    let mut app = App::from_capture(replay).unwrap();
+    app.replay_to_end();
+    let dump = app.state_dump();
+    assert_eq!(dump.capture.as_ref().unwrap().source, "stdin");
+    assert_eq!(dump.services.len(), 1);
 }
 
 #[test]

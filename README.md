@@ -135,6 +135,14 @@ summary to stderr and exits. Without it, the replay runs in the TUI (the
 diagnostics overlay gets a Capture section); headless (stdin not a
 terminal, as with `--capture -`), mex exits at the end of the capture.
 
+A replay is as faithful as a capture can be, not more: it has no notion
+of the capturing host, so that host's own queries read as another
+querier's, and unicast replies are not checked against local subnets
+(RFC 6762 §11) as live ones are. IP fragments are not reassembled: a
+first fragment sent to 5353 counts as malformed. At a speed other than 1
+record ages scale with it while TTLs do not, so expiry and refresh timing
+read as at that speed.
+
 ## Layout
 
 - **Left — Hosts.** Collapsible tree grouped by hostname (`printer`,

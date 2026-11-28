@@ -141,6 +141,7 @@ fn open_capture(args: &Args) -> Result<Option<capture::Replay>> {
         &capture::Source::from_arg(path),
         args.replay_speed,
         args.capture_iface.clone(),
+        Box::new(std::io::stdin()),
     )
     .map(Some)
 }
@@ -151,6 +152,10 @@ fn run_capture_dump(args: &Args) -> Result<String> {
     let (Some(replay), Some(target)) = (open_capture(args)?, args.dump_state.as_deref()) else {
         anyhow::bail!("--dump-state needs --capture");
     };
+    log::info!(
+        "mex: replaying capture {} to a state dump at {target}",
+        replay.info.source
+    );
     let mut app = app::App::from_capture(replay)?;
     apply_finding_flags(&mut app, args);
     app.replay_to_end();

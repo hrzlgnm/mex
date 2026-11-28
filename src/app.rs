@@ -1437,7 +1437,7 @@ impl App {
     /// it runs.
     pub fn replay_summary(&self) -> Option<String> {
         let info = self.capture.as_ref()?;
-        self.replay_done.then(|| info.summary().line(info))
+        self.replay_done.then(|| info.line())
     }
 
     /// The state dump as pretty JSON (`--dump-state`, Ctrl+J).
@@ -1534,7 +1534,7 @@ impl App {
                     if !self.replay_done {
                         if let Some(info) = &self.capture {
                             self.replay_done = true;
-                            let line = info.summary().line(info);
+                            let line = info.line();
                             log::info!("mex: replay finished: {line}");
                             self.show_status(format!("replay finished: {line}"));
                         }

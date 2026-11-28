@@ -4,7 +4,8 @@
 //! Link-layer frame to mDNS datagram: just enough of the link, IP and
 //! UDP headers to find a datagram sent to port 5353, its addresses, and
 //! (Linux cooked v2) the interface it was captured on. Nothing is
-//! dissected past that; fragments are not reassembled.
+//! dissected past that; fragments are not reassembled (a first fragment
+//! to 5353 reads as malformed).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
@@ -18,8 +19,10 @@ const ETHERTYPE_IPV6: u16 = 0x86dd;
 const VLAN_TAGS: [u16; 3] = [0x8100, 0x88a8, 0x9100];
 const PROTO_UDP: u8 = 17;
 /// IPv6 extension headers walked over: hop-by-hop, routing, destination
-/// options. A fragment header (44) ends the walk.
+/// options.
 const IPV6_EXT: [u8; 3] = [0, 43, 60];
+/// The IPv6 fragment header: always 8 bytes.
+const IPV6_FRAGMENT: u8 = 44;
 
 /// A UDP datagram sent to the mDNS port.
 #[derive(Debug)]
@@ -35,12 +38,23 @@ pub struct Datagram<'a> {
 #[derive(Debug)]
 pub enum Frame<'a> {
     Mdns(Datagram<'a>),
-    /// Sent to the mDNS port, but cut short: the UDP length claims more
-    /// than the capture holds.
-    Malformed,
-    /// Anything else: not IP, not UDP, another port, a fragment, or
-    /// headers cut short before the port could be read.
+    /// Sent to the mDNS port, but unreadable: cut short (the UDP length
+    /// claims more than the capture holds) or the first fragment of a
+    /// message mex does not reassemble. Carries the sender.
+    Malformed(SocketAddr),
+    /// Anything else: not IP, not UDP, another port, a later fragment,
+    /// or headers cut short before the port could be read.
     Other,
+}
+
+/// A UDP segment and the IP header facts around it.
+struct Segment<'a> {
+    src: IpAddr,
+    dst: IpAddr,
+    udp: &'a [u8],
+    /// The first fragment of a fragmented packet: the UDP header is
+    /// there, the rest of the datagram is not.
+    fragment: bool,
 }
 
 pub fn extract(linktype: LinkType, data: &[u8]) -> Frame<'_> {
@@ -93,10 +107,10 @@ fn ip_datagram(ip: &[u8], ifindex: Option<u32>) -> Frame<'_> {
         Some(6) => ipv6_udp(ip),
         _ => None,
     };
-    let Some((src, dst, udp)) = parsed else {
+    let Some(segment) = parsed else {
         return Frame::Other;
     };
-    let Some(header) = udp.get(..8) else {
+    let Some(header) = segment.udp.get(..8) else {
         return Frame::Other;
     };
     let sport = u16::from_be_bytes([header[0], header[1]]);
@@ -106,38 +120,48 @@ fn ip_datagram(ip: &[u8], ifindex: Option<u32>) -> Frame<'_> {
     if dport != MDNS_PORT {
         return Frame::Other;
     }
+    let source = SocketAddr::new(segment.src, sport);
+    if segment.fragment {
+        return Frame::Malformed(source);
+    }
     let len = usize::from(u16::from_be_bytes([header[4], header[5]]));
-    match udp.get(8..len.max(8)) {
+    match segment.udp.get(8..len.max(8)) {
         Some(payload) if len >= 8 => Frame::Mdns(Datagram {
-            source: SocketAddr::new(src, sport),
-            dst,
+            source,
+            dst: segment.dst,
             ifindex,
             payload,
         }),
-        _ => Frame::Malformed,
+        _ => Frame::Malformed(source),
     }
 }
 
-/// Source, destination and UDP segment of an unfragmented IPv4 packet,
-/// bounded by its total length (Ethernet pads short frames).
-fn ipv4_udp(ip: &[u8]) -> Option<(IpAddr, IpAddr, &[u8])> {
+/// The UDP segment of an IPv4 packet, bounded by its total length
+/// (Ethernet pads short frames). Later fragments carry no UDP header and
+/// read as none.
+fn ipv4_udp(ip: &[u8]) -> Option<Segment<'_>> {
     let header = ip.get(..20)?;
     let ihl = usize::from(header[0] & 0x0f) * 4;
     let total = usize::from(u16::from_be_bytes([header[2], header[3]]));
     let more_fragments = header[6] & 0x20 != 0;
     let offset = u16::from_be_bytes([header[6] & 0x1f, header[7]]);
-    if header[9] != PROTO_UDP || more_fragments || offset != 0 || ihl < 20 {
+    if header[9] != PROTO_UDP || offset != 0 || ihl < 20 {
         return None;
     }
     let src = Ipv4Addr::new(header[12], header[13], header[14], header[15]);
     let dst = Ipv4Addr::new(header[16], header[17], header[18], header[19]);
-    let end = total.clamp(ihl, ip.len());
-    Some((src.into(), dst.into(), ip.get(ihl..end)?))
+    Some(Segment {
+        src: src.into(),
+        dst: dst.into(),
+        udp: ip.get(ihl..total.min(ip.len()))?,
+        fragment: more_fragments,
+    })
 }
 
-/// Source, destination and UDP segment of an IPv6 packet, past the
-/// extension headers that may precede UDP, bounded by its payload length.
-fn ipv6_udp(ip: &[u8]) -> Option<(IpAddr, IpAddr, &[u8])> {
+/// The UDP segment of an IPv6 packet, past the extension headers that
+/// may precede UDP, bounded by its payload length. A fragment header
+/// yields the first fragment's UDP header; later fragments none.
+fn ipv6_udp(ip: &[u8]) -> Option<Segment<'_>> {
     let header = ip.get(..40)?;
     let payload_len = usize::from(u16::from_be_bytes([header[4], header[5]]));
     let mut next = header[6];
@@ -150,11 +174,30 @@ fn ipv6_udp(ip: &[u8]) -> Option<(IpAddr, IpAddr, &[u8])> {
     let dst = Ipv6Addr::from(octets(24));
     let end = (40 + payload_len).min(ip.len());
     let mut body = ip.get(40..end)?;
-    while IPV6_EXT.contains(&next) {
-        let ext = body.get(..2)?;
-        let len = (usize::from(ext[1]) + 1) * 8;
-        next = ext[0];
-        body = body.get(len..)?;
+    let mut fragment = false;
+    loop {
+        if IPV6_EXT.contains(&next) {
+            let ext = body.get(..2)?;
+            let len = (usize::from(ext[1]) + 1) * 8;
+            next = ext[0];
+            body = body.get(len..)?;
+        } else if next == IPV6_FRAGMENT && !fragment {
+            let ext = body.get(..8)?;
+            let offset = u16::from_be_bytes([ext[2], ext[3]]) >> 3;
+            if offset != 0 {
+                return None;
+            }
+            next = ext[0];
+            body = &body[8..];
+            fragment = true;
+        } else {
+            break;
+        }
     }
-    (next == PROTO_UDP).then_some((src.into(), dst.into(), body))
+    (next == PROTO_UDP).then_some(Segment {
+        src: src.into(),
+        dst: dst.into(),
+        udp: body,
+        fragment,
+    })
 }

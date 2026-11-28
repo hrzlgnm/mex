@@ -129,21 +129,50 @@ fn traffic_not_sent_to_the_mdns_port_is_other() {
 }
 
 #[test]
-fn fragments_are_other_not_malformed() {
-    // More-fragments set: mex reassembles nothing.
+fn a_first_fragment_to_the_mdns_port_is_malformed() {
+    // RFC 6762 §17 allows 9000-byte messages, which fragment on a
+    // 1500-byte link; mex reassembles nothing, but the first fragment
+    // names the port, so the message counts as an mDNS candidate it
+    // could not read.
+    let src: SocketAddr = "10.0.0.1:5353".parse().unwrap();
     let mut ip = ipv4(
         [10, 0, 0, 1],
         [224, 0, 0, 251],
         17,
         &udp(MDNS_PORT, MDNS_PORT, PAYLOAD),
     );
-    ip[6] = 0x20;
-    assert!(matches!(extract(LinkType::Raw, &ip), Frame::Other));
-    // IPv6 fragment header.
+    ip[6] = 0x20; // more fragments, offset 0
+    assert!(matches!(extract(LinkType::Raw, &ip), Frame::Malformed(s) if s == src));
+    // IPv6 fragment header: next = UDP, offset 0, more fragments.
     let mut body = vec![17, 0, 0, 1, 0, 0, 0, 1];
     body.extend(udp(MDNS_PORT, MDNS_PORT, PAYLOAD));
     let ip6 = ipv6(V6_SRC, V6_GROUP, 44, &body);
-    assert!(matches!(extract(LinkType::Raw, &ip6), Frame::Other));
+    assert!(matches!(
+        extract(LinkType::Raw, &ip6),
+        Frame::Malformed(s) if s == SocketAddr::new(IpAddr::V6(V6_SRC), 5353)
+    ));
+}
+
+#[test]
+fn later_fragments_and_fragments_to_other_ports_are_other() {
+    // A later fragment carries no UDP header: nothing says it is mDNS.
+    let mut ip = ipv4([10, 0, 0, 1], [224, 0, 0, 251], 17, &[0; 16]);
+    ip[7] = 0xb9; // offset 185 * 8
+    assert!(matches!(extract(LinkType::Raw, &ip), Frame::Other));
+    let mut body = vec![17, 0, 0x05, 0xc8, 0, 0, 0, 1];
+    body.extend([0; 16]);
+    assert!(matches!(
+        extract(LinkType::Raw, &ipv6(V6_SRC, V6_GROUP, 44, &body)),
+        Frame::Other
+    ));
+    let mut ssdp = ipv4(
+        [10, 0, 0, 1],
+        [239, 255, 255, 250],
+        17,
+        &udp(1900, 1900, PAYLOAD),
+    );
+    ssdp[6] = 0x20;
+    assert!(matches!(extract(LinkType::Raw, &ssdp), Frame::Other));
 }
 
 #[test]
@@ -154,7 +183,7 @@ fn an_mdns_datagram_cut_short_is_malformed() {
     frame.truncate(frame.len() - 3);
     assert!(matches!(
         extract(LinkType::Ethernet, &frame),
-        Frame::Malformed
+        Frame::Malformed(s) if s == "10.0.0.1:5353".parse::<SocketAddr>().unwrap()
     ));
 }
 
@@ -176,4 +205,12 @@ fn ethernet_padding_past_the_ip_length_is_dropped() {
     let mut frame = eth_v4_mdns([10, 0, 0, 1], b"q");
     frame.extend([0; 20]);
     assert_eq!(mdns(extract(LinkType::Ethernet, &frame)).3, b"q");
+}
+
+#[test]
+fn an_ipv4_header_length_past_the_packet_is_other() {
+    // IHL 15 (60 bytes) in a 20-byte packet: corrupt, not a crash.
+    let mut ip = ipv4([10, 0, 0, 1], [224, 0, 0, 251], 17, &[]);
+    ip[0] = 0x4f;
+    assert!(matches!(extract(LinkType::Raw, &ip), Frame::Other));
 }
