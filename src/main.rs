@@ -12,7 +12,7 @@ mod dump;
 mod logging;
 mod ui;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use std::str::FromStr;
 
@@ -146,9 +146,11 @@ fn open_capture(args: &Args) -> Result<Option<capture::Replay>> {
     .map(Some)
 }
 
-/// `--capture` with `--dump-state`: replay to the end, write the dump,
-/// and return the summary line.
-fn run_capture_dump(args: &Args) -> Result<String> {
+/// `--capture` with `--dump-state`: replay to the end, write the dump
+/// (to `stdout` for `-`), and return the summary line. A replay a read
+/// error stopped early still writes what it had, then fails with the
+/// summary, so scripts see the exit status.
+fn run_capture_dump(args: &Args, stdout: &mut dyn std::io::Write) -> Result<String> {
     let (Some(replay), Some(target)) = (open_capture(args)?, args.dump_state.as_deref()) else {
         anyhow::bail!("--dump-state needs --capture");
     };
@@ -161,16 +163,18 @@ fn run_capture_dump(args: &Args) -> Result<String> {
     app.replay_to_end();
     let json = app.state_dump_json()?;
     if target == "-" {
-        use std::io::Write;
-        let mut out = std::io::stdout().lock();
-        out.write_all(json.as_bytes())?;
-        out.write_all(b"\n")?;
-        out.flush()?;
+        stdout.write_all(json.as_bytes())?;
+        stdout.write_all(b"\n")?;
+        stdout.flush()?;
     } else {
         std::fs::write(target, format!("{json}\n"))
-            .map_err(|e| anyhow::anyhow!("cannot write state dump to {target}: {e}"))?;
+            .with_context(|| format!("cannot write state dump to {target}"))?;
     }
-    Ok(app.replay_summary().unwrap_or_default())
+    let summary = app.replay_summary().unwrap_or_default();
+    if app.replay_error().is_some() {
+        anyhow::bail!("{summary}");
+    }
+    Ok(summary)
 }
 
 fn parse_log_level(value: &str) -> Result<log::LevelFilter, String> {
@@ -183,7 +187,7 @@ fn main() -> Result<()> {
     // target, the summary to stderr.
     if args.dump_state.is_some() {
         init_logging(args.log_file.as_deref(), false, args.log_level)?;
-        let summary = run_capture_dump(&args)?;
+        let summary = run_capture_dump(&args, &mut std::io::stdout().lock())?;
         eprintln!("mex: {summary}");
         return Ok(());
     }
@@ -229,7 +233,12 @@ fn main() -> Result<()> {
     if let Some(summary) = app.replay_summary() {
         eprintln!("mex: {summary}");
     }
-    res
+    res?;
+    // A replay a read error cut short fails the run, as with --dump-state.
+    if let Some(e) = app.replay_error() {
+        anyhow::bail!("capture replay stopped early: {e}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -368,9 +377,8 @@ mod tests {
         assert_eq!(args.replay_speed, 2.5);
     }
 
-    #[test]
-    fn a_capture_replays_to_a_state_dump_file() {
-        // A classic pcap holding one Ethernet frame: an mDNS PTR answer.
+    /// A classic pcap holding one Ethernet frame: an mDNS PTR answer.
+    fn one_packet_pcap() -> Vec<u8> {
         let mut reply = simple_dns::Packet::new_reply(0);
         reply.answers.push(simple_dns::ResourceRecord::new(
             simple_dns::Name::new_unchecked("_http._tcp.local"),
@@ -398,7 +406,32 @@ mod tests {
         pcap.extend((frame.len() as u32).to_le_bytes());
         pcap.extend((frame.len() as u32).to_le_bytes());
         pcap.extend(&frame);
+        pcap
+    }
 
+    /// A fresh scratch directory for one test.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mex-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn dump_args(input: &std::path::Path, target: &str) -> Args {
+        Args::try_parse_from([
+            "mex",
+            "--capture",
+            input.to_str().unwrap(),
+            "--replay-speed",
+            "0",
+            "--dump-state",
+            target,
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_capture_replays_to_a_state_dump_file() {
+        let pcap = one_packet_pcap();
         let dir = std::env::temp_dir().join(format!("mex-capture-dump-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("in.pcap");
@@ -414,8 +447,10 @@ mod tests {
             output.to_str().unwrap(),
         ])
         .unwrap();
-        let summary = run_capture_dump(&args).unwrap();
+        let mut stdout = Vec::new();
+        let summary = run_capture_dump(&args, &mut stdout).unwrap();
         assert!(summary.contains("1 parsed"), "{summary}");
+        assert!(stdout.is_empty(), "the dump went to its file");
         let dump: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&output).unwrap()).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -428,6 +463,76 @@ mod tests {
             .unwrap()
             .iter()
             .any(|g| g["name"].as_str().unwrap().starts_with("Printer")));
+    }
+
+    #[test]
+    fn a_dump_to_dash_goes_to_stdout() {
+        let dir = scratch("capture-stdout");
+        let input = dir.join("in.pcap");
+        std::fs::write(&input, one_packet_pcap()).unwrap();
+        let mut stdout = Vec::new();
+        run_capture_dump(&dump_args(&input, "-"), &mut stdout).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let text = String::from_utf8(stdout).unwrap();
+        assert!(text.ends_with("}\n"), "one JSON document and a newline");
+        let dump: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(dump["capture"]["source"], input.to_str().unwrap());
+    }
+
+    #[test]
+    fn a_dump_that_cannot_be_written_is_an_error() {
+        let dir = scratch("capture-unwritable");
+        let input = dir.join("in.pcap");
+        std::fs::write(&input, one_packet_pcap()).unwrap();
+        // The directory itself: no file can be written there.
+        let err = run_capture_dump(&dump_args(&input, dir.to_str().unwrap()), &mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(err.contains("cannot write state dump"), "{err}");
+    }
+
+    #[test]
+    fn a_replay_stopped_by_an_error_writes_its_dump_and_fails() {
+        // A record longer than any frame: the replay stops there.
+        let mut pcap = one_packet_pcap();
+        pcap.extend([0; 8]);
+        pcap.extend(u32::MAX.to_le_bytes());
+        pcap.extend(u32::MAX.to_le_bytes());
+        let dir = scratch("capture-error");
+        let input = dir.join("in.pcap");
+        let output = dir.join("out.json");
+        std::fs::write(&input, pcap).unwrap();
+        let err = run_capture_dump(
+            &dump_args(&input, output.to_str().unwrap()),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        let written = std::fs::read_to_string(&output);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let err = format!("{err:#}");
+        assert!(err.contains("stopped early"), "{err}");
+        assert!(err.contains("1 parsed"), "the summary rides along: {err}");
+        let dump: serde_json::Value = serde_json::from_str(&written.unwrap()).unwrap();
+        assert_eq!(dump["capture"]["complete"], false);
+        assert_eq!(dump["capture"]["parsed"], 1);
+    }
+
+    #[test]
+    fn without_a_capture_nothing_is_replayed() {
+        assert!(open_capture(&Args::try_parse_from(["mex"]).unwrap())
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_missing_capture_file_is_named_in_the_error() {
+        let args = Args::try_parse_from(["mex", "--capture", "/nonexistent/x.pcap"]).unwrap();
+        let err = format!("{:#}", open_capture(&args).err().unwrap());
+        assert!(
+            err.contains("cannot open capture /nonexistent/x.pcap"),
+            "{err}"
+        );
     }
 
     #[test]

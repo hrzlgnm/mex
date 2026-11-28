@@ -160,7 +160,8 @@ fn ipv4_udp(ip: &[u8]) -> Option<Segment<'_>> {
 
 /// The UDP segment of an IPv6 packet, past the extension headers that
 /// may precede UDP, bounded by its payload length. A fragment header
-/// yields the first fragment's UDP header; later fragments none.
+/// yields the first fragment's UDP header (or, for an atomic fragment,
+/// the whole datagram); later fragments none.
 fn ipv6_udp(ip: &[u8]) -> Option<Segment<'_>> {
     let header = ip.get(..40)?;
     let payload_len = usize::from(u16::from_be_bytes([header[4], header[5]]));
@@ -175,21 +176,25 @@ fn ipv6_udp(ip: &[u8]) -> Option<Segment<'_>> {
     let end = (40 + payload_len).min(ip.len());
     let mut body = ip.get(40..end)?;
     let mut fragment = false;
+    let mut seen_fragment_header = false;
     loop {
         if IPV6_EXT.contains(&next) {
             let ext = body.get(..2)?;
             let len = (usize::from(ext[1]) + 1) * 8;
             next = ext[0];
             body = body.get(len..)?;
-        } else if next == IPV6_FRAGMENT && !fragment {
+        } else if next == IPV6_FRAGMENT && !seen_fragment_header {
             let ext = body.get(..8)?;
-            let offset = u16::from_be_bytes([ext[2], ext[3]]) >> 3;
-            if offset != 0 {
+            let word = u16::from_be_bytes([ext[2], ext[3]]);
+            if word >> 3 != 0 {
                 return None;
             }
             next = ext[0];
             body = &body[8..];
-            fragment = true;
+            // M clear at offset 0: an atomic fragment (RFC 6946), the
+            // whole datagram.
+            fragment = word & 1 != 0;
+            seen_fragment_header = true;
         } else {
             break;
         }

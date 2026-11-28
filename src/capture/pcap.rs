@@ -109,7 +109,10 @@ impl<R: Read> Reader<R> {
             (_, MAGIC_NS) => (true, true),
             _ => bail!("not a pcap capture (magic {word:02x?})"),
         };
-        let linktype_code = read_u32(&header[20..24], big_endian);
+        // LINKTYPE is the low 16 bits; the upper ones may carry the FCS
+        // length (bits 28-31) and its flag (bit 26), which the IP length
+        // already bounds the payload past.
+        let linktype_code = read_u32(&header[20..24], big_endian) & 0xffff;
         let Some(linktype) = LinkType::from_code(linktype_code) else {
             bail!(
                 "unsupported capture link type {linktype_code}; mex reads \

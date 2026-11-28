@@ -143,6 +143,11 @@ impl Info {
         self.summary().line(self)
     }
 
+    /// The read error that ended the replay early, if one did.
+    pub fn error(&self) -> Option<String> {
+        self.summary().error
+    }
+
     fn update(&self, f: impl FnOnce(&mut Summary)) {
         let mut guard = self
             .summary
@@ -212,6 +217,14 @@ pub fn start(
     })
 }
 
+/// An mDNS datagram taken out of its frame, waiting for its receive time.
+struct Candidate {
+    source: std::net::SocketAddr,
+    dst: std::net::IpAddr,
+    ifindex: Option<u32>,
+    payload: Vec<u8>,
+}
+
 struct Player {
     linktype: pcap::LinkType,
     iface: Option<String>,
@@ -248,28 +261,49 @@ impl Player {
         while let Some(record) = reader.next_packet()? {
             self.note_read(record.ts);
             let offset = record.ts.saturating_sub(*first.get_or_insert(record.ts));
-            let target = *start.get_or_insert_with(Instant::now) + offset.div_f64(speed);
+            let start = *start.get_or_insert_with(Instant::now);
+            let Some(candidate) = self.classify(&record.data) else {
+                continue;
+            };
+            // A tiny speed scales an offset past any clock.
+            let target = Duration::try_from_secs_f64(offset.as_secs_f64() / speed)
+                .ok()
+                .and_then(|scaled| start.checked_add(scaled))
+                .with_context(|| {
+                    format!(
+                        "replay speed {speed} puts a packet {:.3}s into the capture beyond the clock",
+                        offset.as_secs_f64()
+                    )
+                })?;
             let now = Instant::now();
             if target > now {
                 thread::sleep(target - now);
             }
-            if !self.deliver(&record.data, target) {
+            if !self.deliver(candidate, target) {
                 break;
             }
         }
         Ok(())
     }
 
-    /// Read the whole capture, then deliver it at once with the latest
-    /// packet stamped now and the others their capture offset before it.
+    /// Read the whole capture, then deliver its mDNS datagrams at once,
+    /// in capture-time order, with the latest packet stamped now and the
+    /// others their capture offset before it. Only the datagrams are
+    /// held, not the frames around them.
     fn fast(&self, reader: &mut CaptureReader) -> Result<()> {
-        let mut records = Vec::new();
+        let mut candidates = Vec::new();
+        let mut span: Option<(Duration, Duration)> = None;
         let mut failed = None;
         loop {
             match reader.next_packet() {
                 Ok(Some(record)) => {
                     self.note_read(record.ts);
-                    records.push((record.ts, record.data));
+                    span = Some(span.map_or((record.ts, record.ts), |(lo, hi)| {
+                        (lo.min(record.ts), hi.max(record.ts))
+                    }));
+                    if let Some(candidate) = self.classify(&record.data) {
+                        candidates.push((record.ts, candidate));
+                    }
                 }
                 Ok(None) => break,
                 // Deliver what was read before the error, as paced
@@ -280,19 +314,21 @@ impl Player {
                 }
             }
         }
-        let latest = records.iter().map(|(ts, _)| *ts).max().unwrap_or_default();
-        let earliest = records.iter().map(|(ts, _)| *ts).min().unwrap_or_default();
-        let span = latest - earliest;
+        let (earliest, latest) = span.unwrap_or_default();
         let now = Instant::now();
-        let base = now.checked_sub(span);
+        let base = now.checked_sub(latest - earliest);
         if base.is_none() {
             log::warn!(
                 "mex: capture spans {:.0}s, more than this clock reaches back; its packets are all stamped now",
-                span.as_secs_f64()
+                (latest - earliest).as_secs_f64()
             );
         }
-        for (ts, data) in records {
-            if !self.deliver(&data, base.map_or(now, |b| b + (ts - earliest))) {
+        // A merged capture may list a newer packet first: ingest has no
+        // clock of its own, so the older one must not land last. Stable,
+        // so packets of one instant keep their order.
+        candidates.sort_by_key(|(ts, _)| *ts);
+        for (ts, candidate) in candidates {
+            if !self.deliver(candidate, base.map_or(now, |b| b + (ts - earliest))) {
                 break;
             }
         }
@@ -308,31 +344,41 @@ impl Player {
         });
     }
 
-    /// Classify, parse and send one frame. Returns `false` once the app
-    /// is gone.
-    fn deliver(&self, data: &[u8], at: Instant) -> bool {
-        let datagram = match frame::extract(self.linktype, data) {
-            frame::Frame::Mdns(d) => d,
+    /// The mDNS datagram in a frame, if any; everything else is counted
+    /// here, as skipped or malformed.
+    fn classify(&self, data: &[u8]) -> Option<Candidate> {
+        match frame::extract(self.linktype, data) {
+            frame::Frame::Mdns(d) => Some(Candidate {
+                source: d.source,
+                dst: d.dst,
+                ifindex: d.ifindex,
+                payload: d.payload.to_vec(),
+            }),
             frame::Frame::Malformed(source) => {
                 self.note_malformed(source);
-                return true;
+                None
             }
             frame::Frame::Other => {
                 self.info.update(|s| s.skipped += 1);
-                return true;
+                None
             }
-        };
-        let iface = match (&self.iface, datagram.ifindex) {
+        }
+    }
+
+    /// Parse and send one datagram, received `at`. Returns `false` once
+    /// the app is gone.
+    fn deliver(&self, candidate: Candidate, at: Instant) -> bool {
+        let iface = match (&self.iface, candidate.ifindex) {
             (Some(name), _) => name.clone(),
             (None, Some(idx)) => format!("{DEFAULT_IFACE}{idx}"),
             (None, None) => DEFAULT_IFACE.to_string(),
         };
         let parsed = browse::parse_packet_at(
-            datagram.payload,
-            datagram.source,
-            datagram.dst,
+            &candidate.payload,
+            candidate.source,
+            candidate.dst,
             &iface,
-            datagram.ifindex.unwrap_or(0),
+            candidate.ifindex.unwrap_or(0),
             at,
         );
         match parsed {
@@ -344,7 +390,7 @@ impl Player {
                 self.tx.send(ev).is_ok()
             }
             None => {
-                self.note_malformed(datagram.source);
+                self.note_malformed(candidate.source);
                 true
             }
         }

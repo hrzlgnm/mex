@@ -1440,6 +1440,12 @@ impl App {
         self.replay_done.then(|| info.line())
     }
 
+    /// The read error that ended the replay early; `None` live, while
+    /// it runs, or when it read the whole capture.
+    pub fn replay_error(&self) -> Option<String> {
+        self.capture.as_ref()?.error()
+    }
+
     /// The state dump as pretty JSON (`--dump-state`, Ctrl+J).
     pub fn state_dump_json(&self) -> Result<String> {
         Ok(serde_json::to_string_pretty(&self.state_dump())?)
@@ -1627,10 +1633,12 @@ impl App {
             // The service's PTR and subtype PTR rows, read from the
             // cache's per-type stores (#462).
             let ptrs = records.instance_ptrs(&svc.instance, &svc.service_type);
-            if ptrs.is_empty() && own.is_empty() {
-                continue;
-            }
-            let gone = if !ptrs.is_empty() {
+            // No rows left at all: every one lapsed and left the cache,
+            // e.g. a replayed service announced longer ago than its TTL
+            // plus the entry grace, filed and expired in one tick.
+            let gone = if ptrs.is_empty() && own.is_empty() {
+                true
+            } else if !ptrs.is_empty() {
                 !ptrs.iter().any(|r| is_live(r))
             } else {
                 !own.iter().any(|r| is_live(r))

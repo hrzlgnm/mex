@@ -141,7 +141,10 @@ querier's, and unicast replies are not checked against local subnets
 (RFC 6762 §11) as live ones are. IP fragments are not reassembled: a
 first fragment sent to 5353 counts as malformed. At a speed other than 1
 record ages scale with it while TTLs do not, so expiry and refresh timing
-read as at that speed.
+read as at that speed. `--replay-speed 0` holds the capture's mDNS
+datagrams (not the rest of its traffic) in memory until it has read them
+all. A replay that a read error stops early keeps what it replayed, and
+mex exits with an error (after writing the dump, with `--dump-state`).
 
 ## Layout
 

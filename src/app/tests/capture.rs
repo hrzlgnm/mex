@@ -12,22 +12,29 @@ use std::time::Duration;
 const T0: u64 = 1_700_000_000;
 
 fn announcement(instance: &str) -> Vec<u8> {
+    announcement_with(instance, 80, 120)
+}
+
+/// An announcement whose SRV names `port`, every record living `ttl`
+/// seconds (the PTR 4500 when `ttl` is 120, as in the helper above).
+fn announcement_with(instance: &str, port: u16, ttl: u32) -> Vec<u8> {
     let full = format!("{instance}._http._tcp.local");
+    let ptr_ttl = if ttl == 120 { 4500 } else { ttl };
     let mut p = Packet::new_reply(0);
     p.answers.push(ResourceRecord::new(
         Name::new_unchecked("_http._tcp.local"),
         CLASS::IN,
-        4500,
+        ptr_ttl,
         rdata::RData::PTR(Name::new_unchecked(&full).into()),
     ));
     let mut srv = ResourceRecord::new(
         Name::new_unchecked(&full),
         CLASS::IN,
-        120,
+        ttl,
         rdata::RData::SRV(rdata::SRV {
             priority: 0,
             weight: 0,
-            port: 80,
+            port,
             target: Name::new_unchecked("host.local"),
         }),
     );
@@ -36,7 +43,7 @@ fn announcement(instance: &str) -> Vec<u8> {
     let mut a = ResourceRecord::new(
         Name::new_unchecked("host.local"),
         CLASS::IN,
-        120,
+        ttl,
         rdata::RData::A(rdata::A {
             address: u32::from(std::net::Ipv4Addr::new(192, 168, 1, 7)),
         }),
@@ -65,13 +72,18 @@ fn mdns_frame(payload: &[u8]) -> Vec<u8> {
 
 /// A classic little-endian microsecond pcap of Ethernet frames.
 fn pcap(packets: &[(Duration, Vec<u8>)]) -> Vec<u8> {
+    pcap_of(1, packets)
+}
+
+/// A classic little-endian microsecond pcap of `linktype` frames.
+fn pcap_of(linktype: u32, packets: &[(Duration, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(0xa1b2_c3d4u32.to_le_bytes());
     out.extend(2u16.to_le_bytes());
     out.extend(4u16.to_le_bytes());
     out.extend([0; 8]);
     out.extend(65535u32.to_le_bytes());
-    out.extend(1u32.to_le_bytes());
+    out.extend(linktype.to_le_bytes());
     for (ts, frame) in packets {
         out.extend((ts.as_secs() as u32).to_le_bytes());
         out.extend(ts.subsec_micros().to_le_bytes());
@@ -83,8 +95,12 @@ fn pcap(packets: &[(Duration, Vec<u8>)]) -> Vec<u8> {
 }
 
 fn replay(bytes: Vec<u8>, speed: f64, iface: Option<&str>) -> App {
+    replay_from(Box::new(std::io::Cursor::new(bytes)), speed, iface)
+}
+
+fn replay_from(reader: Box<dyn std::io::Read + Send>, speed: f64, iface: Option<&str>) -> App {
     let replay = capture::start(
-        Box::new(std::io::Cursor::new(bytes)),
+        reader,
         "test.pcap".to_string(),
         speed,
         iface.map(str::to_string),
@@ -142,17 +158,7 @@ fn fast_replay_makes_the_last_packet_now_and_keeps_relative_ages() {
         None,
     );
     let dump = app.state_dump();
-    let age = |instance: &str| {
-        dump.services
-            .iter()
-            .find(|s| s.instance == instance)
-            .unwrap()
-            .answers
-            .iter()
-            .find(|r| r.rtype_str == "PTR")
-            .unwrap()
-            .age_secs
-    };
+    let age = |instance: &str| ptr_age(&dump, instance);
     assert_eq!(age("New"), 0);
     assert_eq!(age("Old"), 100);
 }
@@ -273,17 +279,7 @@ fn fast_replay_of_a_capture_out_of_order_measures_from_its_earliest_packet() {
         None,
     );
     let dump = app.state_dump();
-    let age = |instance: &str| {
-        dump.services
-            .iter()
-            .find(|s| s.instance == instance)
-            .unwrap()
-            .answers
-            .iter()
-            .find(|r| r.rtype_str == "PTR")
-            .unwrap()
-            .age_secs
-    };
+    let age = |instance: &str| ptr_age(&dump, instance);
     assert_eq!((age("Old"), age("Middle"), age("New")), (100, 50, 0));
     let cap = dump.capture.as_ref().unwrap();
     assert_eq!(cap.span_secs, 100.0);
@@ -345,4 +341,283 @@ fn a_live_app_dumps_no_capture_metadata() {
     let app = App::new().unwrap();
     let json = serde_json::to_value(app.state_dump()).unwrap();
     assert!(json.get("capture").is_none());
+}
+
+/// Reads `bytes`, then fails: a capture on a disk that went away.
+struct FailingAfter(std::io::Cursor<Vec<u8>>);
+
+impl std::io::Read for FailingAfter {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(buf)? {
+            0 => Err(std::io::Error::other("device gone")),
+            n => Ok(n),
+        }
+    }
+}
+
+fn diag_value(app: &App, key: &str) -> String {
+    let rows = app.diagnostics_rows();
+    let at = rows
+        .iter()
+        .position(|(k, v)| k == "Capture" && v.is_empty())
+        .expect("Capture section");
+    rows[at..]
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.clone())
+        .unwrap()
+}
+
+fn ptr_age(dump: &dump::StateDump, instance: &str) -> u64 {
+    dump.services
+        .iter()
+        .find(|s| s.instance == instance)
+        .unwrap()
+        .answers
+        .iter()
+        .find(|r| r.rtype_str == "PTR")
+        .unwrap()
+        .age_secs
+}
+
+#[test]
+fn a_tiny_replay_speed_ends_the_replay_with_an_error_instead_of_a_panic() {
+    // One second at speed 1e-300 is past any clock.
+    let app = replay(
+        pcap(&[
+            (at(0), mdns_frame(&announcement("A"))),
+            (at(1000), mdns_frame(&announcement("B"))),
+        ]),
+        1e-300,
+        None,
+    );
+    let dump = app.state_dump();
+    let cap = dump.capture.as_ref().unwrap();
+    assert!(!cap.complete);
+    assert!(
+        cap.error.as_deref().unwrap().contains("replay speed"),
+        "{:?}",
+        cap.error
+    );
+    assert_eq!(dump.services.len(), 1, "the packet before it was replayed");
+    assert!(app.replay_error().is_some());
+}
+
+#[test]
+fn fast_replay_delivers_a_merged_capture_in_time_order() {
+    // The newer SRV is listed first: it must still be the one that holds.
+    let app = replay(
+        pcap(&[
+            (
+                at(10_000),
+                mdns_frame(&announcement_with("Printer", 8081, 120)),
+            ),
+            (at(0), mdns_frame(&announcement_with("Printer", 80, 120))),
+        ]),
+        0.0,
+        None,
+    );
+    assert_eq!(app.state_dump().services[0].port, 8081);
+}
+
+#[test]
+fn a_service_replayed_from_records_already_gone_is_not_active() {
+    // Announced with 10 s TTLs 1000 s before the capture ends: its rows
+    // lapse and leave the cache in the tick that files them.
+    let app = replay(
+        pcap(&[
+            (at(0), mdns_frame(&announcement_with("Gone", 80, 10))),
+            (at(1_000_000), mdns_frame(&announcement("Here"))),
+        ]),
+        0.0,
+        None,
+    );
+    let dump = app.state_dump();
+    let active = |instance: &str| {
+        dump.services
+            .iter()
+            .find(|s| s.instance == instance)
+            .map(|s| s.is_active)
+    };
+    assert_eq!(active("Here"), Some(true));
+    assert_ne!(active("Gone"), Some(true));
+}
+
+#[test]
+fn a_read_error_mid_capture_keeps_what_was_replayed_and_is_reported() {
+    let mut bytes = pcap(&[(at(0), mdns_frame(&announcement("Printer")))]);
+    // A record header promising a frame the reader never delivers.
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(100u32.to_le_bytes());
+    bytes.extend(100u32.to_le_bytes());
+    for speed in [0.0, 1.0] {
+        let app = replay_from(
+            Box::new(FailingAfter(std::io::Cursor::new(bytes.clone()))),
+            speed,
+            None,
+        );
+        let dump = app.state_dump();
+        let cap = dump.capture.as_ref().unwrap();
+        assert_eq!(dump.services.len(), 1, "speed {speed}");
+        assert!(!cap.complete, "speed {speed}");
+        assert!(
+            cap.error.as_deref().unwrap().contains("device gone"),
+            "{:?}",
+            cap.error
+        );
+        assert!(app.replay_error().unwrap().contains("device gone"));
+        assert!(diag_value(&app, "replay").starts_with("stopped early ("));
+        assert!(app.replay_summary().unwrap().contains("stopped early: "));
+    }
+}
+
+#[test]
+fn a_linux_cooked_v2_capture_names_its_interface_index() {
+    let eth = mdns_frame(&announcement("Printer"));
+    let mut sll2 = vec![0x08, 0x00, 0, 0, 0, 0, 0, 4, 0, 1, 0, 6];
+    sll2.extend([2, 0, 0, 0, 0, 7, 0, 0]);
+    sll2.extend(&eth[14..]);
+    let app = replay(pcap_of(276, &[(at(0), sll2)]), 0.0, None);
+    let dump = app.state_dump();
+    let a = dump.services[0]
+        .answers
+        .iter()
+        .find(|r| r.rtype_str == "A")
+        .unwrap();
+    assert_eq!((a.iface.as_str(), a.ifindex), ("capture4", 4));
+    assert_eq!(dump.capture.as_ref().unwrap().linktype, "LINUX_SLL2");
+}
+
+#[test]
+fn an_empty_capture_replays_to_an_empty_state() {
+    let app = replay(pcap(&[]), 0.0, None);
+    let dump = app.state_dump();
+    let cap = dump.capture.as_ref().unwrap();
+    assert_eq!((cap.packets, cap.span_secs), (0, 0.0));
+    assert_eq!(
+        (cap.first_packet.as_str(), cap.last_packet.as_str()),
+        ("", "")
+    );
+    assert!(cap.complete);
+    assert_eq!(diag_value(&app, "span"), "—");
+}
+
+#[test]
+fn a_capture_cut_mid_record_says_so() {
+    let mut bytes = pcap(&[(at(0), mdns_frame(&announcement("Printer")))]);
+    bytes.extend([1, 0, 0]);
+    let app = replay(bytes, 0.0, None);
+    assert!(app.state_dump().capture.unwrap().truncated);
+    assert_eq!(
+        diag_value(&app, "replay"),
+        "complete, speed 0 (fast), ends mid-record"
+    );
+    assert!(app
+        .replay_summary()
+        .unwrap()
+        .ends_with("; capture ends mid-record"));
+}
+
+#[test]
+fn a_replay_stops_once_the_app_is_gone() {
+    for speed in [0.0, 1.0] {
+        let replay = capture::start(
+            Box::new(std::io::Cursor::new(pcap(&[
+                (at(0), mdns_frame(&announcement("A"))),
+                (at(1), mdns_frame(&announcement("B"))),
+            ]))),
+            "test.pcap".to_string(),
+            speed,
+            None,
+        )
+        .unwrap();
+        let info = replay.info.clone();
+        drop(replay.events);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !info.summary().complete && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The first send failed: nothing after it was parsed.
+        assert_eq!(info.summary().parsed, 1, "speed {speed}");
+    }
+}
+
+#[test]
+fn a_running_paced_replay_shows_as_running_at_its_speed() {
+    let mut app = App::from_capture(
+        capture::start(
+            Box::new(std::io::Cursor::new(pcap(&[
+                (at(0), mdns_frame(&announcement("A"))),
+                (at(60_000), mdns_frame(&announcement("B"))),
+            ]))),
+            "test.pcap".to_string(),
+            2.0,
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    app.tick();
+    assert_eq!(diag_value(&app, "replay"), "running, speed 2");
+    assert!(app.replay_summary().is_none());
+    assert!(app.replay_error().is_none());
+}
+
+#[test]
+fn headless_a_replay_runs_to_the_end_of_its_capture() {
+    let mut app = App::from_capture(
+        capture::start(
+            Box::new(std::io::Cursor::new(pcap(&[(
+                at(0),
+                mdns_frame(&announcement("Printer")),
+            )]))),
+            "test.pcap".to_string(),
+            0.0,
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    app.run(&mut None).unwrap();
+    assert_eq!(app.state_dump().services.len(), 1);
+    // Later ticks find the replay still over, and stay quiet.
+    assert!(!app.tick());
+    assert!(app.replay_summary().is_some());
+}
+
+#[test]
+fn a_replay_never_takes_this_hosts_links_or_addresses() {
+    let mut app = replay(pcap(&[]), 0.0, None);
+    app.last_ip_refresh = Instant::now() - Duration::from_secs(3600);
+    app.tick();
+    assert!(app.local_ips.is_empty());
+    assert!(app.link_stats.v4.is_empty() && app.link_stats.v6.is_empty());
+}
+
+#[test]
+fn a_live_app_has_no_replay_to_run() {
+    let mut app = App::new().unwrap();
+    app.replay_to_end();
+    assert!(app.replay_summary().is_none());
+    assert!(app.replay_error().is_none());
+}
+
+#[test]
+fn paced_replay_skips_other_traffic_without_waiting_for_it() {
+    // An ARP frame between two announcements: counted, never delivered.
+    let mut arp = vec![0xff; 12];
+    arp.extend([0x08, 0x06]);
+    arp.extend([0; 28]);
+    let app = replay(
+        pcap(&[
+            (at(0), mdns_frame(&announcement("A"))),
+            (at(50), arp),
+            (at(100), mdns_frame(&announcement("B"))),
+        ]),
+        1.0,
+        None,
+    );
+    let cap = app.state_dump().capture.unwrap();
+    assert_eq!((cap.parsed, cap.skipped), (2, 1));
 }

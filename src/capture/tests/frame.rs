@@ -214,3 +214,33 @@ fn an_ipv4_header_length_past_the_packet_is_other() {
     ip[0] = 0x4f;
     assert!(matches!(extract(LinkType::Raw, &ip), Frame::Other));
 }
+
+#[test]
+fn an_ipv6_atomic_fragment_is_a_whole_datagram() {
+    // RFC 6946: a fragment header with offset 0 and M clear holds the
+    // whole datagram.
+    let mut body = vec![17, 0, 0, 0, 0, 0, 0, 1];
+    body.extend(udp(MDNS_PORT, MDNS_PORT, PAYLOAD));
+    let ip6 = ipv6(V6_SRC, V6_GROUP, 44, &body);
+    assert_eq!(mdns(extract(LinkType::Raw, &ip6)).3, PAYLOAD);
+}
+
+#[test]
+fn cooked_headers_and_udp_headers_cut_short_are_other() {
+    assert!(matches!(
+        extract(LinkType::LinuxSll, &[0; 15]),
+        Frame::Other
+    ));
+    assert!(matches!(
+        extract(LinkType::LinuxSll2, &[0; 19]),
+        Frame::Other
+    ));
+    // A UDP segment of 4 bytes: no port to read.
+    let ip = ipv4(
+        [10, 0, 0, 1],
+        [224, 0, 0, 251],
+        17,
+        &[0x14, 0xe9, 0x14, 0xe9],
+    );
+    assert!(matches!(extract(LinkType::Raw, &ip), Frame::Other));
+}

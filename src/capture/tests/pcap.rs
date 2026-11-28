@@ -107,3 +107,72 @@ fn a_record_longer_than_any_frame_is_an_error() {
     let err = reader.next_packet().unwrap_err().to_string();
     assert!(err.contains("record length"), "{err}");
 }
+
+#[test]
+fn the_link_type_is_the_low_16_bits_of_its_word() {
+    // Bits 28-31 carry the FCS length (here 4 bytes of FCS, F bit set).
+    let (lt, _) = read_all(&pcap_le(0x2400_0001, &[]));
+    assert_eq!(lt, LinkType::Ethernet);
+    assert_eq!(
+        Reader::new(&pcap_le(0x2400_0001, &[])[..])
+            .unwrap()
+            .linktype_code(),
+        1
+    );
+}
+
+#[test]
+fn link_types_are_named_as_libpcap_names_them() {
+    for (lt, name) in [
+        (LinkType::Null, "NULL"),
+        (LinkType::Ethernet, "ETHERNET"),
+        (LinkType::Raw, "RAW"),
+        (LinkType::LinuxSll, "LINUX_SLL"),
+        (LinkType::LinuxSll2, "LINUX_SLL2"),
+        (LinkType::Ipv4, "IPV4"),
+        (LinkType::Ipv6, "IPV6"),
+    ] {
+        assert_eq!(lt.name(), name);
+    }
+}
+
+#[test]
+fn a_frame_cut_short_at_the_end_reads_as_end_of_capture() {
+    let mut bytes = pcap_le(1, &[(Duration::from_secs(1), vec![9; 8])]);
+    bytes.truncate(bytes.len() - 3);
+    let mut reader = Reader::new(&bytes[..]).unwrap();
+    assert!(reader.next_packet().unwrap().is_none());
+    assert!(reader.truncated());
+}
+
+/// Interrupts every other read, then fails once the bytes run out.
+struct Flaky {
+    bytes: std::io::Cursor<Vec<u8>>,
+    interrupt: bool,
+}
+
+impl std::io::Read for Flaky {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.interrupt = !self.interrupt;
+        if self.interrupt {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        match self.bytes.read(buf)? {
+            0 => Err(std::io::Error::other("device gone")),
+            n => Ok(n),
+        }
+    }
+}
+
+#[test]
+fn interrupted_reads_are_retried_and_errors_are_reported() {
+    let bytes = pcap_le(1, &[(Duration::from_secs(1), vec![9; 8])]);
+    let mut reader = Reader::new(Flaky {
+        bytes: std::io::Cursor::new(bytes),
+        interrupt: false,
+    })
+    .unwrap();
+    assert_eq!(reader.next_packet().unwrap().unwrap().data, vec![9; 8]);
+    let err = format!("{:#}", reader.next_packet().unwrap_err());
+    assert!(err.contains("device gone"), "{err}");
+}
