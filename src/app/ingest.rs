@@ -555,7 +555,12 @@ impl App {
                 .cloned()
                 .collect();
             for rec in &rows {
-                self.note_filed_record(svc_idx, rec);
+                // A row past its TTL but still in the grace window stays
+                // in the cache; replaying it as a live announcement would
+                // wrongly reactivate a withdrawn service.
+                if record_liveness(rec) == RecordLiveness::Live {
+                    self.note_filed_record(svc_idx, rec);
+                }
             }
         }
     }

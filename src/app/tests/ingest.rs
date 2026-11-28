@@ -1854,3 +1854,33 @@ fn multicast_rate_findings_are_opt_in() {
         "off by default"
     );
 }
+
+#[test]
+fn stale_cached_ptr_does_not_reactivate_service_on_promotion() {
+    let mut app = test_service_app();
+    assert!(app.services[0].is_active);
+
+    ingest(&mut app, &ptr_record(0));
+    assert!(!app.services[0].is_active);
+
+    // A stale PTR (expired, still in grace) sitting in the cache for a
+    // pending instance of the same name. Promoting it must not replay it
+    // as a live announcement.
+    let mut stale = ptr_record(10);
+    stale.received_at = Instant::now() - Duration::from_secs(50);
+    app.records.insert(&stale);
+    app.pending_instances.push(PendingService {
+        instance: "Test".to_string(),
+        service_type: "_http._tcp.local.".to_string(),
+        subtypes: Vec::new(),
+        questions: Vec::new(),
+        questions_dropped: 0,
+        last_seen: Instant::now(),
+    });
+
+    ingest(&mut app, &srv_record(120));
+    assert!(
+        !app.services[0].is_active,
+        "stale grace-period PTR must not reactivate a withdrawn service"
+    );
+}

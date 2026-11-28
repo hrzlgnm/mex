@@ -31,7 +31,7 @@ impl App {
                 add(anomalies::service_id(&svc.instance, &svc.service_type));
             }
         }
-        if !self.records.instances_on(&name).is_empty(svc) {
+        if !self.records.instances_on(&name).is_empty() {
             add(anomalies::host_id(&name));
         }
         for p in &self.pending_instances {
