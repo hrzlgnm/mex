@@ -361,14 +361,20 @@ impl App {
         // Newest record first, then the target's last-seen packet: the
         // shared buffer ages with total traffic, so a quiet target's
         // packets may all be gone while its answers live on.
+        // An ignored packet (#452) from the source counts when it is
+        // the newer one: the pane shows what the source sent last.
         let target = self.display_detail()?;
+        fn newest(log: &[browse::Event], source: std::net::SocketAddr) -> Option<&browse::Event> {
+            log.iter().rev().find(|ev| ev.source == source)
+        }
         for rec in target.all_answers().iter().rev() {
-            if let Some(ev) = self
-                .raw_events
-                .iter()
-                .rev()
-                .find(|ev| ev.source == rec.source)
-            {
+            let valid = newest(&self.raw_events, rec.source);
+            let ignored = newest(&self.ignored_events, rec.source);
+            if let Some(ev) = match (valid, ignored) {
+                (Some(v), Some(i)) if i.received_at > v.received_at => Some(i),
+                (Some(v), _) => Some(v),
+                (None, i) => i,
+            } {
                 return Some(ev);
             }
         }

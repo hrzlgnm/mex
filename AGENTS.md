@@ -74,7 +74,9 @@ Headless run (no TTY) logs to stderr.
   Messages with a non-zero OPCODE (RFC 6762 §18.3) and responses with a
   non-zero RCODE (§18.11), both `Event::is_ignored`, stop at ingest but
   stay in the packet log, and are dropped before the analyzer (#435);
-  non-zero-OPCODE ones are also counted in diagnostics.
+  non-zero-OPCODE ones are also counted in diagnostics. They are kept in
+  `App::ignored_events` (newest 200, the hex pane only), apart from the
+  2000 retained packets the analyzer reads (#452).
   Out-of-scope records, known answers and questions, and in-scope
   questions no row owns (#429), go to `sightings`
   (never rows, never query drivers; capped, expired by TTL/time; an
