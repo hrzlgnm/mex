@@ -217,6 +217,21 @@ pub fn start(
     })
 }
 
+/// Where fast replay puts the capture's earliest packet: `span` before
+/// `now`, so the latest one lands now. `None` when the clock cannot reach
+/// back that far (an unsigned clock's origin, e.g. boot); the packets are
+/// then all stamped now, logged once.
+fn fast_base(now: Instant, span: Duration) -> Option<Instant> {
+    let base = now.checked_sub(span);
+    if base.is_none() {
+        log::warn!(
+            "mex: capture spans {:.0}s, more than this clock reaches back; its packets are all stamped now",
+            span.as_secs_f64()
+        );
+    }
+    base
+}
+
 /// An mDNS datagram taken out of its frame, waiting for its receive time.
 struct Candidate {
     source: std::net::SocketAddr,
@@ -316,13 +331,7 @@ impl Player {
         }
         let (earliest, latest) = span.unwrap_or_default();
         let now = Instant::now();
-        let base = now.checked_sub(latest - earliest);
-        if base.is_none() {
-            log::warn!(
-                "mex: capture spans {:.0}s, more than this clock reaches back; its packets are all stamped now",
-                (latest - earliest).as_secs_f64()
-            );
-        }
+        let base = fast_base(now, latest - earliest);
         // A merged capture may list a newer packet first: ingest has no
         // clock of its own, so the older one must not land last. Stable,
         // so packets of one instant keep their order.

@@ -621,3 +621,23 @@ fn paced_replay_skips_other_traffic_without_waiting_for_it() {
     let cap = app.state_dump().capture.unwrap();
     assert_eq!((cap.parsed, cap.skipped), (2, 1));
 }
+
+#[test]
+fn a_live_app_stopped_before_its_headless_loop_returns_at_once() {
+    let mut app = App::new().unwrap();
+    app.running = false;
+    app.run(&mut None).unwrap();
+}
+
+#[test]
+fn a_live_listener_closing_its_channel_ends_no_replay() {
+    // Live, a closed channel means the listener stopped: there is no
+    // replay to finish, no summary to show.
+    let mut app = App::new().unwrap();
+    let (tx, rx) = mpsc::channel();
+    drop(tx);
+    app.rx = rx;
+    app.tick();
+    assert!(!app.replay_done);
+    assert!(app.status_msg.is_none());
+}

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 mod frame;
 mod pcap;
+mod replay;
 
 /// Microsecond-resolution classic pcap magic.
 const MAGIC_US: u32 = 0xa1b2_c3d4;
