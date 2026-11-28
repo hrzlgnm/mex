@@ -805,6 +805,30 @@ impl App {
             // runs first anyway.
             self.services[svc_idx].is_active = true;
         }
+        self.note_filed_record(svc_idx, rec);
+    }
+
+    /// The per-service effects of filing `rec`, whatever store holds
+    /// the row: activity, reactivation on a live PTR, the RFC 6762
+    /// §5.2 requery reset, and §7.1 dampening. Storage is the
+    /// caller's business (see [`App::push_record`]); a goodbye (TTL 0)
+    /// passes through with its packet noted and nothing reactivated.
+    fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
+        // Host addresses are not signs of service life: filing one on an
+        // already-withdrawn service must not extend its grace deadline.
+        // Only live PTRs reactivate, so an address never clears `withdrawn`.
+        let withdrawn = !self.services[svc_idx].is_active;
+        let prev_seen = self.services[svc_idx].last_seen;
+        self.services[svc_idx].last_seen = Instant::now();
+        if rec.ttl > 0 && rec.rtype == 12 {
+            // Only a live PTR (re)announcement puts the service back on
+            // the browse list. Answers to our own SRV re-queries must not
+            // resurrect a withdrawn service: the phone is still on the
+            // network and answers, but it no longer browses the service.
+            // TTL 0 goodbyes pass through without reactivating; mark_goodbye
+            // runs first anyway.
+            self.services[svc_idx].is_active = true;
+        }
         // Fresh answer resets the RFC 6762 §5.2 requery schedule, but only
         // if no row for this key is still inside its 80%-TTL window:
         // sibling rows with other rdata/sources may still need their

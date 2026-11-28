@@ -966,7 +966,7 @@ fn has_live_a(app: &App, instance: &str) -> bool {
         })
 }
 
-/// Backdate every answer of `rtype` past its TTL. PTR rows live in the
+////// Backdate every answer of `rtype` past its TTL. PTR rows live in the
 /// cache's per-type store (#462), the instance kinds in its
 /// per-instance store (#461).
 fn expire_answers(app: &mut App, rtype: u16) {
