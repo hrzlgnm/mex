@@ -1,12 +1,14 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-use super::cache::is_instance_owner;
+use super::cache::{is_instance_owner, same_observation};
 use super::*;
 
 /// Whether `rec` is held once per host in the cache (#460): an address,
 /// or a host-owned record (HINFO, host NSEC, NS, CNAME) whose owner is
-/// not a service instance. Everything else still files on its service.
+/// not a service instance. Everything else is a PTR row on its service
+/// (#462 moves that store) or an instance row the cache holds per
+/// instance (#461).
 fn is_host_owned(rec: &browse::RawRecord) -> bool {
     matches!(rec.rtype, 1 | 28) || (matches!(rec.rtype, 2 | 5 | 13 | 47) && !is_instance_owner(rec))
 }
@@ -64,16 +66,18 @@ impl App {
                 continue;
             }
             // File every observation with its owner once (#456): host
-            // rows are read out of the cache right away (#460), a
-            // goodbye replacing the row it withdraws; the other kinds
-            // keep their service copies until #461/#462.
-            self.records.insert(rec);
+            // rows per host (#460), SRV, TXT and instance NSEC per
+            // instance (#461) — a goodbye replacing the row it
+            // withdraws. `replaced` keeps the pre-filing view the SRV
+            // host-stability rule reads; the PTR stores still wait for
+            // their readers (#462).
+            let replaced = self.records.insert(rec);
             if rec.ttl == 0 {
                 self.mark_goodbye(rec);
                 self.ingest_goodbye(rec, ev);
                 continue;
             }
-            self.ingest_record(rec, ev);
+            self.ingest_record(rec, ev, replaced);
         }
         for q in &ev.questions {
             if !anomalies::is_mdns_question_type(q.rtype) {
@@ -108,9 +112,10 @@ impl App {
             .collect()
     }
 
-    /// File a goodbye (TTL 0) record with the matching service so it renders
-    /// as an expired row instead of vanishing silently. PTR goodbyes name
-    /// the type, so the withdrawn instance is matched via the rdata.
+    /// File a goodbye (TTL 0) record with the matching services so it
+    /// renders as an expired row instead of vanishing silently. PTR
+    /// goodbyes name the type, so the withdrawn instance is matched via
+    /// the rdata.
     pub(super) fn ingest_goodbye(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
         if is_enum_name(rec.name.trim_end_matches('.')) {
             if let Some(entry) = self
@@ -137,15 +142,21 @@ impl App {
             }
             return;
         }
-        // The goodbye row itself already replaced its host's copy in
-        // the cache (#460): every claiming service reads the
-        // withdrawal through the host rule. Only the touched services
-        // note the packet; per-service kinds still file the row.
+        // The goodbye row itself already replaced its observation in
+        // the cache (#460 host rows, #461 instance kinds): every
+        // claiming service reads the withdrawal through its view or
+        // the host rule. The touched services note the packet; PTR
+        // rows still keep their per-service copies (#462).
         let hits = self.goodbye_hits(rec);
         for i in hits {
             self.services[i].last_event = Some(ev.clone());
-            if !is_host_owned(rec) {
+            if is_host_owned(rec) {
+                continue;
+            }
+            if rec.rtype == 12 {
                 self.push_record(i, rec);
+            } else {
+                self.note_filed_record(i, rec);
             }
         }
     }
@@ -153,7 +164,8 @@ impl App {
     /// Services a goodbye touches, by the names it withdraws: the
     /// record's owner, and for a PTR its target. A service matches by
     /// full instance name, instance label, selected hostname or a live
-    /// SRV target (alternate hosts count, as for addresses).
+    /// SRV target (alternate hosts count, as for addresses) — the host
+    /// rule, answered by the cache (#453, #461).
     fn goodbye_hits(&self, rec: &browse::RawRecord) -> Vec<usize> {
         let mut names = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
         if rec.rtype == 12 {
@@ -167,30 +179,22 @@ impl App {
                     .to_ascii_lowercase();
                 let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
                 let inst = browse::escape_label(&svc.instance).to_ascii_lowercase();
-                let alternate = svc.answers.iter().any(|r| {
-                    if r.rtype != 33 {
-                        return false;
-                    }
-                    if r.ttl <= r.received_at.elapsed().as_secs() as u32 {
-                        return false;
-                    }
-                    let target = r
-                        .rdata
-                        .splitn(4, ' ')
-                        .nth(3)
-                        .unwrap_or("")
-                        .trim()
-                        .trim_end_matches('.')
-                        .to_ascii_lowercase();
-                    names.contains(&target)
-                });
+                let alternate = self
+                    .service_live_hosts(svc)
+                    .iter()
+                    .any(|target| names.contains(target));
                 names.iter().any(|n| *n == full || *n == host || *n == inst) || alternate
             })
             .map(|(i, _)| i)
             .collect()
     }
 
-    pub(super) fn ingest_record(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
+    pub(super) fn ingest_record(
+        &mut self,
+        rec: &browse::RawRecord,
+        ev: &browse::Event,
+        replaced: Option<browse::RawRecord>,
+    ) {
         log::trace!(
             "mex: ingesting {} record {} from {}",
             rec.rtype_str,
@@ -199,7 +203,7 @@ impl App {
         );
         match rec.rtype {
             12 => self.handle_ptr(rec, ev),
-            33 => self.handle_srv(rec, ev),
+            33 => self.handle_srv(rec, ev, replaced),
             16 => self.handle_txt(rec, ev),
             1 | 28 => self.handle_addr(rec, ev),
             _ => self.handle_other(rec, ev),
@@ -451,7 +455,12 @@ impl App {
         best
     }
 
-    pub(super) fn handle_srv(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
+    pub(super) fn handle_srv(
+        &mut self,
+        rec: &browse::RawRecord,
+        ev: &browse::Event,
+        replaced: Option<browse::RawRecord>,
+    ) {
         let Some((instance, service_type)) = self.split_owner(rec) else {
             return;
         };
@@ -479,34 +488,28 @@ impl App {
             let update = if current_host.is_empty() || current_norm == new_norm {
                 true
             } else {
-                let current_live = self.services[idx].answers.iter().any(|r| {
-                    if r.rtype != 33 {
-                        return false;
-                    }
-                    let target = r
-                        .rdata
-                        .splitn(4, ' ')
-                        .nth(3)
-                        .unwrap_or("")
-                        .trim()
-                        .trim_end_matches('.')
-                        .to_ascii_lowercase();
-                    target == current_norm && r.ttl > r.received_at.elapsed().as_secs() as u32
-                });
-                let target_known = self.services[idx].answers.iter().any(|r| {
-                    if r.rtype != 33 {
-                        return false;
-                    }
-                    let target = r
-                        .rdata
-                        .splitn(4, ' ')
-                        .nth(3)
-                        .unwrap_or("")
-                        .trim()
-                        .trim_end_matches('.')
-                        .to_ascii_lowercase();
-                    target == new_norm && r.ttl > r.received_at.elapsed().as_secs() as u32
-                });
+                // The live SRVs the cache holds for this instance,
+                // `rec` itself excluded — it already filed, and this
+                // very record has not moved anything yet. The row it
+                // replaced is gone with its old self; `replaced`
+                // carries it, same target and its own liveness.
+                let key = service_key(&instance, &service_type);
+                let live_target = |target_norm: &str| {
+                    self.records.instance_rows(&key).into_iter().any(|r| {
+                        !same_observation(r, rec)
+                            && r.rtype == 33
+                            && r.ttl > r.received_at.elapsed().as_secs() as u32
+                            && srv_target(&r.rdata)
+                                .is_some_and(|t| t.eq_ignore_ascii_case(target_norm))
+                    })
+                };
+                let current_live = live_target(&current_norm);
+                let target_known = live_target(&new_norm)
+                    || replaced.is_some_and(|old| {
+                        // Same identity means same rdata, so the
+                        // replaced row named `new_norm` too.
+                        old.ttl > old.received_at.elapsed().as_secs() as u32
+                    });
                 !current_live || !target_known
             };
             if update {
@@ -514,16 +517,19 @@ impl App {
                 self.services[idx].hostname = new_host;
             }
         }
-        self.push_record(idx, rec);
+        self.note_filed_record(idx, rec);
         self.services[idx].last_event = Some(ev.clone());
-        // No backfill: the host's A/AAAA rows are held once in the
-        // cache (#460), so a service promoted after they arrived reads
-        // them through the host rule like every sibling.
+        // No record copy to move: SRV, TXT and instance NSEC live in the
+        // cache per instance (#461), the hosts' rows per host (#460), so
+        // a service promoted after they arrived reads them like every
+        // sibling.
 
         // merge any cached data from pending_instances, routing each
-        // record through push_record so live PTRs reactivate a returned
-        // service (and replace their goodbye rows) instead of duplicating
-        // them via a blind extend.
+        // record through its filing path so live PTRs reactivate a
+        // returned service (and replace their goodbye rows) instead of
+        // duplicating them via a blind extend. TXT and instance NSEC
+        // rows are the cache's already (#461); only their filing
+        // effects on the service remain to run.
         let svc_idx = idx;
         let mut i = 0;
         while i < self.pending_instances.len() {
@@ -563,7 +569,11 @@ impl App {
                     self.services[svc_idx].last_seen.max(p.last_seen);
                 let answers = p.answers;
                 for rec in &answers {
-                    self.push_record(svc_idx, rec);
+                    if rec.rtype == 12 {
+                        self.push_record(svc_idx, rec);
+                    } else {
+                        self.note_filed_record(svc_idx, rec);
+                    }
                 }
             } else {
                 i += 1;
@@ -583,7 +593,7 @@ impl App {
                 && s.service_type.eq_ignore_ascii_case(&service_type)
         }) {
             self.services[idx].last_event = Some(ev.clone());
-            self.push_record(idx, rec);
+            self.note_filed_record(idx, rec);
             return;
         }
         let pi = self.ensure_pending(&instance, &service_type);
@@ -637,11 +647,7 @@ impl App {
         let mut hits = Vec::new();
         for (i, svc) in self.services.iter().enumerate() {
             let selected = svc.hostname.trim_end_matches('.').to_ascii_lowercase() == host;
-            let alternate = svc.answers.iter().any(|r| {
-                r.rtype == 33
-                    && r.ttl > r.received_at.elapsed().as_secs() as u32
-                    && srv_target(&r.rdata).is_some_and(|target| target.eq_ignore_ascii_case(&host))
-            });
+            let alternate = self.service_live_hosts(svc).contains(&host);
             if selected || alternate {
                 hits.push(i);
             }
@@ -683,9 +689,9 @@ impl App {
 
     /// In-scope records other than PTR/SRV/TXT/A/AAAA (NS, CNAME,
     /// HINFO, NSEC). An instance-owned row (e.g. an instance NSEC)
-    /// files on its service and pending instance as before; a
-    /// host-owned one is held by the cache once per host (#460), shown
-    /// by every service on it through the host rule.
+    /// is the cache's per-instance row (#461), noted on the services
+    /// it names; a host-owned one is held by the cache once per host
+    /// (#460), shown by every service on it through the host rule.
     pub(super) fn handle_other(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
         let name = rec.name.trim_end_matches('.').to_ascii_lowercase();
         let hits: Vec<usize> = self
@@ -695,11 +701,11 @@ impl App {
             .filter(|(_, svc)| {
                 // Instance name, selected hostname, or any live SRV target
                 // (alternate targets own host records too, as for
-                // addresses).
+                // addresses) — the host rule, answered by the cache.
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase()
                     == name
                     || svc.hostname.trim_end_matches('.').to_ascii_lowercase() == name
-                    || svc.live_hosts().contains(&name)
+                    || self.service_live_hosts(svc).contains(&name)
             })
             .map(|(i, _)| i)
             .collect();
@@ -708,7 +714,7 @@ impl App {
         }
         if !is_host_owned(rec) {
             for i in hits {
-                self.push_record(i, rec);
+                self.note_filed_record(i, rec);
             }
             // An instance NSEC before the SRV: keep it on the pending
             // instance, which hands its rows over on promotion.
@@ -801,27 +807,14 @@ impl App {
         self.services.len() - 1
     }
 
-    /// File a per-service-kind row (PTR, SRV, TXT, instance NSEC and
-    /// other instance-owned records) on its service; addresses and
-    /// host-owned records live in the cache instead (#460), so they
-    /// never pass through here.
+    /// File a service-owned row — a PTR of the service type or a
+    /// subtype PTR, the kinds whose store #462 moves — on its service,
+    /// with the filing effects of [`App::note_filed_record`]. SRV, TXT
+    /// and instance NSEC rows live in the cache per instance (#461),
+    /// addresses and host-owned rows per host (#460): neither passes
+    /// through here any more.
     pub(super) fn push_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
         let s = &mut self.services[svc_idx];
-        // Host addresses are not signs of service life: filing one on an
-        // already-withdrawn service must not extend its grace deadline.
-        // Only live PTRs reactivate, so an address never clears `withdrawn`.
-        let withdrawn = !s.is_active;
-        let prev_seen = s.last_seen;
-        s.last_seen = Instant::now();
-        if rec.ttl > 0 && rec.rtype == 12 {
-            // Only a live PTR (re)announcement puts the service back on
-            // the browse list. Answers to our own SRV re-queries must not
-            // resurrect a withdrawn service: the phone is still on the
-            // network and answers, but it no longer browses the service.
-            // TTL 0 goodbyes pass through without reactivating; mark_goodbye
-            // runs first anyway.
-            s.is_active = true;
-        }
         // Replace the stale copy of the same record (name, type, rdata,
         // source, link): per link, so one source heard on two links keeps
         // a row on each (#264). Owner names fold ASCII case (RFC 6762
@@ -838,21 +831,55 @@ impl App {
         } else {
             s.answers.push(rec.clone());
         }
+        self.note_filed_record(svc_idx, rec);
+    }
+
+    /// The per-service effects of filing `rec`, whatever store holds
+    /// the row: activity, reactivation on a live PTR, the RFC 6762
+    /// §5.2 requery reset, and §7.1 dampening. Storage is the
+    /// caller's business (see [`App::push_record`]); a goodbye (TTL 0)
+    /// passes through with its packet noted and nothing reactivated.
+    fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
+        // Host addresses are not signs of service life: filing one on an
+        // already-withdrawn service must not extend its grace deadline.
+        // Only live PTRs reactivate, so an address never clears `withdrawn`.
+        let withdrawn = !self.services[svc_idx].is_active;
+        let prev_seen = self.services[svc_idx].last_seen;
+        self.services[svc_idx].last_seen = Instant::now();
+        if rec.ttl > 0 && rec.rtype == 12 {
+            // Only a live PTR (re)announcement puts the service back on
+            // the browse list. Answers to our own SRV re-queries must not
+            // resurrect a withdrawn service: the phone is still on the
+            // network and answers, but it no longer browses the service.
+            // TTL 0 goodbyes pass through without reactivating; mark_goodbye
+            // runs first anyway.
+            self.services[svc_idx].is_active = true;
+        }
         // Fresh answer resets the RFC 6762 §5.2 requery schedule, but only
-        // if no row for this key is still inside the 80%-TTL window:
+        // if no row for this key is still inside its 80%-TTL window:
         // sibling rows with other rdata/sources may still need their
         // backoff, and clearing on every unrelated answer re-arms the
-        // trigger each loop iteration (reset-driven storm).
+        // trigger each loop iteration (reset-driven storm). The row
+        // itself already filed fresh, so the scan reads where rows of
+        // its key live: the service's PTR rows, or the instance's rows
+        // in the cache for SRV/TXT/NSEC (#461).
         if rec.ttl > 0 {
             let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
-            let still_expiring = self.services[svc_idx].answers.iter().any(|r| {
-                if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1
-                {
-                    return false;
-                }
-                let elapsed = r.received_at.elapsed().as_secs() as u32;
-                elapsed <= r.ttl && in_refresh_window(elapsed, r.ttl)
-            });
+            let still_expiring = if rec.rtype == 12 {
+                self.services[svc_idx]
+                    .answers
+                    .iter()
+                    .any(|r| row_in_refresh_window(r, &key))
+            } else {
+                let instance = service_key(
+                    &self.services[svc_idx].instance,
+                    &self.services[svc_idx].service_type,
+                );
+                self.records
+                    .instance_rows(&instance)
+                    .into_iter()
+                    .any(|r| row_in_refresh_window(r, &key))
+            };
             if !still_expiring {
                 self.scheduler.refresh_answered(&key);
             }
@@ -880,27 +907,57 @@ impl App {
         if rec.rtype == 12 {
             candidates.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
         }
-        for svc in &mut self.services {
+        let Some(idx) = self.services.iter().position(|svc| {
             let full =
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
-            if candidates.iter().any(|n| {
+            candidates.iter().any(|n| {
                 n == &full || *n == browse::escape_label(&svc.instance).to_ascii_lowercase()
-            }) {
-                // Another live copy of the withdrawn record (another
-                // source, or the same source on another link, #264) keeps
-                // the service up: only this copy's row goes `bye`.
-                let still_announced = svc.answers.iter().any(|r| {
-                    r.rtype == rec.rtype
-                        && r.name.eq_ignore_ascii_case(&rec.name)
-                        && (rec.rtype != 12 || r.rdata.eq_ignore_ascii_case(&rec.rdata))
-                        && !(r.source == rec.source && r.ifindex == rec.ifindex)
-                        && record_liveness(r) == RecordLiveness::Live
-                });
-                if !still_announced {
-                    svc.is_active = false;
-                }
-                return;
-            }
+            })
+        }) else {
+            return;
+        };
+        // Another live copy of the withdrawn record (another source, or
+        // the same source on another link, #264) keeps the service up:
+        // only this copy's row goes `bye`. The goodbye already replaced
+        // its own observation in the cache, so the instance kinds read
+        // their rows there (#461); PTR rows still sit on the service
+        // (#462).
+        let still_announced = if rec.rtype == 12 {
+            self.services[idx].answers.iter().any(|r| {
+                r.rtype == rec.rtype
+                    && r.name.eq_ignore_ascii_case(&rec.name)
+                    && r.rdata.eq_ignore_ascii_case(&rec.rdata)
+                    && !(r.source == rec.source && r.ifindex == rec.ifindex)
+                    && record_liveness(r) == RecordLiveness::Live
+            })
+        } else {
+            let key = service_key(
+                &self.services[idx].instance,
+                &self.services[idx].service_type,
+            );
+            // Any other live row of the same name+type keeps the service
+            // up: a different SRV target from the same responder is still
+            // an active announcement. The withdrawn observation itself is
+            // already a goodbye in the cache, so it cannot match Live.
+            self.records.instance_rows(&key).into_iter().any(|r| {
+                r.rtype == rec.rtype
+                    && r.name.eq_ignore_ascii_case(&rec.name)
+                    && record_liveness(r) == RecordLiveness::Live
+            })
+        };
+        if !still_announced {
+            self.services[idx].is_active = false;
         }
     }
+}
+
+/// Whether `r` is a live row of `key` still inside its 80%-TTL refresh
+/// window — the sibling that keeps a fresh answer from resetting the
+/// question's requery schedule.
+fn row_in_refresh_window(r: &browse::RawRecord, key: &(String, u16)) -> bool {
+    if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1 {
+        return false;
+    }
+    let elapsed = r.received_at.elapsed().as_secs() as u32;
+    elapsed <= r.ttl && in_refresh_window(elapsed, r.ttl)
 }

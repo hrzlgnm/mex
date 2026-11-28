@@ -534,13 +534,7 @@ fn diagnostics_split_current_answers_by_liveness() {
         "the fixture's PTR and SRV"
     );
     // The SRV outlives its TTL; the PTR is withdrawn by a goodbye.
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(121);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 121);
     ingest(&mut app, &ptr_record(0));
     assert_eq!(
         diagnostics_value(&app, "answers current"),

@@ -44,9 +44,10 @@ impl App {
     }
 
     pub fn anomalies(&self) -> Vec<anomalies::Anomaly> {
-        // Service views over the cache (#460): each service's own rows
-        // plus its hosts' rows, denials applied per service — the same
-        // rows the per-service copies held.
+        // Service views over the cache (#460, #461): each service's
+        // instance rows plus its PTR rows plus its hosts' rows,
+        // denials applied per service — the same rows the per-service
+        // copies held.
         let view_rows: Vec<Vec<&browse::RawRecord>> = self
             .services
             .iter()
@@ -104,11 +105,17 @@ impl App {
             .flat_map(|service| {
                 let service_id = anomalies::service_id(&service.instance, &service.service_type);
                 let mut targets = HashSet::new();
-                for rec in service.answers.iter().filter(|rec| {
-                    rec.rtype == 33
-                        && rec.ttl > 0
-                        && rec.received_at.elapsed().as_secs() <= u64::from(rec.ttl)
-                }) {
+                // The instance's live SRVs, read from the cache (#461).
+                for rec in self
+                    .records
+                    .instance_rows(&service_key(&service.instance, &service.service_type))
+                    .into_iter()
+                    .filter(|rec| {
+                        rec.rtype == 33
+                            && rec.ttl > 0
+                            && rec.received_at.elapsed().as_secs() <= u64::from(rec.ttl)
+                    })
+                {
                     if let Some(host) = rec.rdata.split_whitespace().last() {
                         targets.insert(host.trim_end_matches('.').to_ascii_lowercase());
                     }

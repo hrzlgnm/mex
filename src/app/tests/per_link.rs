@@ -272,13 +272,7 @@ fn a_refresh_overheard_on_one_link_still_goes_out_on_the_others() {
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     overhear_srv(&mut app, "eth0", 2);
     let (sent, suppressed) = (
         app.diagnostics.q_sent_refresh,

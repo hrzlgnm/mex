@@ -579,7 +579,18 @@ impl App {
                 .push((row, rec.ttl, due));
         };
         for svc in &self.services {
-            svc.answers.iter().for_each(&mut scan);
+            for rec in &svc.answers {
+                scan(rec);
+            }
+            // SRV, TXT and instance NSEC rows are the cache's per
+            // instance (#461): the same rows the per-service copies
+            // held, one observation per source and link.
+            for rec in self
+                .records
+                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+            {
+                scan(rec);
+            }
         }
         for entry in &self.enum_entries {
             entry.answers.iter().for_each(&mut scan);
@@ -927,13 +938,17 @@ impl App {
                 && rec.ttl > 0
                 && Self::remaining_ttl(rec) > 0
         };
-        self.services
+        self.services.iter().any(|s| {
+            s.answers.iter().any(&live_row)
+                || self
+                    .records
+                    .instance_rows(&service_key(&s.instance, &s.service_type))
+                    .into_iter()
+                    .any(&live_row)
+        }) || self
+            .enum_entries
             .iter()
-            .any(|s| s.answers.iter().any(&live_row))
-            || self
-                .enum_entries
-                .iter()
-                .any(|e| e.answers.iter().any(&live_row))
+            .any(|e| e.answers.iter().any(&live_row))
             || self
                 .pending_instances
                 .iter()
@@ -985,7 +1000,16 @@ impl App {
         let earliest = self
             .services
             .iter()
-            .flat_map(|s| s.answers.iter())
+            .flat_map(|s| {
+                // The instance's SRV/TXT/NSEC rows are the cache's
+                // (#461), alongside the service's PTR rows.
+                let mut rows: Vec<&browse::RawRecord> = s.answers.iter().collect();
+                rows.extend(
+                    self.records
+                        .instance_rows(&service_key(&s.instance, &s.service_type)),
+                );
+                rows
+            })
             .chain(self.enum_entries.iter().flat_map(|e| e.answers.iter()))
             .chain(self.pending_instances.iter().flat_map(|p| p.answers.iter()))
             .filter_map(deadline)
@@ -1123,7 +1147,7 @@ impl App {
             want(full.clone(), 33);
             want(full, 16);
             let key = service_key(&svc.instance, &svc.service_type);
-            for host in svc.live_host_names() {
+            for host in &self.service_live_host_names(svc) {
                 // A denied address type is no interest of this service:
                 // only other services (or other demand) keep asking.
                 let host_key = host.to_ascii_lowercase();
@@ -1601,7 +1625,8 @@ impl App {
     }
 
     /// The live unique answers for `key` still before their 80%-TTL
-    /// refresh window. The hosts' rows count as the views show them
+    /// refresh window. The instance's SRV/TXT rows count as the views
+    /// show them (#461), the hosts' rows as the views show them
     /// (#460): one denied everywhere never did, one parked with no
     /// service to claim it waits for its SRV.
     fn fresh_unique_answers<'s>(
@@ -1610,11 +1635,19 @@ impl App {
     ) -> impl Iterator<Item = &'s browse::RawRecord> + 's {
         // Pending instances count too: they already drive SRV/TXT
         // interest (`desired_continuous`) before their SRV arrives.
-        let own = self
+        let mut own: Vec<&'s browse::RawRecord> = self
             .services
             .iter()
-            .flat_map(|s| &s.answers)
-            .chain(self.pending_instances.iter().flat_map(|p| &p.answers));
+            .flat_map(|s| {
+                let mut rows: Vec<&'s browse::RawRecord> = s.answers.iter().collect();
+                rows.extend(
+                    self.records
+                        .instance_rows(&service_key(&s.instance, &s.service_type)),
+                );
+                rows
+            })
+            .collect();
+        own.extend(self.pending_instances.iter().flat_map(|p| p.answers.iter()));
         let hosts = self
             .records
             .host_records()
@@ -1630,6 +1663,6 @@ impl App {
             let elapsed = r.received_at.elapsed().as_secs() as u32;
             !in_refresh_window(elapsed, r.ttl)
         };
-        own.chain(hosts).filter(fresh)
+        own.into_iter().chain(hosts).filter(fresh)
     }
 }

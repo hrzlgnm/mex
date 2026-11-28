@@ -4,6 +4,16 @@
 use super::*;
 
 impl App {
+    /// Whether a question for `name` (an ASCII-folded key, no root dot)
+    /// asks for this service: its instance name, a host it lives on by
+    /// the live-SRV rule (the cache answers it, #453/#461), or its
+    /// service type.
+    pub(super) fn claims_question(&self, svc: &ServiceEntry, name: &str) -> bool {
+        crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase() == name
+            || self.service_live_hosts(svc).iter().any(|h| h == name)
+            || svc.service_type.to_ascii_lowercase() == name
+    }
+
     /// File a question asking for a service, so the Records view can show
     /// who is asking (and the hex pane can show the query packet).
     /// Enumeration questions file on their selectable enumeration row.
@@ -31,7 +41,7 @@ impl App {
             }
         } else {
             for i in 0..self.services.len() {
-                if self.services[i].claims_question(&name) {
+                if self.claims_question(&self.services[i], &name) {
                     owned = true;
                     let svc = &mut self.services[i];
                     Self::file_question_counted(
@@ -192,7 +202,7 @@ impl App {
             return;
         }
         for i in 0..self.services.len() {
-            if self.services[i].claims_question(&key) {
+            if self.claims_question(&self.services[i], &key) {
                 let svc = &mut self.services[i];
                 Self::file_question_counted(
                     &mut svc.questions,

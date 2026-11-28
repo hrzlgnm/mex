@@ -498,13 +498,7 @@ fn query_provenance_records_transmit_suppress_observe() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     // Age the SRV into the refresh window so a refresh is due.
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.requery_expiring();
     app.flush_outbox();
     // No overheard query: the SRV refresh is transmitted.
@@ -627,13 +621,7 @@ fn interest_view_reports_timer_and_status() {
 
     // Age the SRV into the refresh window: the refresh timer wins
     // over the continuous stream and the send is recorded.
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.requery_expiring();
     app.flush_outbox();
     let view = app.interest_view(&("test._http._tcp.local".to_string(), 33));
@@ -652,13 +640,7 @@ fn pihole_cycle_expires_after_four_misses_then_rescues() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     let age_srv = |app: &mut App, secs: u64| {
-        for svc in &mut app.services {
-            for rec in &mut svc.answers {
-                if rec.rtype == 33 {
-                    rec.received_at = Instant::now() - Duration::from_secs(secs);
-                }
-            }
-        }
+        age_srv_rows(app, "Test._http._tcp.local", secs);
     };
     age_srv(&mut app, 100);
     // Four unanswered refreshes: attempts 1-3 stay pending, the

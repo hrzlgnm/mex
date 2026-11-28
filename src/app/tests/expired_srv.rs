@@ -44,8 +44,8 @@ fn a_dot_target_names_no_host() {
     let mut none = raw_record("Test._http._tcp.local.", 33, "SRV", "0 0 0 .", 120);
     none.flush_bit = true;
     ingest(&mut app, &none);
-    assert!(app.services[0].live_hosts().is_empty());
-    assert!(app.services[0].live_host_names().is_empty());
+    assert!(app.service_live_hosts(&app.services[0]).is_empty());
+    assert!(app.service_live_host_names(&app.services[0]).is_empty());
 }
 
 /// An A record for test.local at 83% of its 120 s TTL: refresh due.
@@ -132,8 +132,9 @@ fn every_live_host_is_asked_for_its_addresses() {
         "Alt.local",
         "wire case kept"
     );
-    for rec in app.services[0]
-        .answers
+    for rec in app
+        .records
+        .instance_rows_mut("Test._http._tcp.local")
         .iter_mut()
         .filter(|r| r.rtype == 33 && r.rdata.ends_with(" test.local."))
     {

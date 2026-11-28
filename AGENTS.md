@@ -89,19 +89,25 @@ them on.
   sibling service's pane. Questions for a pending instance park on it,
   ours and other queriers' alike, and move to the service on promotion.
   A service lives on a host only while a live SRV of its names it
-  (`ServiceEntry::live_hosts`, #453) for question routing, sightings and
-  its A/AAAA refreshes; address queries and interest pruning ask every
-  live host (`ServiceEntry::live_host_names`, wire case kept, alternate
+  (the live-SRV rule, #453, answered by the cache:
+  `RecordCache::live_hosts_of`/`live_host_names_of` behind
+  `App::service_live_hosts`/`service_live_host_names`) for question
+  routing, sightings and its A/AAAA refreshes; address queries and
+  interest pruning ask every live host (wire case kept, alternate
   targets included). `hostname` stays the last known host for pane grouping and record
   routing, so a device that goes quiet keeps its header and its rows.
   A/AAAA and host-owned records (HINFO, host NSEC, NS, CNAME) are held
-  once per host in `app::cache::RecordCache` (#460): ingest files every
-  observation there, and services and the host header read the rows
-  through the host rule (`App::service_hosts`: live SRV targets plus the
-  last-known hostname), never through per-service copies. A record an
-  instance owns (instance NSEC, and misc types with instance-shaped
-  owners) still files on its service. Rows stay readable after expiry
-  until their whole entry goes (`ttl` + 120).
+  once per host in `app::cache::RecordCache` (#460), a service's SRV,
+  TXT and instance NSEC rows once per instance (#461): ingest files
+  every observation there, and services, the host header and the
+  instance views read the rows through the rules (`App::service_answers`:
+  the instance's rows plus its PTR rows plus its hosts' rows, denials
+  applied at view time; `App::service_hosts`: live SRV targets plus
+  the last-known hostname), never through per-service copies. A PTR or
+  subtype PTR row still files on its service (#462 moves that store);
+  the SRV host-stability rule reads the pre-filing view
+  (`RecordCache::insert` returns the replaced observation). Rows stay
+  readable after expiry until their whole entry goes (`ttl` + 120).
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA
   (legacy zeroconf form) keeps that address type off that one service
@@ -112,7 +118,9 @@ them on.
   `app::denials::AddressDenials` owns the denials.
   `App` methods live in child modules by job: `cache` (`RecordCache`,
   one store per record kind, keyed by name; the host store is the one
-  A/AAAA and host-owned rows live in, #456/#460), `schedule` (continuous
+  A/AAAA and host-owned rows live in, #456/#460, the instance store the
+  one SRV, TXT and instance NSEC rows live in, #456/#461), `schedule`
+  (continuous
   browsing, cache refresh, known answers, §7.3 suppression; its state and
   the cache-independent rules (backoff, refresh postponing, §7.3
   duplicate suppression, provenance, response triggers) live on
@@ -177,7 +185,7 @@ them on.
   The refresh itself never goes hourly; hourly is only the
   continuous-browsing cap. Each address is asked once however many
   services live on its host: the scan walks the cache's host rows
-  directly (#460).
+  directly (#460), and each instance's SRV/TXT rows once (#461).
 * Known-answer suppression is PTR-only (shared records, §7.1): only answers
   with ≥half the original TTL remaining, sent with remaining TTL, scoped to
   the egress interface.

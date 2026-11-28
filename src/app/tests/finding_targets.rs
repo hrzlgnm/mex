@@ -282,8 +282,9 @@ fn gone_rows_name_goodbye_and_expiry_in_the_ttl_cell() {
     ingest(&mut app, &txt_record("a=1"));
     app.evict_expired();
     select_instance(&mut app, "Test");
-    // Withdraw the SRV with a goodbye, let the TXT's TTL elapse.
-    for rec in &mut app.services[0].answers {
+    // Withdraw the SRV with a goodbye, let the TXT's TTL elapse —
+    // both rows are the instance's in the cache (#461).
+    for rec in app.records.instance_rows_mut("Test._http._tcp.local") {
         match rec.rtype {
             33 => rec.ttl = 0,
             16 => {
@@ -360,14 +361,22 @@ fn select_host_header(app: &mut App, key: &str) {
 }
 
 /// Age every answer of this type past its TTL, turning live rows
-/// into expired ones.
+/// into expired ones. PTR rows sit on the service, the instance
+/// kinds in the cache (#461).
 fn expire_rtype(app: &mut App, rtype: u16, secs: u64) {
+    let backdate = |rec: &mut browse::RawRecord| {
+        rec.received_at = Instant::now()
+            .checked_sub(Duration::from_secs(secs))
+            .unwrap_or_else(Instant::now);
+    };
     for svc in &mut app.services {
-        for rec in &mut svc.answers {
+        let key = service_key(&svc.instance, &svc.service_type);
+        for rec in svc.answers.iter_mut().filter(|r| r.rtype == rtype) {
+            backdate(rec);
+        }
+        for rec in app.records.instance_rows_mut(&key).iter_mut() {
             if rec.rtype == rtype {
-                rec.received_at = Instant::now()
-                    .checked_sub(Duration::from_secs(secs))
-                    .unwrap_or_else(Instant::now);
+                backdate(rec);
             }
         }
     }

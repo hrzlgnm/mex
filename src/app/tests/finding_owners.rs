@@ -189,16 +189,20 @@ fn gone_row_carries_no_marker_or_findings() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2");
     // A goodbye copy from another responder shares the live row's
-    // identity: only the live row is marked.
-    let mut gone = app.services[0]
-        .answers
-        .iter()
+    // identity: only the live row is marked. The TXT rows are the
+    // instance's in the cache (#461).
+    let mut gone = app
+        .records
+        .instance_rows("Test._http._tcp.local")
+        .into_iter()
         .find(|r| r.rtype == 16)
         .unwrap()
         .clone();
     gone.source = "192.168.1.3:5353".parse().unwrap();
     gone.ttl = 0;
-    app.services[0].answers.push(gone);
+    app.records
+        .instance_rows_mut("Test._http._tcp.local")
+        .push(gone);
     let lines = answers_text(&app);
     let txt_rows: Vec<usize> = lines
         .iter()

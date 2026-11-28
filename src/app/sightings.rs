@@ -30,9 +30,9 @@ impl App {
             if full == name || (question && svc.service_type.to_ascii_lowercase() == name) {
                 add(anomalies::service_id(&svc.instance, &svc.service_type));
             }
-            if svc.live_hosts().contains(&name) {
-                add(anomalies::host_id(&name));
-            }
+        }
+        if !self.records.instances_on(&name).is_empty() {
+            add(anomalies::host_id(&name));
         }
         for p in &self.pending_instances {
             let full =

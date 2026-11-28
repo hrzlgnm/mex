@@ -195,10 +195,10 @@ fn clicking_record_field_highlights_its_wire_bytes() {
         b'e', b'l', b'l', 0x04, b'_', b's', b's', b'h', 0x04, b'_', b't', b'c', b'p', 0x05, b'l',
         b'o', b'c', b'a', b'l', 0x00,
     ];
-    app.services
+    app.records
+        .instance_rows_mut("Shell._ssh._tcp.local")
         .iter_mut()
-        .find(|service| service.instance == "Shell")
-        .and_then(|service| service.answers.iter_mut().find(|record| record.rtype == 33))
+        .find(|record| record.rtype == 33)
         .expect("SRV record")
         .wire = srv_wire();
     app.view_state.detail_selected = 0;
@@ -279,10 +279,10 @@ fn clicking_record_field_highlights_its_wire_bytes() {
     );
 
     let srv = app
-        .services
+        .records
+        .instance_rows_mut("Shell._ssh._tcp.local")
         .iter_mut()
-        .find(|service| service.instance == "Shell")
-        .and_then(|service| service.answers.iter_mut().find(|record| record.rtype == 33))
+        .find(|record| record.rtype == 33)
         .expect("SRV record");
     srv.wire = srv_wire();
     app.view_state.focus = Focus::Answers;
@@ -614,13 +614,9 @@ fn clicking_srv_port_highlights_only_the_port_bytes() {
     use ratatui::style::{Color, Modifier};
 
     let mut app = two_group_app();
-    let service = app
-        .services
-        .iter_mut()
-        .find(|service| service.instance == "Shell")
-        .expect("selected service");
-    let record = service
-        .answers
+    let record = app
+        .records
+        .instance_rows_mut("Shell._ssh._tcp.local")
         .iter_mut()
         .find(|record| record.rtype == 33)
         .expect("SRV record");
@@ -674,14 +670,11 @@ fn clicking_ipv4_address_highlights_its_four_bytes() {
     wire.extend(120u32.to_be_bytes());
     wire.extend(4u16.to_be_bytes());
     wire.extend([192, 0, 2, 1]);
-    let mut record = raw_record("host.local.", 1, "A", "192.0.2.1", 120);
+    let mut record = raw_record("shell.local.", 1, "A", "192.0.2.1", 120);
     record.wire = wire;
-    app.services
-        .iter_mut()
-        .find(|service| service.instance == "Shell")
-        .expect("selected service")
-        .answers
-        .push(record);
+    // Planted on the service's own host, so its pane shows the row:
+    // the cache holds it once and the host rule lists it (#460).
+    app.records.insert(&record);
     app.view_state.detail_selected = app
         .display_detail()
         .and_then(|detail| {
@@ -728,14 +721,12 @@ fn unknown_record_data_stays_opaque() {
     wire.extend(120u32.to_be_bytes());
     wire.extend(4u16.to_be_bytes());
     wire.extend([1, 2, 3, 4]);
-    let mut record = raw_record("host.local.", 99, "TYPE99", "01020304", 120);
+    let mut record = raw_record("shell.local.", 99, "TYPE99", "01020304", 120);
     record.wire = wire;
-    app.services
-        .iter_mut()
-        .find(|service| service.instance == "Shell")
-        .expect("selected service")
-        .answers
-        .push(record);
+    // Out of scope, so ingest would only sight it; planted straight
+    // into the host's rows so the pane shows an unknown type with
+    // wire bytes to render.
+    app.records.host_rows_mut("shell.local.").push(record);
     app.view_state.detail_selected = app
         .display_detail()
         .and_then(|detail| {

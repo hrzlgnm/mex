@@ -167,14 +167,13 @@ fn query_interests_are_kept_per_instance() {
 fn expiry_keeps_each_instance_on_its_own_records() {
     let mut app = colliding_app();
     // Only the malformed instance's TXT runs out.
-    for svc in &mut app.services {
-        if svc.instance == "a" {
-            for r in &mut svc.answers {
-                if r.rtype == 16 {
-                    r.received_at = Instant::now() - Duration::from_secs(121);
-                }
-            }
-        }
+    for rec in app
+        .records
+        .instance_rows_mut("a.b._x._tcp.local")
+        .iter_mut()
+        .filter(|r| r.rtype == 16)
+    {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
     }
     app.evict_expired();
     let live: Vec<_> = app
