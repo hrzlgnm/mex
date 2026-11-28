@@ -970,27 +970,9 @@ pub struct ServiceEntry {
     pub port: u16,
     pub subtypes: Vec<Vec<u8>>,
 ||||||| parent of d988c98 (refactor: hold PTRs per type in the cache; pending instances and enumeration rows as views)
-=======
->>>>>>> theirs
-=======
->>>>>>> e52a28d (fix: resolve rebase conflict artifacts)
 >>>>>>> c11557c (fix: resolve rebase conflict artifacts)
-    /// Recently seen questions asking for this service:
-    /// (name, type, querier, received_at, query packet bytes). Aged out
-    /// after `QUESTION_WINDOW`, bounded by `QUESTION_CAP`.
-    pub questions: Vec<QuestionRow>,
-    pub questions_dropped: u64,
-    pub last_seen: Instant,
-    pub is_active: bool,
-    /// Most recent packet that touched this service; the right panes fall
-    /// back to it once the shared event buffer has moved on.
-    pub last_event: Option<browse::Event>,
-}
-
-impl ServiceEntry {
-<<<<<<< HEAD
->>>>>>> theirs
 =======
+>>>>>>> e4be221 (fix: resolve rebase conflict artifacts)
     /// Recently seen questions asking for this service:
     /// (name, type, querier, received_at, query packet bytes). Aged out
     /// after `QUESTION_WINDOW`, bounded by `QUESTION_CAP`.
@@ -1004,7 +986,6 @@ impl ServiceEntry {
 }
 
 impl ServiceEntry {
->>>>>>> theirs
     /// Questions sorted by type, then newest first — mirroring how answers
     /// sort by type. Reverse age keeps the freshest query for each type on
     /// top while the cursor identity (name/type/source) stays stable.
