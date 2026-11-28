@@ -977,7 +977,7 @@ pub struct ServiceEntry {
 impl ServiceEntry {
     /// The service's live SRVs, oldest first: the records that name the
     /// hosts it lives on.
-    fn live_srvs(&self) -> impl DoubleEndedIterator<Item = &browse::RawRecord> {
+    fn live_srvs(&self) -> impl Iterator<Item = &browse::RawRecord> {
         self.answers
             .iter()
             .filter(|r| r.rtype == 33 && r.ttl > r.received_at.elapsed().as_secs() as u32)
@@ -1009,35 +1009,14 @@ impl ServiceEntry {
             || self.service_type.to_ascii_lowercase() == name
     }
 
-    /// Keep `hostname` on a live SRV's target (#453): once no live SRV
-    /// names it, the service moves to the newest live SRV's host (and
-    /// port), or to no host at all, so scheduling, pane grouping and
-    /// question routing stop treating the former host as current. A new
-    /// SRV sets it again (`handle_srv`). Returns whether it changed.
-    pub(super) fn follow_live_host(&mut self) -> bool {
-        if self
-            .live_hosts()
-            .contains(&anomalies::host_id(&self.hostname))
-        {
-            return false;
-        }
-        // A `.` target (RFC 2782: no service here) names no host.
-        let newest = self.live_srvs().rev().find_map(|r| {
-            let host = srv_target(&r.rdata)?;
-            let port = r.rdata.split(' ').nth(2).and_then(|p| p.parse().ok());
-            Some((format!("{host}."), port))
-        });
-        match newest {
-            Some((host, port)) => {
-                self.hostname = host;
-                if let Some(port) = port {
-                    self.port = port;
-                }
-            }
-            None if self.hostname.is_empty() => return false,
-            None => self.hostname.clear(),
-        }
-        true
+    /// The stored host, while a live SRV still names it (#453). `hostname`
+    /// itself is the last known host and only groups the service in the
+    /// pane, so a device that goes quiet keeps its header; address queries
+    /// and interest pruning use this instead, so mex stops asking for a
+    /// host nothing advertises any more. A new SRV brings it back.
+    pub(super) fn current_host(&self) -> Option<&str> {
+        let host = self.hostname.trim_end_matches('.');
+        (!host.is_empty() && self.live_hosts().contains(&anomalies::host_id(host))).then_some(host)
     }
 
     /// Raw answers deduped by name/type/rdata/source (latest wins), sorted by
@@ -1687,13 +1666,6 @@ impl App {
         }
         self.address_denials.expire_withheld();
         Self::expire_stale_services(&mut self.services);
-        let mut moved = false;
-        for svc in &mut self.services {
-            moved |= svc.follow_live_host();
-        }
-        if moved {
-            self.touch();
-        }
         let before = self.services.len();
         self.services
             .retain(|s| s.is_active || now.duration_since(s.last_seen) < grace);
@@ -1756,8 +1728,8 @@ impl App {
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
             live.insert((full.clone(), 33));
             live.insert((full, 16));
-            if !svc.hostname.is_empty() {
-                let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
+            if let Some(host) = svc.current_host() {
+                let host = host.to_ascii_lowercase();
                 live.insert((host.clone(), 1));
                 live.insert((host, 28));
             }

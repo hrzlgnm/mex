@@ -1101,10 +1101,10 @@ impl App {
             let full = crate::browse::instance_name(&svc.instance, &svc.service_type);
             want(full.clone(), 33);
             want(full, 16);
-            if !svc.hostname.is_empty() {
+            if let Some(host) = svc.current_host() {
                 // A denied address type is no interest of this service:
                 // only other services (or other demand) keep asking.
-                let host = svc.hostname.trim_end_matches('.').to_string();
+                let host = host.to_string();
                 let key = service_key(&svc.instance, &svc.service_type);
                 let host_key = host.to_ascii_lowercase();
                 for rtype in [1, 28] {
