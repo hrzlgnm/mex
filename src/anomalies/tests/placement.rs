@@ -76,6 +76,7 @@ fn row<'a>(service: &str, q: &'a RawRecord) -> QuestionView<'a> {
         rtype_str: &q.rtype_str,
         source: q.source,
         source_label: q.source.to_string(),
+        link: None,
     }
 }
 
@@ -296,6 +297,7 @@ fn a_link_labelled_row_counts_its_own_link() {
         .into_iter()
         .map(|q| QuestionView {
             source_label: sighting(q),
+            link: None,
             ..row(SERVICE, q)
         })
         .collect();

@@ -650,7 +650,10 @@ pub(crate) const QUESTION_WINDOW: Duration = Duration::from_secs(4500);
 const QUESTION_CAP: usize = 100;
 
 /// How long an out-of-scope question sighting lives after its last ask.
-/// Questions carry no TTL; this matches the interest grace window.
+/// Questions carry no TTL; this matches the interest grace window. An
+/// unowned in-scope question (#429) lives as long as a Questions row
+/// (`QUESTION_WINDOW`) instead, so a storm keeps its rate finding
+/// whether or not a service owns the name.
 const QUESTION_SIGHTING_LIFETIME: Duration = INTEREST_GRACE;
 
 /// Where an out-of-scope sighting came from: it decides lifetime,
@@ -666,7 +669,8 @@ enum SightingKind {
     Question,
 }
 
-/// One out-of-scope record or question. Records carry only
+/// One out-of-scope record or question, or an unowned in-scope
+/// question (#429). Records carry only
 /// `rdlength=<n>` as rdata and no wire bytes (see `browse::record_row`).
 /// No owner is stored: attribution runs at analysis time
 /// (`App::sighting_owners`), so a host that appears later still claims
@@ -681,6 +685,9 @@ impl Sighting {
     fn is_live(&self, now: Instant) -> bool {
         let age = now.saturating_duration_since(self.rec.received_at);
         match self.kind {
+            SightingKind::Question if anomalies::is_mdns_question_type(self.rec.rtype) => {
+                age <= QUESTION_WINDOW
+            }
             SightingKind::Question => age < QUESTION_SIGHTING_LIFETIME,
             SightingKind::Response | SightingKind::KnownAnswer => {
                 self.rec.ttl > 0 && age.as_secs() <= u64::from(self.rec.ttl)
@@ -917,8 +924,9 @@ pub struct App {
     next_pending_addr_prune: Instant,
     raw_events: Vec<browse::Event>,
     /// Out-of-scope records and questions (`anomalies::is_mdns_answer_type`
-    /// / `is_mdns_question_type` false), kept only as evidence for
-    /// findings: never Answers or Questions rows, never query drivers.
+    /// / `is_mdns_question_type` false), and in-scope questions no row
+    /// owns (#429), kept only as evidence for findings: never Answers or
+    /// Questions rows, never query drivers.
     /// Oldest first, capped at `SIGHTINGS_CAP`.
     sightings: Vec<Sighting>,
     /// NSEC address denials (#245) and the addresses they withhold.

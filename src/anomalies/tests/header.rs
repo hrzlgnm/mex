@@ -65,6 +65,7 @@ fn row<'a>(service: &str, q: &'a RawRecord) -> QuestionView<'a> {
         rtype_str: &q.rtype_str,
         source: q.source,
         source_label: q.source.to_string(),
+        link: None,
     }
 }
 
@@ -221,6 +222,7 @@ fn on_link(q: &RawRecord, iface: &str, ifindex: u32) -> RawRecord {
 fn sighting(q: &RawRecord) -> QuestionView<'_> {
     QuestionView {
         source_label: q.source_label(),
+        link: None,
         ..row(SERVICE, q)
     }
 }

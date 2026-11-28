@@ -37,6 +37,7 @@ impl App {
                     source: *source,
                     // Questions rows carry no ingress link.
                     source_label: source.to_string(),
+                    link: None,
                 });
             }
         }
@@ -152,6 +153,7 @@ impl App {
                         rtype_str: &s.rec.rtype_str,
                         source: s.rec.source,
                         source_label: s.rec.source_label(),
+                        link: Some((s.rec.iface.as_str(), s.rec.ifindex)),
                     }),
                     SightingKind::Response | SightingKind::KnownAnswer => {
                         sightings.push((service, &s.rec))
