@@ -6,12 +6,14 @@
 //! (ASCII case folded, root dot dropped, RFC 6762 §16). A deep module:
 //! callers insert records and ask for rows or hosts, never its maps.
 //!
-//! Not yet wired into ingest — `App` gains the field and its call sites
-//! in #460–#463, which migrate `ServiceEntry`, `EnumEntry` and
-//! `PendingService` record storage onto it one store at a time. Until
-//! then nothing outside this module and its tests uses it.
+//! Since #460 every in-scope response record files here at ingest, and
+//! A/AAAA and host-owned rows are read out of the per-host store: one
+//! observation per host, shown by every service on it through the host
+//! rule. The per-instance and PTR stores are written alongside the
+//! service copies still kept by `ServiceEntry` until #461/#462 move
+//! their readers over; this stage reads only the per-host store.
 
-#![allow(dead_code)]
+#![allow(dead_code)] // lookups of the stores #461/#462 haven't moved yet
 
 use super::*;
 
@@ -87,6 +89,17 @@ impl RecordCache {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    /// Every host-owned observation, of every host: what the views,
+    /// the dump's interest list and the device names read (#460).
+    pub(super) fn host_records(&self) -> impl Iterator<Item = &browse::RawRecord> {
+        self.hosts.values().flatten()
+    }
+
+    /// Every host that owns observations, name keys as filed.
+    pub(super) fn host_owners(&self) -> impl Iterator<Item = &String> {
+        self.hosts.keys()
     }
 
     /// The hosts an instance lives on (`anomalies::host_id`): its live
@@ -245,8 +258,9 @@ fn keeps_entry(rec: &browse::RawRecord) -> bool {
 
 /// Whether a record's owner names a service instance
 /// (`instance._svc._tcp.local`) rather than a host: the label before
-/// `local` is `_tcp`/`_udp`.
-fn is_instance_owner(rec: &browse::RawRecord) -> bool {
+/// `local` is `_tcp`/`_udp`. Ingest routes by this (#460): a record an
+/// instance owns files on its service, host-owned ones on the host.
+pub(super) fn is_instance_owner(rec: &browse::RawRecord) -> bool {
     let fallback = if rec.owner_labels.is_empty() {
         browse::presentation_labels(&rec.name)
             .into_iter()

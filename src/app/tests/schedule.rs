@@ -209,7 +209,9 @@ fn an_address_cached_without_the_flush_bit_still_dampens() {
 fn huge_ttl_unique_answer_does_not_overflow() {
     let mut app = App::new().unwrap();
     ingest_srv_with_addresses(&mut app, true);
-    cached_a_row(&mut app).ttl = u32::MAX;
+    let mut huge = raw_record("test.local.", 1, "A", "192.168.1.10", u32::MAX);
+    huge.flush_bit = true;
+    ingest(&mut app, &huge);
     assert!(app.has_fresh_unique_answer(&Scheduler::continuous_key("test.local", 1)));
 }
 
@@ -218,8 +220,28 @@ fn unique_answer_matches_ascii_case_only() {
     // RFC 6762 §16: A-Z match a-z; UTF-8 multibyte characters compare
     // by their raw bytes, so `É` (U+00C9) and `é` (U+00E9) differ.
     let mut app = App::new().unwrap();
-    ingest_srv_with_addresses(&mut app, true);
-    cached_a_row(&mut app).name = "\u{00C9}VENT.local.".to_string();
+    ingest(
+        &mut app,
+        &raw_record(
+            "_http._tcp.local.",
+            12,
+            "PTR",
+            "Svc._http._tcp.local.",
+            4500,
+        ),
+    );
+    let mut srv = raw_record(
+        "Svc._http._tcp.local.",
+        33,
+        "SRV",
+        "0 0 80 \u{00C9}VENT.local.",
+        120,
+    );
+    srv.flush_bit = true;
+    ingest(&mut app, &srv);
+    let mut a = raw_record("\u{00C9}VENT.local.", 1, "A", "192.168.1.10", 120);
+    a.flush_bit = true;
+    ingest(&mut app, &a);
     assert!(app.has_fresh_unique_answer(&Scheduler::continuous_key("\u{00C9}vent.local", 1)));
     assert!(!app.has_fresh_unique_answer(&Scheduler::continuous_key("\u{00E9}vent.local", 1)));
 }
@@ -402,18 +424,11 @@ fn shared_address_row_counts_one_attempt_per_query() {
     let mut addr = raw_record("test.local.", 1, "A", "192.168.1.2", 120);
     addr.flush_bit = true;
     ingest(&mut app, &addr);
-    // One host backs both services: the same A row is filed twice.
-    let aged = Instant::now() - Duration::from_secs(100);
-    let mut copies = 0;
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 1 {
-                rec.received_at = aged;
-                copies += 1;
-            }
-        }
-    }
-    assert_eq!(copies, 2);
+    // One host backs both services: the A row is held once (#460).
+    assert_eq!(app.records.host_rows("test.local").len(), 1);
+    let mut aged = addr.clone();
+    aged.received_at = Instant::now() - Duration::from_secs(100);
+    ingest(&mut app, &aged);
     for _ in 0..8 {
         app.requery_expiring();
         make_refresh_due(&mut app, "test.local", 1);
@@ -967,15 +982,6 @@ fn ingest_srv_with_addresses(app: &mut App, addr_flush: bool) {
     let mut ev = event_for(&ptr_record(4500));
     ev.answers.extend([srv_record(120), a, aaaa]);
     ingest_packet(app, ev);
-}
-
-/// Mutable access to the cached A row of the test service.
-fn cached_a_row(app: &mut App) -> &mut browse::RawRecord {
-    app.services
-        .iter_mut()
-        .flat_map(|s| s.answers.iter_mut())
-        .find(|r| r.rtype == 1)
-        .expect("cached A row")
 }
 
 #[test]

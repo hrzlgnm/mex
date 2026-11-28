@@ -39,7 +39,7 @@ fn self_question_hex_title_matches_remote() {
     }
     let (raws, self_pos, remote_pos) = {
         let target = app.display_detail().expect("detail target");
-        let raws = target.ordered_answers().len();
+        let raws = app.detail_ordered_answers(&target).len();
         let ordered = target.ordered_questions();
         let self_pos = ordered
             .iter()
@@ -89,7 +89,7 @@ fn enum_self_question_hex_title_matches_remote() {
     app.route_own_question("_services._dns-sd._udp.local.", 12, false);
     let (raws, self_pos) = {
         let target = app.display_detail().expect("enum detail target");
-        let raws = target.ordered_answers().len();
+        let raws = app.detail_ordered_answers(&target).len();
         let ordered = target.ordered_questions();
         let self_pos = ordered
             .iter()
@@ -112,7 +112,7 @@ fn questions_table_marks_hex_source_when_hosts_focused() {
     app.route_own_question("_ssh._tcp.local.", 12, false);
     let (raws, self_pos) = {
         let target = app.display_detail().expect("detail target");
-        let raws = target.ordered_answers().len();
+        let raws = app.detail_ordered_answers(&target).len();
         let pos = target
             .ordered_questions()
             .iter()
@@ -163,7 +163,7 @@ fn questions_table_marks_hex_source_when_hosts_focused() {
         ));
     }
     let target = app.display_detail().expect("detail target");
-    let raws = target.ordered_answers().len();
+    let raws = app.detail_ordered_answers(&target).len();
     let remote_pos = target
         .ordered_questions()
         .iter()
@@ -556,9 +556,8 @@ fn clicking_own_question_field_highlights_its_query_bytes() {
     app.route_own_question("Shell._ssh._tcp.local.", 12, false);
     let raw_count = app
         .display_detail()
-        .expect("selected service")
-        .ordered_answers()
-        .len();
+        .map(|d| app.detail_ordered_answers(&d).len())
+        .expect("selected service");
     app.view_state.detail_selected = raw_count;
     app.view_state.focus = Focus::Questions;
 
@@ -629,8 +628,7 @@ fn clicking_srv_port_highlights_only_the_port_bytes() {
     app.view_state.detail_selected = app
         .display_detail()
         .and_then(|detail| {
-            detail
-                .ordered_answers()
+            app.detail_ordered_answers(&detail)
                 .iter()
                 .position(|record| record.rtype == 33)
         })
@@ -687,8 +685,7 @@ fn clicking_ipv4_address_highlights_its_four_bytes() {
     app.view_state.detail_selected = app
         .display_detail()
         .and_then(|detail| {
-            detail
-                .ordered_answers()
+            app.detail_ordered_answers(&detail)
                 .iter()
                 .position(|record| record.rtype == 1)
         })
@@ -742,8 +739,7 @@ fn unknown_record_data_stays_opaque() {
     app.view_state.detail_selected = app
         .display_detail()
         .and_then(|detail| {
-            detail
-                .ordered_answers()
+            app.detail_ordered_answers(&detail)
                 .iter()
                 .position(|record| record.rtype == 99)
         })
@@ -783,8 +779,7 @@ fn clicking_txt_string_highlights_its_length_and_data() {
     app.view_state.detail_selected = app
         .display_detail()
         .and_then(|detail| {
-            detail
-                .ordered_answers()
+            app.detail_ordered_answers(&detail)
                 .iter()
                 .position(|record| record.rtype == 16)
         })
@@ -1000,7 +995,7 @@ fn snap_to_focused_table_resets_hex_scroll() {
             Instant::now(),
             Vec::new(),
         ));
-        app.services[sel_idx].ordered_answers().len()
+        app.service_answers(&app.services[sel_idx]).len()
     };
     // Park the cursor on a record, scroll the hex dump, then Tab across:
     // the snap moves the cursor and must restart the dump at the top.
@@ -1141,9 +1136,8 @@ fn answers_reversed_modifiers(app: &App) -> Vec<ratatui::style::Modifier> {
 fn select_question_row(app: &mut App, name: &str, rtype: &str, packet: Vec<u8>) {
     let raw_count = app
         .display_detail()
-        .expect("selected service")
-        .ordered_answers()
-        .len();
+        .map(|d| app.detail_ordered_answers(&d).len())
+        .expect("selected service");
     let selected_service = match app.display_items().get(app.view_state.selected_display) {
         Some(DisplayItem::Instance { index }) => *index,
         _ => panic!("expected instance selected"),

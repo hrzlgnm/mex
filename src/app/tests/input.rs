@@ -7,8 +7,8 @@ use super::*;
 fn txt_children_collapsed_by_default_and_enter_toggles() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2; c=3");
-    let rec = app.services[0]
-        .ordered_answers()
+    let rec = app
+        .service_answers(&app.services[0])
         .into_iter()
         .find(|r| r.rtype == 16)
         .cloned()
@@ -25,8 +25,8 @@ fn txt_children_collapsed_by_default_and_enter_toggles() {
 fn txt_single_pair_is_not_expandable() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1");
-    let rec = app.services[0]
-        .ordered_answers()
+    let rec = app
+        .service_answers(&app.services[0])
         .into_iter()
         .find(|r| r.rtype == 16)
         .cloned()
@@ -49,8 +49,8 @@ fn txt_enter_key_expands_and_falls_back() {
     // Enter acts on the record cursor, so focus the Answers pane first.
     app.handle_key(&key(KeyCode::Tab));
     app.handle_key(&key(KeyCode::Enter));
-    let rec = app.services[0]
-        .ordered_answers()
+    let rec = app
+        .service_answers(&app.services[0])
         .into_iter()
         .find(|r| r.rtype == 16)
         .cloned()
@@ -170,9 +170,8 @@ fn questions_pane_moves_within_questions() {
     }
     let raw_count = app
         .display_service()
-        .expect("service displayed")
-        .ordered_answers()
-        .len();
+        .map(|s| app.service_answers(s).len())
+        .expect("service displayed");
     // Tab twice to reach Questions; the cursor snaps to its first row.
     app.handle_key(&plain(KeyCode::Tab));
     assert_eq!(app.view_state.focus, Focus::Answers);
@@ -206,8 +205,8 @@ fn enter_is_scoped_to_focused_pane() {
         kind: KeyEventKind::Press,
         state: KeyEventState::empty(),
     };
-    let rec = app.services[0]
-        .ordered_answers()
+    let rec = app
+        .service_answers(&app.services[0])
         .into_iter()
         .find(|r| r.rtype == 16)
         .cloned()
@@ -838,7 +837,7 @@ fn mouse_wheel_moves_question_cursor() {
         Some(DisplayItem::Instance { index }) => *index,
         _ => panic!("expected instance selected"),
     };
-    let raws = app.services[sel_idx].ordered_answers().len();
+    let raws = app.service_answers(&app.services[sel_idx]).len();
     for _ in 0..2 {
         app.services[sel_idx].questions.push((
             "_http._tcp.local".to_string(),
@@ -917,9 +916,8 @@ fn mouse_click_answers_selects_record() {
     let info = 1;
     let raws = app
         .display_detail()
-        .expect("detail")
-        .ordered_answers()
-        .len();
+        .map(|d| app.detail_ordered_answers(&d).len())
+        .expect("detail");
     assert!(raws >= 2);
     // A click on the finding child row selects its parent record.
     app.click_answers(3 + 2 + (info + 1) as u16);
@@ -993,7 +991,7 @@ fn clicking_a_question_selects_it() {
     select_instance(&mut app, "Test");
     ask(&mut app, "Test._http._tcp.local.", querier(1));
     ask(&mut app, "Test._http._tcp.local.", querier(2));
-    let raws = service_of(&app, "Test").ordered_answers().len();
+    let raws = app.service_answers(service_of(&app, "Test")).len();
     let buf = render_to_buffer(&app, 120, 40);
     let area = app.layout.questions_rect.get();
     // Newest first: querier 1's older question is on the second row.
@@ -1080,7 +1078,7 @@ fn arrow_and_page_keys_move_between_questions() {
     for i in 1..=3 {
         ask(&mut app, "Test._http._tcp.local.", querier(i));
     }
-    let raws = service_of(&app, "Test").ordered_answers().len();
+    let raws = app.service_answers(service_of(&app, "Test")).len();
     render_to_buffer(&app, 120, 40);
     // Tab to Answers, again to Questions: the cursor snaps to the first.
     app.handle_key(&plain_key(KeyCode::Tab));
@@ -1111,7 +1109,7 @@ fn cursor_on_an_aged_out_question_parks_on_the_last_answer() {
     select_instance(&mut app, "Test");
     ask(&mut app, "Test._http._tcp.local.", querier(1));
     ask(&mut app, "Test._http._tcp.local.", querier(2));
-    let raws = service_of(&app, "Test").ordered_answers().len();
+    let raws = app.service_answers(service_of(&app, "Test")).len();
     render_to_buffer(&app, 120, 40);
     app.handle_key(&plain_key(KeyCode::Tab));
     app.handle_key(&plain_key(KeyCode::Tab));
@@ -1434,7 +1432,7 @@ fn question_clicks_hit_the_layout_when_nothing_was_drawn() {
     ask(&mut app, "Test._http._tcp.local.", querier(2));
     place_panes(&mut app);
     assert!(app.layout.questions_rows.borrow().is_none(), "no frame yet");
-    let raws = service_of(&app, "Test").ordered_answers().len();
+    let raws = app.service_answers(service_of(&app, "Test")).len();
     // First table row (below border and column header): question 0.
     left_click(&mut app, 40, 13 + 2);
     assert_eq!(app.view_state.focus, Focus::Questions);
@@ -1633,7 +1631,7 @@ fn record_cursor_enters_the_focused_table_from_its_edges() {
 
     ask(&mut app, "Test._http._tcp.local.", querier(1));
     ask(&mut app, "Test._http._tcp.local.", querier(2));
-    let raws = service_of(&app, "Test").ordered_answers().len();
+    let raws = app.service_answers(service_of(&app, "Test")).len();
     // The cursor still sits on an answer: Up enters the questions at
     // their last row, Down at their first.
     app.view_state.detail_selected = 0;
@@ -1649,7 +1647,7 @@ fn record_cursor_enters_the_focused_table_from_its_edges() {
 fn a_record_cursor_past_the_rows_is_clamped_to_the_last() {
     let mut app = test_service_app();
     select_instance(&mut app, "Test");
-    let rows = service_of(&app, "Test").ordered_answers().len();
+    let rows = app.service_answers(service_of(&app, "Test")).len();
     app.view_state.detail_selected = 999;
     app.detail_anchor = None;
     app.clamp_selection();
@@ -1712,15 +1710,15 @@ fn detail_cursor_follows_a_record_whose_owner_case_changed() {
     // the cursor only stays put when the anchor still matches.
     let idx = app
         .display_service()
+        .map(|svc| app.service_answers(svc))
         .unwrap()
-        .ordered_answers()
         .iter()
         .position(|r| r.rtype == 33)
         .unwrap();
     app.view_state.detail_selected = idx;
     app.detail_anchor = app
         .display_detail()
-        .and_then(|d| App::identity_at_detail(&d, idx));
+        .and_then(|d| app.identity_at_detail(&d, idx));
     let mut upper = srv_record(120);
     upper.name = "TEST._HTTP._TCP.LOCAL.".to_string();
     upper.owner_labels = wire_labels(&upper.name);

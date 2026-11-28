@@ -49,8 +49,11 @@ fn plain(app: &App) -> &ServiceEntry {
     service(app, "a", "b._x._tcp.local")
 }
 
-fn rows_of(svc: &ServiceEntry, rtype: u16) -> Vec<&browse::RawRecord> {
-    svc.answers.iter().filter(|r| r.rtype == rtype).collect()
+fn rows_of<'a>(app: &'a App, svc: &'a ServiceEntry, rtype: u16) -> Vec<&'a browse::RawRecord> {
+    app.service_answers(svc)
+        .into_iter()
+        .filter(|r| r.rtype == rtype)
+        .collect()
 }
 
 #[test]
@@ -62,10 +65,10 @@ fn colliding_instances_are_two_services_with_their_own_rows() {
         (plain(&app), 81, "who=plain"),
     ] {
         assert_eq!(svc.port, port);
-        let txts = rows_of(svc, 16);
+        let txts = rows_of(&app, svc, 16);
         assert_eq!(txts.len(), 1, "{}: {txts:?}", svc.instance);
         assert_eq!(txts[0].rdata, txt);
-        assert_eq!(rows_of(svc, 33).len(), 1);
+        assert_eq!(rows_of(&app, svc, 33).len(), 1);
     }
 }
 
@@ -76,8 +79,8 @@ fn legacy_denial_keeps_addresses_off_only_its_own_instance() {
         &mut app,
         &raw_record(DOTTED, 47, "NSEC", &format!("{DOTTED} AAAA"), 120),
     );
-    assert!(rows_of(dotted(&app), 28).is_empty(), "denied on a.b");
-    assert_eq!(rows_of(plain(&app), 28).len(), 1, "kept on a");
+    assert!(rows_of(&app, dotted(&app), 28).is_empty(), "denied on a.b");
+    assert_eq!(rows_of(&app, plain(&app), 28).len(), 1, "kept on a");
 }
 
 #[test]
@@ -209,8 +212,8 @@ fn late_ptr_for_dotted_instance_finds_its_service() {
         &raw_record("_x._tcp.local.", 12, "PTR", DOTTED, 4500),
     );
     assert!(app.pending_instances.is_empty());
-    assert_eq!(rows_of(dotted(&app), 12).len(), 1);
-    assert!(rows_of(plain(&app), 12).is_empty());
+    assert_eq!(rows_of(&app, dotted(&app), 12).len(), 1);
+    assert!(rows_of(&app, plain(&app), 12).is_empty());
 }
 
 #[test]
@@ -221,7 +224,7 @@ fn views_show_names_without_escapes() {
         &raw_record("_x._tcp.local.", 12, "PTR", DOTTED, 4500),
     );
     // The PTR row's target reads as the instance name, unescaped.
-    let ptr = rows_of(dotted(&app), 12)[0].clone();
+    let ptr = rows_of(&app, dotted(&app), 12)[0].clone();
     assert_eq!(
         browse::display_rdata(ptr.rtype, &ptr.rdata),
         "a.b._x._tcp.local."
@@ -268,8 +271,8 @@ fn ptr_to_a_deeper_target_files_on_the_instance_its_labels_name() {
         &raw_record("_x._tcp.local.", 12, "PTR", PLAIN, 4500),
     );
     assert!(app.pending_instances.is_empty());
-    assert!(rows_of(dotted(&app), 12).is_empty(), "not a.b's PTR");
-    assert_eq!(rows_of(plain(&app), 12).len(), 1);
+    assert!(rows_of(&app, dotted(&app), 12).is_empty(), "not a.b's PTR");
+    assert_eq!(rows_of(&app, plain(&app), 12).len(), 1);
 }
 
 #[test]

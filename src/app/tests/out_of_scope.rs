@@ -453,7 +453,7 @@ fn host_owned_record_keeps_withdrawn_sibling_grace() {
         svc.last_seen, past,
         "HINFO must not extend the grace deadline"
     );
-    assert!(svc.answers.iter().any(|r| r.rtype == 13));
+    assert!(app.service_answers(svc).iter().any(|r| r.rtype == 13));
 }
 
 #[test]

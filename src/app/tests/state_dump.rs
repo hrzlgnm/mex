@@ -280,12 +280,20 @@ fn dump_lists_answer_only_interests() {
 }
 
 #[test]
-fn state_dump_reports_pending_address_count() {
+fn dump_lists_unmatched_address_interests() {
+    // An address no service claims yet still answers its interest, so
+    // the authoritative interests section keeps listing it.
     let mut app = App::new_with(true, None).unwrap();
     ingest(
         &mut app,
         &raw_record("lonely.local.", 1, "A", "192.168.1.9", 120),
     );
 
-    assert_eq!(app.state_dump().diagnostics["pending_addrs"], 1);
+    let dump = app.state_dump();
+    let a = dump
+        .interests
+        .iter()
+        .find(|i| i.name == "lonely.local" && i.rtype == 1)
+        .expect("lonely A interest listed");
+    assert_eq!(a.status, "answered");
 }

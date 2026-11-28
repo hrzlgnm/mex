@@ -258,10 +258,12 @@ pub struct ResponseContext {
 }
 
 /// A service slice for analysis: borrows browser state, owns nothing.
+/// The answers are the rows the service shows — its own plus its
+/// hosts' (#460) — borrowed from the caller's row storage.
 pub struct ServiceView<'a> {
     pub instance: &'a str,
     pub service_type: &'a str,
-    pub answers: &'a [RawRecord],
+    pub answers: &'a [&'a RawRecord],
     pub subtypes: &'a [Vec<u8>],
     /// Address types (1, 28) the service's own responder denies via NSEC
     /// (#245), each for one host or (`None`) every host of the service:

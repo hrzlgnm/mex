@@ -23,7 +23,10 @@ fn answers_click_selects_the_drawn_record_after_a_reorder() {
         .unwrap_or_else(|| panic!("SRV row: {lines:#?}"));
     // An address record lands before the click: it sorts above SRV.
     ingest(&mut app, &addr(28, "fd00::9", "192.168.1.2:5353"));
-    let reordered = app.display_detail().unwrap().ordered_answers();
+    let reordered = app
+        .display_detail()
+        .map(|d| app.detail_ordered_answers(&d))
+        .unwrap();
     let srv_pos = reordered.iter().position(|r| r.rtype == 33).unwrap();
     let drawn_pos = lines[..srv]
         .iter()

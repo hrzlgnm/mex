@@ -94,21 +94,33 @@ them on.
   live host (`ServiceEntry::live_host_names`, wire case kept, alternate
   targets included). `hostname` stays the last known host for pane grouping and record
   routing, so a device that goes quiet keeps its header and its rows.
+  A/AAAA and host-owned records (HINFO, host NSEC, NS, CNAME) are held
+  once per host in `app::cache::RecordCache` (#460): ingest files every
+  observation there, and services and the host header read the rows
+  through the host rule (`App::service_hosts`: live SRV targets plus the
+  last-known hostname), never through per-service copies. A record an
+  instance owns (instance NSEC, and misc types with instance-shaped
+  owners) still files on its service. Rows stay readable after expiry
+  until their whole entry goes (`ttl` + 120).
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA
   (legacy zeroconf form) keeps that address type off that one service
-  (`push_record` gate, retroactive removal); the host header keeps it as a
-  withheld address, and the service drives no query interest for it.
-  `app::denials::AddressDenials` owns the denials and withheld addresses;
-  `App` only takes newly denied rows off their service.
-  `App` methods live in child modules by job: `schedule` (continuous
+  — a view-time filter on the service's rows (`App::service_answers`),
+  applied from the moment the denial lands — while the host header
+  still lists the address from the host's own rows, and the service
+  drives no query interest for it.
+  `app::denials::AddressDenials` owns the denials.
+  `App` methods live in child modules by job: `cache` (`RecordCache`,
+  one store per record kind, keyed by name; the host store is the one
+  A/AAAA and host-owned rows live in, #456/#460), `schedule` (continuous
   browsing, cache refresh, known answers, §7.3 suppression; its state and
   the cache-independent rules (backoff, refresh postponing, §7.3
   duplicate suppression, provenance, response triggers) live on
   `Scheduler`, unit-tested without an `App` in `app/tests/scheduler.rs`), `ingest`
   (record handlers, `push_record`, goodbyes), `denials`, `sightings`,
   `questions` (question routing), `input` (keys, mouse, selection),
-  `view` (read-only accessors for `ui`; `App` has no public fields), `diagnostics`, `findings`
+  `view` (read-only accessors for `ui`, the service views over the
+  cache; `App` has no public fields), `diagnostics`, `findings`
   (analyzer snapshot), `state_dump`, `rusage` (mex's own process cost:
   rusage plus current-memory sample, pure rows and dump entries).
   `app.rs` keeps the types, constants,
@@ -163,7 +175,9 @@ them on.
 * Cache refresh (`App::requeries`): re-ask at ~80/85/90/95% of TTL with 0–2%
   random variation; after four misses the record expires at 100% TTL.
   The refresh itself never goes hourly; hourly is only the
-  continuous-browsing cap.
+  continuous-browsing cap. Each address is asked once however many
+  services live on its host: the scan walks the cache's host rows
+  directly (#460).
 * Known-answer suppression is PTR-only (shared records, §7.1): only answers
   with ≥half the original TTL remaining, sent with remaining TTL, scoped to
   the egress interface.

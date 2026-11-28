@@ -564,10 +564,8 @@ impl App {
                 return;
             }
             let row = refresh_row(rec);
-            // One A/AAAA row is filed under every service of its host;
-            // count it once, or a single query would use up several of
-            // its attempts.
-            if !live_rows.insert(row.clone()) || !in_refresh_window(elapsed, rec.ttl) {
+            live_rows.insert(row.clone());
+            if !in_refresh_window(elapsed, rec.ttl) {
                 return;
             }
             let state = tracked.get(&row);
@@ -581,17 +579,7 @@ impl App {
                 .push((row, rec.ttl, due));
         };
         for svc in &self.services {
-            // A service's address rows are refreshed only for a host a
-            // live SRV of its names (#453): one that outlived its SRV is no
-            // interest of this service. A sibling whose live SRV names the
-            // host still keeps the shared row fresh.
-            let hosts = svc.live_hosts();
-            svc.answers
-                .iter()
-                .filter(|r| {
-                    !matches!(r.rtype, 1 | 28) || hosts.contains(&anomalies::host_id(&r.name))
-                })
-                .for_each(&mut scan);
+            svc.answers.iter().for_each(&mut scan);
         }
         for entry in &self.enum_entries {
             entry.answers.iter().for_each(&mut scan);
@@ -601,6 +589,15 @@ impl App {
         // what maintains them.
         for p in &self.pending_instances {
             p.answers.iter().for_each(&mut scan);
+        }
+        // Host-owned rows are held once per host (#460): the scan asks
+        // each address once, however many services live on its host,
+        // for every host a live SRV still names (#453) — one that
+        // outlived its SRV is nobody's interest.
+        for host in self.live_host_union() {
+            for rec in self.records.host_rows(&host) {
+                scan(rec);
+            }
         }
         // No maintenance without a live record (RFC 6762 §5.2 deletes at
         // 100%); a replaced row is gone with its old identity.
@@ -919,8 +916,9 @@ impl App {
     }
 
     /// Whether a live (unexpired, nonzero-TTL) answer row exists for a
-    /// normalized interest key, across services, enumeration, and
-    /// pending instances.
+    /// normalized interest key, across services, enumeration, pending
+    /// instances, and the hosts' own rows — claimed ones as the views
+    /// show them, unclaimed ones like the parked addresses of old.
     pub(super) fn has_live_answer(&self, key: &(String, u16)) -> bool {
         let live_row = |rec: &browse::RawRecord| {
             // Canonical key comparison: wire case of A-Z folds, other
@@ -940,16 +938,20 @@ impl App {
                 .pending_instances
                 .iter()
                 .any(|p| p.answers.iter().any(&live_row))
-            || self.pending_addrs.values().flatten().any(live_row)
+            || self.records.host_records().any(|rec| {
+                live_row(rec)
+                    && (!self.host_claimed(&anomalies::host_id(&rec.name))
+                        || self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype))
+            })
     }
 
     /// Earliest point at which the refresh scan will trigger for an
     /// interest: 80% of TTL past each live row's receipt, minimum
     /// across rows. Matches the scan's coverage exactly (services,
-    /// enumeration answers and pending instances, browsable types only) so the projection
-    /// never predicts a refresh the scheduler would not send. `None`
-    /// in passive mode: a passive browser transmits nothing, so no
-    /// refresh is ever due.
+    /// enumeration answers, pending instances, and the hosts' claimed
+    /// rows, browsable types only) so the projection never predicts a
+    /// refresh the scheduler would not send. `None` in passive mode: a
+    /// passive browser transmits nothing, so no refresh is ever due.
     pub(super) fn next_refresh_due(&self, key: &(String, u16)) -> Option<Instant> {
         if self.passive {
             return None;
@@ -987,7 +989,16 @@ impl App {
             .chain(self.enum_entries.iter().flat_map(|e| e.answers.iter()))
             .chain(self.pending_instances.iter().flat_map(|p| p.answers.iter()))
             .filter_map(deadline)
-            .min()?;
+            .min();
+        // The hosts' own rows, as the scan walks them: once per host,
+        // only where some service shows the family (#460).
+        let host_earliest = self
+            .records
+            .host_records()
+            .filter(|rec| self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype))
+            .filter_map(deadline)
+            .min();
+        let earliest = [earliest, host_earliest].into_iter().flatten().min()?;
         // A row already past 80% with no entry yet fires on the next
         // tick: clamp to now instead of showing a stale past deadline.
         Some(earliest.max(Instant::now()))
@@ -1590,27 +1601,35 @@ impl App {
     }
 
     /// The live unique answers for `key` still before their 80%-TTL
-    /// refresh window.
+    /// refresh window. The hosts' rows count as the views show them
+    /// (#460): one denied everywhere never did, one parked with no
+    /// service to claim it waits for its SRV.
     fn fresh_unique_answers<'s>(
         &'s self,
         key: &'s (String, u16),
     ) -> impl Iterator<Item = &'s browse::RawRecord> + 's {
         // Pending instances count too: they already drive SRV/TXT
         // interest (`desired_continuous`) before their SRV arrives.
-        self.services
+        let own = self
+            .services
             .iter()
             .flat_map(|s| &s.answers)
-            .chain(self.pending_instances.iter().flat_map(|p| &p.answers))
-            .filter(move |r| {
-                if !is_unique_answer(r)
-                    || r.ttl == 0
-                    || r.rtype != key.1
-                    || r.name.trim_end_matches('.').to_ascii_lowercase() != key.0
-                {
-                    return false;
-                }
-                let elapsed = r.received_at.elapsed().as_secs() as u32;
-                !in_refresh_window(elapsed, r.ttl)
-            })
+            .chain(self.pending_instances.iter().flat_map(|p| &p.answers));
+        let hosts = self
+            .records
+            .host_records()
+            .filter(|r| self.host_family_shown(&anomalies::host_id(&r.name), r.rtype));
+        let fresh = |r: &&browse::RawRecord| {
+            if !is_unique_answer(r)
+                || r.ttl == 0
+                || r.rtype != key.1
+                || r.name.trim_end_matches('.').to_ascii_lowercase() != key.0
+            {
+                return false;
+            }
+            let elapsed = r.received_at.elapsed().as_secs() as u32;
+            !in_refresh_window(elapsed, r.ttl)
+        };
+        own.chain(hosts).filter(fresh)
     }
 }

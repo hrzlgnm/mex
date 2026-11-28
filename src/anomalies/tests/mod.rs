@@ -103,10 +103,11 @@ fn analyze_service_sub(
     answers: &[RawRecord],
     subtypes: &[Vec<u8>],
 ) -> Vec<Anomaly> {
+    let rows: Vec<&RawRecord> = answers.iter().collect();
     let services = vec![ServiceView {
         instance,
         service_type,
-        answers,
+        answers: &rows,
         subtypes,
         denied_address_types: Vec::new(),
     }];

@@ -44,13 +44,22 @@ impl App {
     }
 
     pub fn anomalies(&self) -> Vec<anomalies::Anomaly> {
+        // Service views over the cache (#460): each service's own rows
+        // plus its hosts' rows, denials applied per service — the same
+        // rows the per-service copies held.
+        let view_rows: Vec<Vec<&browse::RawRecord>> = self
+            .services
+            .iter()
+            .map(|s| self.service_answers(s))
+            .collect();
         let mut services: Vec<anomalies::ServiceView<'_>> = self
             .services
             .iter()
-            .map(|s| anomalies::ServiceView {
+            .zip(&view_rows)
+            .map(|(s, rows)| anomalies::ServiceView {
                 instance: &s.instance,
                 service_type: &s.service_type,
-                answers: &s.answers,
+                answers: rows,
                 subtypes: &s.subtypes,
                 denied_address_types: self
                     .address_denials
@@ -61,11 +70,15 @@ impl App {
         // SRV: they deserve the same checks. Dedup in the analyzer keeps
         // rows already represented on a confirmed service to one finding;
         // the identity format matches so shared findings collapse.
+        let mut pending_rows: Vec<Vec<&browse::RawRecord>> = Vec::new();
         for p in &self.pending_instances {
+            pending_rows.push(p.answers.iter().collect());
+        }
+        for (p, rows) in self.pending_instances.iter().zip(&pending_rows) {
             services.push(anomalies::ServiceView {
                 instance: &p.instance,
                 service_type: &p.service_type,
-                answers: &p.answers,
+                answers: rows,
                 subtypes: &p.subtypes,
                 denied_address_types: self
                     .address_denials
@@ -77,7 +90,14 @@ impl App {
             .iter()
             .flat_map(|e| e.answers.iter())
             .collect();
-        let pending_hosts: HashSet<String> = self.pending_addrs.keys().cloned().collect();
+        // Hosts with observations no service claims — the parked
+        // addresses of old, still suppressing unresolved targets.
+        let pending_hosts: HashSet<String> = self
+            .records
+            .host_owners()
+            .filter(|host| !self.host_claimed(host))
+            .cloned()
+            .collect();
         let address_queries: Vec<_> = self
             .services
             .iter()

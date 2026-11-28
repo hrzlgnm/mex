@@ -15,8 +15,8 @@ fn ordered_answers_sorts_sources_numerically() {
         rec.source = format!("{ip}:5353").parse().unwrap();
         ingest(&mut app, &rec);
     }
-    let sources: Vec<_> = app.services[0]
-        .ordered_answers()
+    let sources: Vec<_> = app
+        .service_answers(&app.services[0])
         .into_iter()
         .filter(|r| r.rtype == 16)
         .map(|r| r.source.to_string())

@@ -398,11 +398,12 @@ fn analyze_answers(answers: &[RawRecord], events: &[Event]) -> Vec<Anomaly> {
 
 /// `analyze_answers`, with our own sent query copies `own`.
 fn analyze_answers_own(answers: &[RawRecord], events: &[Event], own: &[OwnSend]) -> Vec<Anomaly> {
+    let rows: Vec<&RawRecord> = answers.iter().collect();
     let snap = Snapshot {
         services: vec![ServiceView {
             instance: "Inst",
             service_type: "_http._tcp.local",
-            answers,
+            answers: &rows,
             subtypes: &[],
             denied_address_types: Vec::new(),
         }],
@@ -626,11 +627,12 @@ fn analyze_answers_named(
     events: &[Event],
     device_names: HashMap<std::net::IpAddr, DeviceLabel>,
 ) -> Vec<Anomaly> {
+    let rows: Vec<&RawRecord> = answers.iter().collect();
     let snap = Snapshot {
         services: vec![ServiceView {
             instance: "Inst",
             service_type: "_http._tcp.local",
-            answers,
+            answers: &rows,
             subtypes: &[],
             denied_address_types: Vec::new(),
         }],
@@ -1185,11 +1187,12 @@ fn analyze_full(
     device_names: HashMap<std::net::IpAddr, DeviceLabel>,
     hosts: &[&str],
 ) -> Vec<Anomaly> {
+    let rows: Vec<&RawRecord> = answers.iter().collect();
     let snap = Snapshot {
         services: vec![ServiceView {
             instance: "Inst",
             service_type: "_http._tcp.local",
-            answers,
+            answers: &rows,
             subtypes: &[],
             denied_address_types: Vec::new(),
         }],

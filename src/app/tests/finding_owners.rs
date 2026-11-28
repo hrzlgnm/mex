@@ -66,8 +66,8 @@ fn worst_finding_picks_the_row_marker() {
     service_with_txt(&mut app, "a=1; b=2");
     let found = app.anomalies();
     let target = app.display_detail().unwrap();
-    let txt = target
-        .ordered_answers()
+    let txt = app
+        .detail_ordered_answers(&target)
         .into_iter()
         .position(|r| r.rtype == 16)
         .unwrap();
@@ -556,7 +556,7 @@ fn flooded_host_addresses_are_flagged_in_every_sibling_service() {
     for instance in ["iTunes_Ctrl", "KNULP"] {
         select_instance(&mut app, instance);
         let target = app.display_detail().unwrap();
-        let rows = target.ordered_answers();
+        let rows = app.detail_ordered_answers(&target);
         let flagged: Vec<u16> = shown(&app)
             .into_iter()
             .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastRateLimit)

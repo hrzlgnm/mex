@@ -205,7 +205,7 @@ pub(super) fn draw_questions_tab(
 
     // The Questions table is its own focus stop: light its border when
     // focused.
-    let raw_count = target.ordered_answers().len();
+    let raw_count = app.detail_ordered_answers(&target).len();
     let cursor_in_questions =
         app.selected_detail_entry().is_some() && app.view_state().detail_selected >= raw_count;
 

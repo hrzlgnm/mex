@@ -26,12 +26,15 @@ fn one_source_on_two_links_keeps_a_row_per_link() {
 #[test]
 fn reannouncement_refreshes_only_its_link() {
     let mut app = two_link_service();
-    for rec in &mut app.services[0].answers {
-        if rec.rtype == 1 {
-            rec.received_at = Instant::now()
-                .checked_sub(Duration::from_secs(60))
-                .unwrap_or_else(Instant::now);
-        }
+    // Age both links' copies by re-announcing them backdated: the
+    // newest observation of an identity wins, receipt time included.
+    for ifindex in [2, 3] {
+        let iface = if ifindex == 2 { "eth0" } else { "wlan0" };
+        let mut aged = a_on("test.local.", "192.168.1.10", iface, ifindex, 120);
+        aged.received_at = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .unwrap_or_else(Instant::now);
+        ingest(&mut app, &aged);
     }
     ingest(
         &mut app,
@@ -60,7 +63,7 @@ fn goodbye_on_one_link_withdraws_only_that_row() {
 }
 
 #[test]
-fn pending_address_keeps_its_links_until_claimed() {
+fn unclaimed_address_keeps_its_links_until_claimed() {
     let mut app = App::new().unwrap();
     // Addresses first, on two links, before any service points there.
     ingest(
@@ -73,7 +76,6 @@ fn pending_address_keeps_its_links_until_claimed() {
     );
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
-    app.flush_pending_addrs();
     app.evict_expired();
     select_instance(&mut app, "Test");
     assert_eq!(rows_with(&app, "192.168.1.10").len(), 2);

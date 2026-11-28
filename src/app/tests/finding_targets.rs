@@ -382,8 +382,8 @@ fn shown_kinds(app: &App) -> Vec<&'static str> {
 fn row_kinds(app: &App, rtype: u16, rdata: &str) -> Vec<&'static str> {
     let idx = app
         .display_detail()
+        .map(|d| app.detail_ordered_answers(&d))
         .expect("target displayed")
-        .ordered_answers()
         .iter()
         .position(|r| r.rtype == rtype && r.rdata == rdata)
         .unwrap_or_else(|| panic!("row for {rdata}"));
@@ -430,7 +430,7 @@ fn assert_enum_subtype_per_copy(copies: &[(&str, &str, u32)]) {
         "one finding per copy, so badges match the rows"
     );
     let layout = app.answers_layout(&target, &found);
-    let answers = target.ordered_answers();
+    let answers = app.detail_ordered_answers(&target);
     for (source, _, ifindex) in copies {
         let row = answers
             .iter()
