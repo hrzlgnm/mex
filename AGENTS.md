@@ -77,10 +77,12 @@ Headless run (no TTY) logs to stderr.
   non-zero-OPCODE ones are also counted in diagnostics.
   Out-of-scope records, known answers and questions, and in-scope
   questions no row owns (#429), go to `sightings`
-  (never rows, never query drivers; capped, expired by TTL/time), with
+  (never rows, never query drivers; capped, expired by TTL/time; an
+  unowned in-scope question lives as long as a Questions row), with
   owners resolved at analysis time: instance names to their service,
   hostnames once to the host (`anomalies::host_id`), shown in every
-  sibling service's pane.
+  sibling service's pane. Questions for a pending instance park on it,
+  ours and other queriers' alike, and move to the service on promotion.
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA
   (legacy zeroconf form) keeps that address type off that one service

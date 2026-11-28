@@ -173,3 +173,89 @@ fn owned_questions_keep_their_rows_and_findings() {
         "the Questions row stays"
     );
 }
+
+/// Like `storm_at`, ending `ago` before now.
+fn storm_ended(app: &mut App, name: &str, n: u32, gap: Duration, ago: Duration) {
+    let end = Instant::now() - ago;
+    for i in 0..n {
+        let at = end - gap * (n - 1 - i);
+        let mut ev = query_event(name, 28, "AAAA", false, Vec::new(), chatty());
+        ev.received_at = at;
+        ev.questions[0].received_at = at;
+        ev.questions[0].iface = "eth0".to_string();
+        ev.questions[0].ifindex = 2;
+        ingest_packet(app, ev);
+    }
+}
+
+#[test]
+fn an_unowned_storm_keeps_its_finding_as_long_as_an_owned_one() {
+    // Past the 120 s grace that out-of-scope questions get, as a Questions
+    // row would keep it.
+    let mut app = App::new().unwrap();
+    storm_ended(
+        &mut app,
+        "echo-dot.local.",
+        4,
+        Duration::from_millis(200),
+        Duration::from_secs(300),
+    );
+    assert_eq!(rate(&app).len(), 1, "{:#?}", rate(&app));
+}
+
+#[test]
+fn an_out_of_scope_question_still_expires_after_the_grace() {
+    let mut app = App::new().unwrap();
+    let before = app.sightings.len();
+    let mut ev = query_event("echo-dot.local.", 47, "NSEC", false, Vec::new(), chatty());
+    ev.received_at = Instant::now() - Duration::from_secs(300);
+    ev.questions[0].received_at = ev.received_at;
+    ingest_packet(&mut app, ev);
+    let now = Instant::now();
+    assert_eq!(
+        app.sightings
+            .iter()
+            .skip(before)
+            .filter(|s| s.is_live(now))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_storm_for_a_pending_instance_parks_on_it_and_moves_on_promotion() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    let before = app.sightings.len();
+    storm(
+        &mut app,
+        "Test._http._tcp.local.",
+        33,
+        "SRV",
+        4,
+        Duration::from_millis(200),
+        chatty(),
+    );
+    assert_eq!(app.sightings.len(), before, "parked, not sighted");
+    ingest(&mut app, &srv_record(120));
+    let svc = service_of(&app, "Test");
+    assert!(
+        svc.questions
+            .iter()
+            .any(|q| q.2 == chatty() && q.1 == "SRV"),
+        "the parked question moved to the service's row"
+    );
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].service, "Test._http._tcp.local");
+}
+
+#[test]
+fn a_pending_instance_of_another_name_leaves_the_storm_unowned() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    storm_at(&mut app, "echo-dot.local.", 4, Duration::from_millis(200));
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].service, anomalies::UNATTRIBUTED_SERVICE);
+}

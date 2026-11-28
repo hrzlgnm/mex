@@ -58,6 +58,27 @@ impl App {
                 }
             }
         }
+        // Questions for an instance still waiting for its SRV park on it,
+        // as our own do (`route_own_question`), and move to the service on
+        // promotion.
+        if !is_enum_name(&name) {
+            for p in &mut self.pending_instances {
+                let full =
+                    crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
+                if full == name || p.service_type.to_ascii_lowercase() == name {
+                    owned = true;
+                    Self::file_question_counted(
+                        &mut p.questions,
+                        &mut p.questions_dropped,
+                        q.name.clone(),
+                        q.rtype_str.clone(),
+                        ev.source,
+                        q.received_at,
+                        ev.raw_bytes.clone(),
+                    );
+                }
+            }
+        }
         // #429: a question nothing here owns yet (e.g. a storm for a host no
         // service names) is sighted instead, like out-of-scope questions,
         // so the analyzer still judges its rate; ownership resolves when it

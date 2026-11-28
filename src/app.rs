@@ -650,7 +650,10 @@ pub(crate) const QUESTION_WINDOW: Duration = Duration::from_secs(4500);
 const QUESTION_CAP: usize = 100;
 
 /// How long an out-of-scope question sighting lives after its last ask.
-/// Questions carry no TTL; this matches the interest grace window.
+/// Questions carry no TTL; this matches the interest grace window. An
+/// unowned in-scope question (#429) lives as long as a Questions row
+/// (`QUESTION_WINDOW`) instead, so a storm keeps its rate finding
+/// whether or not a service owns the name.
 const QUESTION_SIGHTING_LIFETIME: Duration = INTEREST_GRACE;
 
 /// Where an out-of-scope sighting came from: it decides lifetime,
@@ -682,6 +685,9 @@ impl Sighting {
     fn is_live(&self, now: Instant) -> bool {
         let age = now.saturating_duration_since(self.rec.received_at);
         match self.kind {
+            SightingKind::Question if anomalies::is_mdns_question_type(self.rec.rtype) => {
+                age <= QUESTION_WINDOW
+            }
             SightingKind::Question => age < QUESTION_SIGHTING_LIFETIME,
             SightingKind::Response | SightingKind::KnownAnswer => {
                 self.rec.ttl > 0 && age.as_secs() <= u64::from(self.rec.ttl)
