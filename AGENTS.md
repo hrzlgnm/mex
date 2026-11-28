@@ -69,6 +69,18 @@ them on.
   `DropStats`) and `spawn`, and re-exports the public API at its old
   paths. Tests live in `src/browse/tests/`, one file per child module
   plus `transmit`.
+* `src/capture.rs` — offline replay of a classic pcap (`--capture`,
+  #471): a thread reads the capture and parses each UDP-to-5353 datagram
+  with `browse::parse_packet_at` (the capture time as receive time),
+  sending events on the channel the listener would; closing it ends the
+  replay. Paced by `--replay-speed` (0: all at once, the last packet now, or
+  the first with `--replay-anchor first`, later ones in the future).
+  `App::from_capture` builds the app with no sockets, no host links or
+  local addresses, passive; `App::replay_to_end` ticks until the channel
+  closed and drained (`--dump-state`, tests). Child modules: `pcap`
+  (file reader, pcapng refused), `frame` (link layer, VLAN, IPv4/IPv6,
+  UDP: just enough to find the datagram). Tests in `src/capture/tests/`;
+  the app-level ones in `src/app/tests/capture.rs`.
 * `src/app.rs` — browser state, query scheduling, ingest/expire, selection.
   Our own sent copies (`OwnSend`, #431) are kept apart from received
   packets, no older than a second before the oldest retained one and

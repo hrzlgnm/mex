@@ -38,6 +38,7 @@ pub(crate) use wire::is_proto_label;
 pub(crate) use wire::is_sub_label;
 pub(crate) use wire::nsec_address_types;
 pub(crate) use wire::parse_packet;
+pub(crate) use wire::parse_packet_at;
 pub(crate) use wire::presentation_labels;
 pub use wire::question_fields;
 pub use wire::record_fields;
@@ -459,6 +460,20 @@ impl TransmitState {
 }
 
 impl QueryTx {
+    /// A sender with no listener and no family able to transmit, for an
+    /// app fed from a capture (#471): it never opens a socket, and every
+    /// `send` fails.
+    pub fn offline() -> Result<Self> {
+        let poll = mio::Poll::new()?;
+        let waker = Arc::new(mio::Waker::new(poll.registry(), WAKER_TOKEN)?);
+        let (tx, _closed) = mpsc::channel();
+        Ok(Self {
+            tx: Some(tx),
+            waker,
+            transmit: Arc::new(TransmitState::new(false, false)),
+        })
+    }
+
     /// A sender whose listener is gone (its queue closed), with both
     /// families able to transmit: every `send` fails, as after the
     /// listener thread stopped.
