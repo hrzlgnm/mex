@@ -99,13 +99,18 @@ fn replay(bytes: Vec<u8>, speed: f64, iface: Option<&str>) -> App {
 }
 
 fn replay_from(reader: Box<dyn std::io::Read + Send>, speed: f64, iface: Option<&str>) -> App {
-    let replay = capture::start(
+    replay_with(
         reader,
-        "test.pcap".to_string(),
-        speed,
-        iface.map(str::to_string),
+        capture::Options {
+            speed,
+            iface: iface.map(str::to_string),
+            ..capture::Options::default()
+        },
     )
-    .unwrap();
+}
+
+fn replay_with(reader: Box<dyn std::io::Read + Send>, options: capture::Options) -> App {
+    let replay = capture::start(reader, "test.pcap".to_string(), options).unwrap();
     let mut app = App::from_capture(replay).unwrap();
     app.replay_to_end();
     app
@@ -324,8 +329,10 @@ fn a_capture_on_stdin_replays_under_that_name() {
     let bytes = pcap(&[(at(0), mdns_frame(&announcement("Printer")))]);
     let replay = capture::open(
         &capture::Source::from_arg("-"),
-        0.0,
-        None,
+        capture::Options {
+            speed: 0.0,
+            ..capture::Options::default()
+        },
         Box::new(std::io::Cursor::new(bytes)),
     )
     .unwrap();
@@ -528,8 +535,10 @@ fn a_replay_stops_once_the_app_is_gone() {
                 (at(1), mdns_frame(&announcement("B"))),
             ]))),
             "test.pcap".to_string(),
-            speed,
-            None,
+            capture::Options {
+                speed,
+                ..capture::Options::default()
+            },
         )
         .unwrap();
         let info = replay.info.clone();
@@ -552,8 +561,10 @@ fn a_running_paced_replay_shows_as_running_at_its_speed() {
                 (at(60_000), mdns_frame(&announcement("B"))),
             ]))),
             "test.pcap".to_string(),
-            2.0,
-            None,
+            capture::Options {
+                speed: 2.0,
+                ..capture::Options::default()
+            },
         )
         .unwrap(),
     )
@@ -573,8 +584,10 @@ fn headless_a_replay_runs_to_the_end_of_its_capture() {
                 mdns_frame(&announcement("Printer")),
             )]))),
             "test.pcap".to_string(),
-            0.0,
-            None,
+            capture::Options {
+                speed: 0.0,
+                ..capture::Options::default()
+            },
         )
         .unwrap(),
     )
@@ -604,7 +617,7 @@ fn a_live_app_has_no_replay_to_run() {
 }
 
 #[test]
-fn paced_replay_skips_other_traffic_without_waiting_for_it() {
+fn paced_replay_counts_other_traffic_and_delivers_none_of_it() {
     // An ARP frame between two announcements: counted, never delivered.
     let mut arp = vec![0xff; 12];
     arp.extend([0x08, 0x06]);
@@ -640,4 +653,84 @@ fn a_live_listener_closing_its_channel_ends_no_replay() {
     app.tick();
     assert!(!app.replay_done);
     assert!(app.status_msg.is_none());
+}
+
+#[test]
+fn first_anchored_fast_replay_starts_now_and_keeps_later_packets_ahead() {
+    let app = replay_with(
+        Box::new(std::io::Cursor::new(pcap(&[
+            (at(0), mdns_frame(&announcement("Old"))),
+            (at(100_000), mdns_frame(&announcement("New"))),
+        ]))),
+        capture::Options {
+            speed: 0.0,
+            anchor: capture::Anchor::First,
+            ..capture::Options::default()
+        },
+    );
+    let dump = app.state_dump();
+    let received = |instance: &str| {
+        let row = dump
+            .services
+            .iter()
+            .find(|s| s.instance == instance)
+            .unwrap()
+            .answers
+            .iter()
+            .find(|r| r.rtype_str == "PTR")
+            .unwrap();
+        (
+            chrono::DateTime::parse_from_rfc3339(&row.received_at).unwrap(),
+            row.age_secs,
+            row.ttl_remaining,
+        )
+    };
+    let (old_at, old_age, _) = received("Old");
+    let (new_at, new_age, new_remaining) = received("New");
+    // The first packet is now; the later one keeps its 100 s offset, in
+    // the future, and has not started ageing.
+    assert_eq!((new_at - old_at).num_seconds(), 100);
+    assert_eq!((old_age, new_age), (0, 0));
+    assert_eq!(new_remaining, 4500);
+    let now = chrono::Utc::now();
+    assert!(
+        (old_at.with_timezone(&chrono::Utc) - now)
+            .num_seconds()
+            .abs()
+            <= 1
+    );
+    let cap = dump.capture.as_ref().unwrap();
+    assert_eq!(cap.replay_anchor, "first");
+    assert_eq!(
+        diag_value(&app, "replay"),
+        "complete, speed 0 (fast, first packet now)"
+    );
+}
+
+#[test]
+fn the_default_fast_replay_anchor_is_the_last_packet() {
+    let app = replay(pcap(&[(at(0), mdns_frame(&announcement("A")))]), 0.0, None);
+    assert_eq!(app.state_dump().capture.unwrap().replay_anchor, "last");
+    assert_eq!(diag_value(&app, "replay"), "complete, speed 0 (fast)");
+}
+
+#[test]
+fn paced_replay_lasts_the_whole_capture_even_when_it_ends_in_other_traffic() {
+    // The capture's last 300 ms hold only ARP: the replay still ends
+    // when the capture did, so headless mode doesn't exit early.
+    let mut arp = vec![0xff; 12];
+    arp.extend([0x08, 0x06]);
+    arp.extend([0; 28]);
+    let start = Instant::now();
+    let app = replay(
+        pcap(&[(at(0), mdns_frame(&announcement("A"))), (at(300), arp)]),
+        1.0,
+        None,
+    );
+    assert!(
+        start.elapsed() >= Duration::from_millis(300),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(app.state_dump().capture.unwrap().skipped, 1);
 }

@@ -347,6 +347,7 @@ impl App {
                 dump::DumpCapture {
                     source: info.source.clone(),
                     replay_speed: info.speed,
+                    replay_anchor: info.anchor.as_str().to_string(),
                     linktype: info.linktype_name.to_string(),
                     linktype_code: info.linktype_code,
                     packets: summary.packets,

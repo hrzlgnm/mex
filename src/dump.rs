@@ -198,6 +198,9 @@ pub struct DumpCapture {
     pub source: String,
     /// `--replay-speed`; 0 delivered everything at once.
     pub replay_speed: f64,
+    /// `--replay-anchor`: which packet fast replay stamped now (`last`,
+    /// `first`); paced replay always starts at the first.
+    pub replay_anchor: String,
     pub linktype: String,
     pub linktype_code: u32,
     pub packets: u64,
@@ -244,10 +247,15 @@ pub struct StateDump {
 /// Wall-clock ISO8601 (`%Y-%m-%dT%H:%M:%S%.6fZ`) for an `Instant` by
 /// subtracting its elapsed time from now. Falls back to now on underflow.
 pub fn instant_to_iso(at: Instant) -> String {
-    let st = SystemTime::now()
-        .checked_sub(at.elapsed())
-        .unwrap_or_else(SystemTime::now);
-    system_time_to_iso(st)
+    let (now, wall) = (Instant::now(), SystemTime::now());
+    // A first-anchored capture replay stamps later packets ahead of now
+    // (#471); `elapsed` would clamp them to now.
+    let st = if at > now {
+        wall.checked_add(at - now)
+    } else {
+        wall.checked_sub(now - at)
+    };
+    system_time_to_iso(st.unwrap_or(wall))
 }
 
 pub fn system_time_to_iso(st: SystemTime) -> String {
@@ -454,6 +462,15 @@ pub fn file_stem_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instant_to_iso_places_a_future_instant_in_the_future() {
+        // A first-anchored replay stamps later packets ahead of now.
+        let at = Instant::now() + std::time::Duration::from_secs(100);
+        let iso = chrono::DateTime::parse_from_rfc3339(&instant_to_iso(at)).unwrap();
+        let ahead = iso.with_timezone(&chrono::Utc) - chrono::Utc::now();
+        assert!((99..=100).contains(&ahead.num_seconds()), "{ahead}");
+    }
 
     #[test]
     fn instant_to_iso_is_parseable() {

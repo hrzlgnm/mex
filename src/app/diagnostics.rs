@@ -151,6 +151,8 @@ impl App {
             };
             let speed = if info.speed > 0.0 {
                 format!("speed {}", info.speed)
+            } else if info.anchor == crate::capture::Anchor::First {
+                "speed 0 (fast, first packet now)".to_string()
             } else {
                 "speed 0 (fast)".to_string()
             };

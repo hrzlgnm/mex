@@ -73,6 +73,8 @@ Options:
       --replay-speed <FACTOR>
                            Capture replay pacing: 1 real time (default), 2 twice as
                            fast, 0 all at once
+      --replay-anchor <PACKET>
+                           Packet --replay-speed 0 stamps now: last (default) or first
       --capture-iface <NAME>
                            Interface name replayed packets carry (default: capture,
                            or capture<index> for Linux cooked v2)
@@ -125,7 +127,10 @@ mex --capture lan.pcap --replay-speed 0 --dump-state -    # JSON on stdout
 At the default `--replay-speed 1` each packet arrives at its original
 offset from the first, so TTLs age and rate windows run as captured;
 `2` halves the offsets. `0` delivers the whole capture at once, shifted so
-the last packet arrives now and earlier ones keep their age. A capture
+the last packet arrives now and earlier ones keep their age; with
+`--replay-anchor first` the earliest packet arrives now instead and later
+ones keep their offsets ahead of it, reading as age 0 until the clock
+reaches them, so the capture's timeline plays out from its start. A capture
 holds no interface metadata, so rows carry the interface `capture`
 (`capture<index>` for a Linux cooked v2 capture, which names it), or the
 name given with `--capture-iface`. `--dump-state` waits until every

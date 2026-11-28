@@ -49,6 +49,12 @@ original offset from the first, 2 at half that offset. 0 delivers the
 whole capture at once, shifted so the last packet arrives now and earlier
 ones keep their age.
 .TP
+.B \-\-replay\-anchor \fIPACKET\fR
+Which packet \fB\-\-replay\-speed 0\fR stamps now: \fBlast\fR (the
+default; the end-of-capture state, aged as captured) or \fBfirst\fR (the
+earliest packet is now, later ones lie ahead and read as age 0 until the
+clock reaches them). Paced replay always starts at the first packet.
+.TP
 .B \-\-capture\-iface \fINAME\fR
 Interface name replayed rows carry. Default: capture, or
 capture<index> for a Linux cooked v2 capture.

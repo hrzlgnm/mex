@@ -72,6 +72,18 @@ struct Args {
     )]
     replay_speed: f64,
 
+    /// Which packet fast replay stamps now
+    #[arg(
+        long,
+        value_name = "PACKET",
+        value_enum,
+        default_value_t = capture::Anchor::Last,
+        requires = "capture",
+        help = "Packet --replay-speed 0 stamps now: last (default) or first",
+        long_help = "Which packet --replay-speed 0 stamps now; the others keep their capture offsets from it. last (the default): the end-of-capture state, aged as captured. first: the earliest packet is now and later ones lie ahead, reading as age 0 until the clock reaches them, so the capture's timeline plays out from its start. Paced replay always starts at the first packet."
+    )]
+    replay_anchor: capture::Anchor,
+
     /// Interface name for replayed packets
     #[arg(
         long,
@@ -139,8 +151,11 @@ fn open_capture(args: &Args) -> Result<Option<capture::Replay>> {
     };
     capture::open(
         &capture::Source::from_arg(path),
-        args.replay_speed,
-        args.capture_iface.clone(),
+        capture::Options {
+            speed: args.replay_speed,
+            iface: args.capture_iface.clone(),
+            anchor: args.replay_anchor,
+        },
         Box::new(std::io::stdin()),
     )
     .map(Some)
@@ -216,15 +231,23 @@ fn main() -> Result<()> {
     if has_tui {
         log::info!("mex: starting in TUI mode");
     }
-    let mut app = if let Some(replay) = replay {
+    let built = if let Some(replay) = replay {
         log::info!("mex: replaying capture {}", replay.info.source);
-        app::App::from_capture(replay)?
+        app::App::from_capture(replay)
     } else if args.passive {
-        app::App::new_with(true, interfaces)?
+        app::App::new_with(true, interfaces)
     } else if let Some(sel) = interfaces {
-        app::App::new_with(false, Some(sel))?
+        app::App::new_with(false, Some(sel))
     } else {
-        app::App::new()?
+        app::App::new()
+    };
+    // The TUI is up by now: give the terminal back before failing.
+    let mut app = match built {
+        Ok(app) => app,
+        Err(e) => {
+            ui::try_restore(has_tui)?;
+            return Err(e);
+        }
     };
     apply_finding_flags(&mut app, &args);
     let res = app.run(&mut terminal);
@@ -338,6 +361,21 @@ mod tests {
             args.capture.as_deref().map(capture::Source::from_arg),
             Some(capture::Source::Stdin)
         );
+    }
+
+    #[test]
+    fn replay_anchor_flag_parses() {
+        let args = Args::try_parse_from(["mex", "--capture", "t.pcap"]).unwrap();
+        assert_eq!(args.replay_anchor, capture::Anchor::Last);
+        let args = Args::try_parse_from(["mex", "--capture", "t.pcap", "--replay-anchor", "first"])
+            .unwrap();
+        assert_eq!(args.replay_anchor, capture::Anchor::First);
+        assert!(
+            Args::try_parse_from(["mex", "--capture", "t.pcap", "--replay-anchor", "middle"])
+                .is_err()
+        );
+        let err = Args::try_parse_from(["mex", "--replay-anchor", "first"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
     }
 
     #[test]

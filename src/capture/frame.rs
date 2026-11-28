@@ -21,6 +21,8 @@ const PROTO_UDP: u8 = 17;
 /// IPv6 extension headers walked over: hop-by-hop, routing, destination
 /// options.
 const IPV6_EXT: [u8; 3] = [0, 43, 60];
+/// The IPv6 Authentication Header, sized in 4-byte words.
+const IPV6_AUTH: u8 = 51;
 /// The IPv6 fragment header: always 8 bytes.
 const IPV6_FRAGMENT: u8 = 44;
 
@@ -181,6 +183,12 @@ fn ipv6_udp(ip: &[u8]) -> Option<Segment<'_>> {
         if IPV6_EXT.contains(&next) {
             let ext = body.get(..2)?;
             let len = (usize::from(ext[1]) + 1) * 8;
+            next = ext[0];
+            body = body.get(len..)?;
+        } else if next == IPV6_AUTH {
+            // Its length counts 4-byte words, minus 2 (RFC 4302 §2.2).
+            let ext = body.get(..2)?;
+            let len = (usize::from(ext[1]) + 2) * 4;
             next = ext[0];
             body = body.get(len..)?;
         } else if next == IPV6_FRAGMENT && !seen_fragment_header {

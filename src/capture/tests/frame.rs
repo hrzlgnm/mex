@@ -244,3 +244,14 @@ fn cooked_headers_and_udp_headers_cut_short_are_other() {
     );
     assert!(matches!(extract(LinkType::Raw, &ip), Frame::Other));
 }
+
+#[test]
+fn an_ipv6_authentication_header_is_walked_over() {
+    // AH (next header 51): its length field counts 4-byte words minus 2,
+    // here 24 bytes (12 fixed plus a 12-byte ICV), then UDP.
+    let mut body = vec![17, 4, 0, 0];
+    body.extend([0; 20]);
+    body.extend(udp(MDNS_PORT, MDNS_PORT, PAYLOAD));
+    let ip6 = ipv6(V6_SRC, V6_GROUP, 51, &body);
+    assert_eq!(mdns(extract(LinkType::Raw, &ip6)).3, PAYLOAD);
+}

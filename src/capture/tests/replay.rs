@@ -26,6 +26,7 @@ fn a_summary_poisoned_by_a_panic_still_reads_and_updates() {
     let info = std::sync::Arc::new(Info {
         source: "test.pcap".to_string(),
         speed: 0.0,
+        anchor: crate::capture::Anchor::Last,
         linktype_name: "ETHERNET",
         linktype_code: 1,
         summary: std::sync::Mutex::new(Summary::default()),

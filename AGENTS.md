@@ -73,7 +73,8 @@ them on.
   #471): a thread reads the capture and parses each UDP-to-5353 datagram
   with `browse::parse_packet_at` (the capture time as receive time),
   sending events on the channel the listener would; closing it ends the
-  replay. Paced by `--replay-speed` (0: all at once, last packet now).
+  replay. Paced by `--replay-speed` (0: all at once, the last packet now, or
+  the first with `--replay-anchor first`, later ones in the future).
   `App::from_capture` builds the app with no sockets, no host links or
   local addresses, passive; `App::replay_to_end` ticks until the channel
   closed and drained (`--dump-state`, tests). Child modules: `pcap`

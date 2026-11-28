@@ -10,9 +10,10 @@
 //!
 //! Timing: at a non-zero speed each packet is delivered when its scaled
 //! offset from the first packet has passed on the wall clock, stamped
-//! with that time. At speed 0 everything is delivered at once, stamped so
-//! the last packet is now and the others keep their capture offsets
-//! before it.
+//! with that time. At speed 0 everything is delivered at once, keeping
+//! the capture offsets: anchored on the last packet (the default), it is
+//! now and the others lie before it; anchored on the first, that one is
+//! now and the others lie ahead, in the future.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -32,6 +33,50 @@ mod pcap;
 pub const DEFAULT_IFACE: &str = "capture";
 
 type CaptureReader = pcap::Reader<Box<dyn Read + Send>>;
+
+/// Which packet fast replay (`--replay-speed 0`) stamps now
+/// (`--replay-anchor`); the others keep their capture offsets from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum Anchor {
+    /// The latest packet is now: the end-of-capture state, aged as
+    /// captured.
+    #[default]
+    Last,
+    /// The earliest packet is now, later ones ahead of it: they read as
+    /// age 0 and start ageing as the clock reaches them, so the capture's
+    /// timeline plays out from its start.
+    First,
+}
+
+impl Anchor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Anchor::Last => "last",
+            Anchor::First => "first",
+        }
+    }
+}
+
+/// How to replay a capture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    /// `--replay-speed`: 1 real time, 0 all at once.
+    pub speed: f64,
+    /// `--capture-iface`: the interface name rows carry.
+    pub iface: Option<String>,
+    /// `--replay-anchor`, for speed 0.
+    pub anchor: Anchor,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            iface: None,
+            anchor: Anchor::Last,
+        }
+    }
+}
 
 /// Where the capture comes from (`--capture <PATH|->`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +155,9 @@ impl Summary {
             self.span().as_secs_f64(),
             info.speed,
         );
+        if info.speed == 0.0 && info.anchor == Anchor::First {
+            line.push_str(", first packet now");
+        }
         if self.truncated {
             line.push_str("; capture ends mid-record");
         }
@@ -125,6 +173,7 @@ impl Summary {
 pub struct Info {
     pub source: String,
     pub speed: f64,
+    pub anchor: Anchor,
     pub linktype_name: &'static str,
     pub linktype_code: u32,
     summary: Mutex<Summary>,
@@ -168,12 +217,7 @@ pub struct Replay {
 /// Open the capture and start replaying it, `stdin` standing in for the
 /// process's own for `Source::Stdin`. The header is checked here, so a
 /// pcapng or unsupported file fails before the TUI starts.
-pub fn open(
-    source: &Source,
-    speed: f64,
-    iface: Option<String>,
-    stdin: Box<dyn Read + Send>,
-) -> Result<Replay> {
+pub fn open(source: &Source, options: Options, stdin: Box<dyn Read + Send>) -> Result<Replay> {
     let reader: Box<dyn Read + Send> = match source {
         Source::Stdin => stdin,
         Source::Path(path) => Box::new(std::io::BufReader::new(
@@ -181,21 +225,22 @@ pub fn open(
                 .with_context(|| format!("cannot open capture {}", path.display()))?,
         )),
     };
-    start(reader, source.label(), speed, iface)
+    start(reader, source.label(), options)
         .with_context(|| format!("cannot replay capture {}", source.label()))
 }
 
 /// Start replaying an open capture on its own thread.
-pub fn start(
-    reader: Box<dyn Read + Send>,
-    label: String,
-    speed: f64,
-    iface: Option<String>,
-) -> Result<Replay> {
+pub fn start(reader: Box<dyn Read + Send>, label: String, options: Options) -> Result<Replay> {
     let reader = pcap::Reader::new(reader)?;
+    let Options {
+        speed,
+        iface,
+        anchor,
+    } = options;
     let info = Arc::new(Info {
         source: label,
         speed,
+        anchor,
         linktype_name: reader.linktype().name(),
         linktype_code: reader.linktype_code(),
         summary: Mutex::new(Summary::default()),
@@ -277,9 +322,8 @@ impl Player {
             self.note_read(record.ts);
             let offset = record.ts.saturating_sub(*first.get_or_insert(record.ts));
             let start = *start.get_or_insert_with(Instant::now);
-            let Some(candidate) = self.classify(&record.data) else {
-                continue;
-            };
+            // Every record waits for its time, delivered or not: a capture
+            // ending in other traffic still lasts its whole span.
             // A tiny speed scales an offset past any clock.
             let target = Duration::try_from_secs_f64(offset.as_secs_f64() / speed)
                 .ok()
@@ -294,6 +338,9 @@ impl Player {
             if target > now {
                 thread::sleep(target - now);
             }
+            let Some(candidate) = self.classify(&record.data) else {
+                continue;
+            };
             if !self.deliver(candidate, target) {
                 break;
             }
@@ -302,8 +349,8 @@ impl Player {
     }
 
     /// Read the whole capture, then deliver its mDNS datagrams at once,
-    /// in capture-time order, with the latest packet stamped now and the
-    /// others their capture offset before it. Only the datagrams are
+    /// in capture-time order, each stamped its capture offset from the
+    /// anchor packet, which is now. Only the datagrams are
     /// held, not the frames around them.
     fn fast(&self, reader: &mut CaptureReader) -> Result<()> {
         let mut candidates = Vec::new();
@@ -331,7 +378,10 @@ impl Player {
         }
         let (earliest, latest) = span.unwrap_or_default();
         let now = Instant::now();
-        let base = fast_base(now, latest - earliest);
+        let base = match self.info.anchor {
+            Anchor::Last => fast_base(now, latest - earliest),
+            Anchor::First => Some(now),
+        };
         // A merged capture may list a newer packet first: ingest has no
         // clock of its own, so the older one must not land last. Stable,
         // so packets of one instant keep their order.
