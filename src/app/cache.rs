@@ -17,8 +17,6 @@
 //! pending instance is a cache entry without an SRV yet, and
 //! promotion moves no records.
 
-#![allow(dead_code)] // `withdraw` and the per-owner subtype lookup still await their readers (#463)
-
 use super::*;
 
 /// How long an entry keeps its rows after they lapse: stale (expired)
