@@ -66,7 +66,7 @@ fn enum_answers_file_on_selectable_row() {
         ),
     );
     assert!(app.scheduler.known_types().contains("_http._tcp.local"));
-    assert_eq!(app.enum_entries[0].answers.len(), 1);
+    assert_eq!(app.enum_ordered_answers(&app.enum_entries[0]).len(), 1);
     assert_eq!(app.group_labels()[0], ENUM_HOST);
     // Diagnostics carry a per-name row for the enumeration name.
     let rows = app.diagnostics_rows();
@@ -117,7 +117,6 @@ fn groups_by_hostname_with_unknown_last() {
         hostname: String::new(),
         port: 0,
         subtypes: Vec::new(),
-        answers: Vec::new(),
         questions: Vec::new(),
         questions_dropped: 0,
         last_seen: Instant::now(),
@@ -502,7 +501,6 @@ fn bare_service(instance: &str, hostname: &str, port: u16) -> ServiceEntry {
         hostname: hostname.to_string(),
         port,
         subtypes: Vec::new(),
-        answers: Vec::new(),
         questions: Vec::new(),
         questions_dropped: 0,
         last_seen: Instant::now(),
@@ -528,24 +526,27 @@ fn pane_ident_shows_what_is_known_of_the_host() {
 
 #[test]
 fn duplicate_answers_show_once_latest_wins() {
-    let older = ptr_record(120);
-    let mut newer = ptr_record(4500);
-    newer.received_at = Instant::now();
-    let mut svc = bare_service("Test", "test.local.", 80);
-    svc.answers = vec![older.clone(), newer.clone()];
-    let rows = svc.ordered_answers();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].ttl, 4500);
+    // The same answer re-announced replaces its row (newest wins),
+    // for the service's PTRs and the enumeration row's alike — the
+    // stores hold one row per identity (#462).
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &ptr_record(4500));
+    let ptrs = app.records.ptrs_of_type("_http._tcp.local");
+    assert_eq!(ptrs.len(), 1);
+    assert_eq!(ptrs[0].ttl, 4500, "the newest observation wins");
 
-    let entry = EnumEntry {
-        name: ENUM_SERVICE.to_string(),
-        answers: vec![older, newer],
-        questions: Vec::new(),
-        questions_dropped: 0,
-        last_seen: Instant::now(),
-        last_event: None,
-    };
-    let rows = entry.ordered_answers();
+    let enum_target = "_http._tcp.local.";
+    let mut app = App::new().unwrap();
+    ingest(
+        &mut app,
+        &raw_record(ENUM_SERVICE, 12, "PTR", enum_target, 120),
+    );
+    ingest(
+        &mut app,
+        &raw_record(ENUM_SERVICE, 12, "PTR", enum_target, 4500),
+    );
+    let rows = app.enum_ordered_answers(&app.enum_entries[0]);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].ttl, 4500);
 }

@@ -11,11 +11,13 @@
 //! observation per host, shown by every service on it through the host
 //! rule. Since #461 a service's SRV, TXT and instance NSEC rows are
 //! the per-instance store's, read through the service view, and the
-//! live-SRV host rule (#453) is a cache lookup. The PTR stores are
-//! written alongside the per-service copies still kept by
-//! `ServiceEntry` until #462 moves their readers over.
+//! live-SRV host rule (#453) is a cache lookup. Since #462 the PTR
+//! and subtype PTR stores hold those rows per type, so services,
+//! pending instances and enumeration rows are views over them: a
+//! pending instance is a cache entry without an SRV yet, and
+//! promotion moves no records.
 
-#![allow(dead_code)] // the PTR lookups and the reverse host rule (#462) read no caller yet
+#![allow(dead_code)] // `withdraw` and the per-owner subtype lookup still await their readers (#463)
 
 use super::*;
 
@@ -72,6 +74,40 @@ impl RecordCache {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    /// The PTR and subtype PTR observations that name one service
+    /// instance `(instance, service_type)`: the rows `handle_ptr`
+    /// files on the service (or its pending instance) — its type's
+    /// PTRs, a shorter type's PTRs whose multi-label target names it
+    /// as the deeper type, and the subtype PTRs naming it. First-seen
+    /// order. What the per-service copies held until #462.
+    pub(super) fn instance_ptrs(
+        &self,
+        instance: &str,
+        service_type: &str,
+    ) -> Vec<&browse::RawRecord> {
+        let type_key = anomalies::name_key(service_type);
+        let mut out = Vec::new();
+        for (owner_key, rows) in &self.ptr {
+            // The type's own PTRs, and a shorter type's: a multi-label
+            // target under the shorter owner names an instance of the
+            // deeper type, so its rows can belong to this service.
+            if owner_key != &type_key && !type_key.ends_with(&format!(".{owner_key}")) {
+                continue;
+            }
+            out.extend(
+                rows.iter()
+                    .filter(|r| ptr_names_instance(r, instance, service_type)),
+            );
+        }
+        for rows in self.subtypes.values() {
+            out.extend(
+                rows.iter()
+                    .filter(|r| ptr_names_instance(r, instance, service_type)),
+            );
+        }
+        out
     }
 
     /// The SRV, TXT and instance-NSEC observations of one instance (its
@@ -199,6 +235,15 @@ impl RecordCache {
         self.hosts.entry(anomalies::name_key(host)).or_default()
     }
 
+    /// [`RecordCache::instance_rows_mut`] for a type's PTR rows (the
+    /// enumeration name included).
+    #[cfg(test)]
+    pub(super) fn ptrs_of_type_mut(&mut self, service_type: &str) -> &mut Vec<browse::RawRecord> {
+        self.ptr
+            .entry(anomalies::name_key(service_type))
+            .or_default()
+    }
+
     /// The store `rec` belongs in, by kind: PTRs by service type (a
     /// subtype owner's PTRs separately), SRV/TXT and instance NSECs by
     /// instance, everything host-owned by hostname. An odd row an
@@ -268,7 +313,7 @@ impl RecordCache {
     }
 }
 
-/// The observation identity `push_record` replaces by: ASCII-folded
+/// The observation identity `push_record` replaced by: ASCII-folded
 /// owner name (the store key already folds it, so the name comparison
 /// normalizes root-dot variants too), rdata, source and ingress link
 /// (#264). A PTR target is a name and folds ASCII case
@@ -284,6 +329,22 @@ pub(super) fn same_observation(a: &browse::RawRecord, b: &browse::RawRecord) -> 
         })
         && a.source == b.source
         && a.ifindex == b.ifindex
+}
+
+/// Whether `rec` is a PTR or subtype PTR that names the service
+/// instance `(instance, service_type)` — the routing `handle_ptr`
+/// applies when it files the row on a service or its pending
+/// instance: the target splits into exactly this instance label and
+/// type (`App::ptr_instance`). ASCII case folds (RFC 6762 §16).
+fn ptr_names_instance(rec: &browse::RawRecord, instance: &str, service_type: &str) -> bool {
+    let target = rec.rdata.trim_end_matches('.');
+    let owner_type = match subtype_owner_parts(rec) {
+        // A subtype owner routes like a PTR of its service part.
+        Some((_, svc_type)) => svc_type,
+        None => rec.name.trim_end_matches('.').to_string(),
+    };
+    let (inst, ty) = App::ptr_instance(rec, target, &owner_type);
+    inst.eq_ignore_ascii_case(instance) && ty.eq_ignore_ascii_case(service_type)
 }
 
 /// Whether one row still keeps its owner entry: a live row does, and a

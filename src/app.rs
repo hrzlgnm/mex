@@ -238,7 +238,6 @@ fn same_rdata(rtype: u16, a: &str, b: &str) -> bool {
 struct PendingService {
     instance: String,
     service_type: String,
-    answers: Vec<browse::RawRecord>,
     subtypes: Vec<Vec<u8>>,
     questions: Vec<QuestionRow>,
     /// Rows evicted by the safety cap (`QUESTION_CAP`) inside the
@@ -933,8 +932,9 @@ pub struct App {
     pending_instances: Vec<PendingService>,
     /// Every in-scope record as observed, one store per kind (#456):
     /// A/AAAA and host-owned rows per host (#460), SRV, TXT and
-    /// instance NSEC rows per instance (#461); the PTR stores still
-    /// wait for their readers (#462).
+    /// instance NSEC rows per instance (#461), PTR and subtype PTR
+    /// rows per type (#462). Services, pending instances and
+    /// enumeration rows are views over it.
     records: cache::RecordCache,
     /// The retained packets: the newest `RETAINED_PACKETS` that mDNS
     /// gives meaning, the analyzer's window and the hex pane's source.
@@ -969,10 +969,6 @@ pub struct ServiceEntry {
     pub hostname: String,
     pub port: u16,
     pub subtypes: Vec<Vec<u8>>,
-    /// The service's PTR and subtype PTR rows, the last kinds whose
-    /// store still files here (#462 moves them); its SRV, TXT and
-    /// instance NSEC rows are the cache's per-instance rows (#461).
-    pub answers: Vec<browse::RawRecord>,
     /// Recently seen questions asking for this service:
     /// (name, type, querier, received_at, query packet bytes). Aged out
     /// after `QUESTION_WINDOW`, bounded by `QUESTION_CAP`.
@@ -986,35 +982,6 @@ pub struct ServiceEntry {
 }
 
 impl ServiceEntry {
-    /// The service's own PTR and subtype PTR rows, deduped by
-    /// name/type/rdata/source (latest wins), sorted by type then
-    /// source for display. Its SRV, TXT and instance NSEC rows are the
-    /// cache's per-instance rows (#461), its hosts' rows the cache's
-    /// per-host rows (#460); `App::service_answers` lists them all for
-    /// the view callers. Only tests read the PTR rows in isolation.
-    #[cfg(test)]
-    pub fn ordered_answers(&self) -> Vec<&browse::RawRecord> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for rec in self.answers.iter().rev() {
-            // One row per link too (#264): the same record from one source
-            // on two links is two observations.
-            if seen.insert((&rec.name, rec.rtype, &rec.rdata, rec.source, rec.ifindex)) {
-                out.push(rec);
-            }
-        }
-        out.sort_by(|a, b| {
-            (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
-                &b.rtype_str,
-                b.source,
-                &b.name,
-                &b.rdata,
-                b.ifindex,
-            ))
-        });
-        out
-    }
-
     /// Questions sorted by type, then newest first — mirroring how answers
     /// sort by type. Reverse age keeps the freshest query for each type on
     /// top while the cursor identity (name/type/source) stays stable.
@@ -1037,10 +1004,11 @@ impl ServiceEntry {
 /// One selectable enumeration row: observed answers/questions for
 /// `_services._dns-sd._udp.local`.
 /// Stored separately from `ServiceEntry` so enumeration never pollutes
-/// service counts, expiry, or SRV/TXT/A interests.
+/// service counts, expiry, or SRV/TXT/A interests. Its record rows are
+/// the cache's PTR store under the enumeration name (#462); the entry
+/// keeps only its questions and packet bookkeeping.
 pub struct EnumEntry {
     pub name: String,
-    pub answers: Vec<browse::RawRecord>,
     pub questions: Vec<QuestionRow>,
     pub questions_dropped: u64,
     pub last_seen: Instant,
@@ -1048,33 +1016,6 @@ pub struct EnumEntry {
 }
 
 impl EnumEntry {
-    pub fn ordered_answers(&self) -> Vec<&browse::RawRecord> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for rec in self.answers.iter().rev() {
-            if seen.insert((
-                &rec.name,
-                rec.rtype,
-                &rec.rdata,
-                &rec.ptr_target_labels,
-                rec.source,
-                rec.ifindex,
-            )) {
-                out.push(rec);
-            }
-        }
-        out.sort_by(|a, b| {
-            (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
-                &b.rtype_str,
-                b.source,
-                &b.name,
-                &b.rdata,
-                b.ifindex,
-            ))
-        });
-        out
-    }
-
     pub fn ordered_questions(
         &self,
     ) -> Vec<&(String, String, std::net::SocketAddr, Instant, Vec<u8>)> {
@@ -1301,7 +1242,6 @@ impl App {
             sticky_unattributed: false,
             enum_entries: vec![EnumEntry {
                 name: ENUM_SERVICE.to_string(),
-                answers: Vec::new(),
                 questions: Vec::new(),
                 questions_dropped: 0,
                 last_seen: Instant::now(),
@@ -1551,7 +1491,7 @@ impl App {
     /// withdrawn service reads as gone even while its SRV keeps getting
     /// answered. Services never enumerated (no PTR rows yet) fall back to
     /// any-record liveness, their instance rows in the cache included
-    /// (#461). Re-announced PTRs reactivate via push_record.
+    /// (#461). Re-announced PTRs reactivate via `note_filed_record`.
     fn expire_stale_services(services: &mut [ServiceEntry], records: &cache::RecordCache) {
         let now = Instant::now();
         let is_live = |r: &browse::RawRecord| r.ttl > r.received_at.elapsed().as_secs() as u32;
@@ -1561,14 +1501,16 @@ impl App {
             }
             let instance = service_key(&svc.instance, &svc.service_type);
             let own: Vec<&browse::RawRecord> = records.instance_rows(&instance);
-            if svc.answers.is_empty() && own.is_empty() {
+            // The service's PTR and subtype PTR rows, read from the
+            // cache's per-type stores (#462).
+            let ptrs = records.instance_ptrs(&svc.instance, &svc.service_type);
+            if ptrs.is_empty() && own.is_empty() {
                 continue;
             }
-            let has_ptr = svc.answers.iter().any(|r| r.rtype == 12);
-            let gone = if has_ptr {
-                !svc.answers.iter().any(|r| r.rtype == 12 && is_live(r))
+            let gone = if !ptrs.is_empty() {
+                !ptrs.iter().any(|r| is_live(r))
             } else {
-                !svc.answers.iter().any(&is_live) && !own.iter().any(|r| is_live(r))
+                !own.iter().any(|r| is_live(r))
             };
             if gone {
                 svc.is_active = false;
@@ -1636,7 +1578,10 @@ impl App {
         live.insert((ENUM_SERVICE.to_string(), 12));
         for entry in &self.enum_entries {
             live.insert((entry.name.to_ascii_lowercase(), 12));
-            for rec in &entry.answers {
+            // The row's PTRs are the cache's, filed under the
+            // enumeration name (#462): their interests count like the
+            // copies' did.
+            for rec in self.records.ptrs_of_type(&entry.name) {
                 live.insert((
                     rec.name.trim_end_matches('.').to_ascii_lowercase(),
                     rec.rtype,
@@ -1654,17 +1599,17 @@ impl App {
                 live.insert((host.clone(), 1));
                 live.insert((host, 28));
             }
-            for rec in &svc.answers {
-                live.insert((
-                    rec.name.trim_end_matches('.').to_ascii_lowercase(),
-                    rec.rtype,
-                ));
-            }
-            // The instance's SRV, TXT and NSEC rows are the cache's
+            // The service's PTR and subtype PTR rows are the cache's
+            // (#462); the instance's SRV, TXT and NSEC rows are too
             // (#461): their keys count like the per-service copies' did.
             for rec in self
                 .records
-                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+                .instance_ptrs(&svc.instance, &svc.service_type)
+                .into_iter()
+                .chain(
+                    self.records
+                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
+                )
             {
                 live.insert((
                     rec.name.trim_end_matches('.').to_ascii_lowercase(),
@@ -1682,7 +1627,8 @@ impl App {
         self.scheduler.evict(live);
         // Drop TXT expansion state for answers that no longer exist.
         // TXT rows are the instance's in the cache (#461); the
-        // enumeration rows keep their own.
+        // enumeration rows are PTRs only (#462), so no TXT key can
+        // come from them.
         let mut live_txt = HashSet::new();
         for svc in &self.services {
             for rec in self
@@ -1694,27 +1640,10 @@ impl App {
                 }
             }
         }
-        for entry in &self.enum_entries {
-            for rec in &entry.answers {
-                if rec.rtype == 16 {
-                    live_txt.insert(Self::txt_key(rec));
-                }
-            }
-            // Enumeration rows are persistent; prune only rows long past
-            // their TTL so the Answers pane stays bounded.
-        }
         self.expanded_txt.retain(|k| live_txt.contains(k));
-        let mut enum_rows_pruned = false;
-        for entry in &mut self.enum_entries {
-            let before = entry.answers.len();
-            entry
-                .answers
-                .retain(|r| r.received_at.elapsed().as_secs() as u32 <= r.ttl.saturating_add(120));
-            enum_rows_pruned |= entry.answers.len() != before;
-        }
-        if enum_rows_pruned {
-            self.touch();
-        }
+        // Enumeration rows no longer prune per-row: their PTRs live in
+        // the cache and go with their whole entry (`ttl` + 120), like
+        // every other kind (#462).
         // Cursor clamping walks the display list and re-sorts the detail
         // rows; skip it on idle ticks where nothing it reads has changed.
         if self.clamped_gen != Some(self.state_gen) {

@@ -233,7 +233,7 @@ fn sighting_expires_with_ttl_and_goodbye_clears_it() {
     // The goodbye never touched the service's real rows.
     let svc = app.services.iter().find(|s| s.instance == "Test").unwrap();
     assert!(svc.is_active);
-    assert!(svc.answers.iter().all(|r| r.ttl > 0));
+    assert!(app.service_answers(svc).iter().all(|r| r.ttl > 0));
 }
 
 #[test]

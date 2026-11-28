@@ -67,10 +67,10 @@ impl App {
             }
             // File every observation with its owner once (#456): host
             // rows per host (#460), SRV, TXT and instance NSEC per
-            // instance (#461) — a goodbye replacing the row it
-            // withdraws. `replaced` keeps the pre-filing view the SRV
-            // host-stability rule reads; the PTR stores still wait for
-            // their readers (#462).
+            // instance (#461), PTR and subtype PTR per type (#462)
+            // — a goodbye replacing the row it withdraws. `replaced`
+            // keeps the pre-filing view the SRV host-stability rule
+            // reads.
             let replaced = self.records.insert(rec);
             if rec.ttl == 0 {
                 self.mark_goodbye(rec);
@@ -118,6 +118,9 @@ impl App {
     /// the rdata.
     pub(super) fn ingest_goodbye(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
         if is_enum_name(rec.name.trim_end_matches('.')) {
+            // The row itself already withdrew in the cache's PTR store
+            // under the enumeration name (#462); the selectable row
+            // only notes the packet.
             if let Some(entry) = self
                 .enum_entries
                 .iter_mut()
@@ -125,39 +128,21 @@ impl App {
             {
                 entry.last_seen = Instant::now();
                 entry.last_event = Some(ev.clone());
-                // DNS names compare case-insensitively (RFC 6763 §7): a
-                // peer varying the wire case must refresh the row, not
-                // grow the list.
-                if let Some(pos) = entry.answers.iter().position(|r| {
-                    r.name.eq_ignore_ascii_case(&rec.name)
-                        && r.rtype == rec.rtype
-                        && same_ptr_target(r, rec)
-                        && r.source == rec.source
-                        && r.ifindex == rec.ifindex
-                }) {
-                    entry.answers[pos] = rec.clone();
-                } else {
-                    entry.answers.push(rec.clone());
-                }
             }
             return;
         }
         // The goodbye row itself already replaced its observation in
-        // the cache (#460 host rows, #461 instance kinds): every
-        // claiming service reads the withdrawal through its view or
-        // the host rule. The touched services note the packet; PTR
-        // rows still keep their per-service copies (#462).
+        // the cache: every claiming service reads the withdrawal
+        // through its view (#460 host rows, #461 instance kinds, #462
+        // PTRs). The touched services note the packet and run the
+        // filing effects, storage none.
         let hits = self.goodbye_hits(rec);
         for i in hits {
             self.services[i].last_event = Some(ev.clone());
             if is_host_owned(rec) {
                 continue;
             }
-            if rec.rtype == 12 {
-                self.push_record(i, rec);
-            } else {
-                self.note_filed_record(i, rec);
-            }
+            self.note_filed_record(i, rec);
         }
     }
 
@@ -219,8 +204,9 @@ impl App {
             // for the continuous browse set; polling itself runs through
             // the §5.2 backoff in poll_continuous. Keys are lowercased so
             // `_HTTP` and `_http` announcements coalesce (RFC 6763 §7).
-            // The full answer is also filed on the selectable enumeration
-            // row so the Answers pane shows what each link advertises.
+            // The answer itself files in the cache's PTR store under the
+            // enumeration name (#462); the selectable row only notes the
+            // packet.
             self.scheduler.note_enum_type(target, rec);
             if let Some(entry) = self
                 .enum_entries
@@ -229,33 +215,14 @@ impl App {
             {
                 entry.last_seen = Instant::now();
                 entry.last_event = Some(ev.clone());
-                // DNS names compare case-insensitively (RFC 6763 §7): a
-                // peer varying the wire case must refresh the row, not
-                // grow the list.
-                if let Some(pos) = entry.answers.iter().position(|r| {
-                    r.name.eq_ignore_ascii_case(&rec.name)
-                        && r.rtype == rec.rtype
-                        && same_ptr_target(r, rec)
-                        && r.source == rec.source
-                        && r.ifindex == rec.ifindex
-                }) {
-                    entry.answers[pos] = rec.clone();
-                } else {
-                    entry.answers.push(rec.clone());
-                }
                 // A fresh answer resets the requery schedule unless a
                 // sibling row is still inside its 80%-TTL window.
                 let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
-                let still_expiring = entry.answers.iter().any(|r| {
-                    if r.ttl == 0
-                        || r.name.trim_end_matches('.') != key.0.as_str()
-                        || r.rtype != key.1
-                    {
-                        return false;
-                    }
-                    let elapsed = r.received_at.elapsed().as_secs() as u32;
-                    elapsed <= r.ttl && in_refresh_window(elapsed, r.ttl)
-                });
+                let still_expiring = self
+                    .records
+                    .ptrs_of_type(&rec.name)
+                    .into_iter()
+                    .any(|r| row_in_refresh_window(r, &key));
                 if !still_expiring {
                     self.scheduler.refresh_answered(&key);
                 }
@@ -290,7 +257,9 @@ impl App {
                     self.services[idx].subtypes.push(subtype);
                 }
                 self.services[idx].last_event = Some(ev.clone());
-                self.push_record(idx, rec);
+                // The row itself is the cache's already (#462); only its
+                // filing effects remain.
+                self.note_filed_record(idx, rec);
                 return;
             }
             let pi = self.ensure_pending(instance, &svc_type);
@@ -301,7 +270,6 @@ impl App {
             {
                 self.pending_instances[pi].subtypes.push(subtype);
             }
-            self.pending_instances[pi].answers.push(rec.clone());
             return;
         }
 
@@ -311,18 +279,21 @@ impl App {
         // order) lands on that service only, like late TXT and subtype
         // PTRs. A pending copy here would be refreshed by every later PTR
         // and only absorbed by the next SRV. It must still reactivate the
-        // service: after a goodbye the service is inactive, and push_record
-        // reactivates on a live PTR (SRV/TXT answers still cannot resurrect
-        // a withdrawn service).
+        // service: after a goodbye the service is inactive, and
+        // note_filed_record reactivates on a live PTR (SRV/TXT answers
+        // still cannot resurrect a withdrawn service).
         if let Some(idx) = self.services.iter().position(|s| {
             s.instance.eq_ignore_ascii_case(instance) && s.service_type.eq_ignore_ascii_case(st)
         }) {
             self.services[idx].last_event = Some(ev.clone());
-            self.push_record(idx, rec);
+            // The row itself is the cache's already (#462); only its
+            // filing effects remain.
+            self.note_filed_record(idx, rec);
             return;
         }
-        let pi = self.ensure_pending(instance, st);
-        self.pending_instances[pi].answers.push(rec.clone());
+        // No service yet: the row waits in the cache as a pending
+        // instance's PTR (PTR seen, SRV not yet, #462).
+        self.ensure_pending(instance, st);
     }
 
     /// (instance, service type) a PTR target names under the browsed
@@ -520,17 +491,18 @@ impl App {
         self.note_filed_record(idx, rec);
         self.services[idx].last_event = Some(ev.clone());
         // No record copy to move: SRV, TXT and instance NSEC live in the
-        // cache per instance (#461), the hosts' rows per host (#460), so
-        // a service promoted after they arrived reads them like every
-        // sibling.
+        // cache per instance (#461), the hosts' rows per host (#460), the
+        // PTR and subtype PTR rows per type (#462), so a service promoted
+        // after they arrived reads them like every sibling.
 
-        // merge any cached data from pending_instances, routing each
-        // record through its filing path so live PTRs reactivate a
-        // returned service (and replace their goodbye rows) instead of
-        // duplicating them via a blind extend. TXT and instance NSEC
-        // rows are the cache's already (#461); only their filing
-        // effects on the service remain to run.
+        // Merge the matching pending instance's non-record state:
+        // subtypes and parked questions move, and the pending's rows —
+        // the cache's already — only run their filing effects on the
+        // service, live PTRs reactivating a returned one (and goodbye
+        // rows not), exactly as the merge routed them (#462: promotion
+        // moves no records).
         let svc_idx = idx;
+        let mut promoted: Vec<(String, String)> = Vec::new();
         let mut i = 0;
         while i < self.pending_instances.len() {
             if self.pending_instances[i]
@@ -567,16 +539,23 @@ impl App {
                 self.services[svc_idx].questions_dropped += p.questions_dropped;
                 self.services[svc_idx].last_seen =
                     self.services[svc_idx].last_seen.max(p.last_seen);
-                let answers = p.answers;
-                for rec in &answers {
-                    if rec.rtype == 12 {
-                        self.push_record(svc_idx, rec);
-                    } else {
-                        self.note_filed_record(svc_idx, rec);
-                    }
-                }
+                promoted.push((p.instance.clone(), p.service_type.clone()));
             } else {
                 i += 1;
+            }
+        }
+        for (p_instance, p_type) in &promoted {
+            // Collected: `note_filed_record` needs `&mut self`, the
+            // rows' shared borrow of the cache ends here.
+            let rows: Vec<browse::RawRecord> = self
+                .records
+                .instance_ptrs(p_instance, p_type)
+                .into_iter()
+                .chain(self.records.instance_rows(&service_key(p_instance, p_type)))
+                .cloned()
+                .collect();
+            for rec in &rows {
+                self.note_filed_record(svc_idx, rec);
             }
         }
     }
@@ -587,7 +566,8 @@ impl App {
         };
         // Late TXT (arriving after the SRV already promoted the service,
         // the normal passive-mode order) lands on the live service
-        // directly; otherwise it waits in pending for the SRV merge.
+        // directly; otherwise the row waits in the cache as a pending
+        // instance's (#462) for the SRV promotion to run its effects.
         if let Some(idx) = self.services.iter().position(|s| {
             s.instance.eq_ignore_ascii_case(&instance)
                 && s.service_type.eq_ignore_ascii_case(&service_type)
@@ -596,9 +576,7 @@ impl App {
             self.note_filed_record(idx, rec);
             return;
         }
-        let pi = self.ensure_pending(&instance, &service_type);
-
-        self.pending_instances[pi].answers.push(rec.clone());
+        self.ensure_pending(&instance, &service_type);
         // The pending instance already drives the TXT stream: a TXT
         // arriving before its SRV answers it too (#438).
         self.dampen_if_unique(rec);
@@ -716,8 +694,9 @@ impl App {
             for i in hits {
                 self.note_filed_record(i, rec);
             }
-            // An instance NSEC before the SRV: keep it on the pending
-            // instance, which hands its rows over on promotion.
+            // An instance NSEC before the SRV: the row is the cache's
+            // per-instance already (#462); the pending instance only
+            // notes the packet.
             if rec.rtype == 47 {
                 for p in &mut self.pending_instances {
                     let full = crate::browse::instance_name(&p.instance, &p.service_type)
@@ -725,13 +704,6 @@ impl App {
                     if full != name {
                         continue;
                     }
-                    p.answers.retain(|r| {
-                        !(r.rtype == rec.rtype
-                            && r.name.eq_ignore_ascii_case(&rec.name)
-                            && r.source == rec.source
-                            && r.ifindex == rec.ifindex)
-                    });
-                    p.answers.push(rec.clone());
                     p.last_seen = Instant::now();
                 }
             }
@@ -771,7 +743,6 @@ impl App {
         self.pending_instances.push(PendingService {
             instance: instance.to_string(),
             service_type: service_type.to_string(),
-            answers: Vec::new(),
             subtypes: Vec::new(),
             questions: Vec::new(),
             questions_dropped: 0,
@@ -796,7 +767,6 @@ impl App {
             hostname: String::new(),
             port: 0,
             subtypes: Vec::new(),
-            answers: Vec::new(),
             questions: Vec::new(),
             questions_dropped: 0,
             last_seen: now,
@@ -807,37 +777,12 @@ impl App {
         self.services.len() - 1
     }
 
-    /// File a service-owned row — a PTR of the service type or a
-    /// subtype PTR, the kinds whose store #462 moves — on its service,
-    /// with the filing effects of [`App::note_filed_record`]. SRV, TXT
-    /// and instance NSEC rows live in the cache per instance (#461),
-    /// addresses and host-owned rows per host (#460): neither passes
-    /// through here any more.
-    pub(super) fn push_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
-        let s = &mut self.services[svc_idx];
-        // Replace the stale copy of the same record (name, type, rdata,
-        // source, link): per link, so one source heard on two links keeps
-        // a row on each (#264). Owner names fold ASCII case (RFC 6762
-        // §16), so a copy in another wire case replaces the row (#402);
-        // rdata compares exactly (TXT data is case-sensitive).
-        if let Some(pos) = s.answers.iter().position(|r| {
-            r.name.eq_ignore_ascii_case(&rec.name)
-                && r.rtype == rec.rtype
-                && r.rdata == rec.rdata
-                && r.source == rec.source
-                && r.ifindex == rec.ifindex
-        }) {
-            s.answers[pos] = rec.clone();
-        } else {
-            s.answers.push(rec.clone());
-        }
-        self.note_filed_record(svc_idx, rec);
-    }
-
-    /// The per-service effects of filing `rec`, whatever store holds
-    /// the row: activity, reactivation on a live PTR, the RFC 6762
-    /// §5.2 requery reset, and §7.1 dampening. Storage is the
-    /// caller's business (see [`App::push_record`]); a goodbye (TTL 0)
+    /// The per-service effects of filing `rec`; the row itself lives in
+    /// the cache (PTRs and subtype PTRs per type since #462, the
+    /// instance kinds per instance #461, host rows per host #460) and
+    /// was inserted there before dispatch. Activity, reactivation on a
+    /// live PTR, the RFC 6762 §5.2 requery reset and §7.1 dampening
+    /// are what remains of the old `push_record`; a goodbye (TTL 0)
     /// passes through with its packet noted and nothing reactivated.
     fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
         // Host addresses are not signs of service life: filing one on an
@@ -861,14 +806,18 @@ impl App {
         // backoff, and clearing on every unrelated answer re-arms the
         // trigger each loop iteration (reset-driven storm). The row
         // itself already filed fresh, so the scan reads where rows of
-        // its key live: the service's PTR rows, or the instance's rows
-        // in the cache for SRV/TXT/NSEC (#461).
+        // its key live: the service's PTR rows in the per-type stores
+        // (#462), or the instance's rows in the cache for SRV/TXT/NSEC
+        // (#461).
         if rec.ttl > 0 {
             let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
             let still_expiring = if rec.rtype == 12 {
-                self.services[svc_idx]
-                    .answers
-                    .iter()
+                self.records
+                    .instance_ptrs(
+                        &self.services[svc_idx].instance,
+                        &self.services[svc_idx].service_type,
+                    )
+                    .into_iter()
                     .any(|r| row_in_refresh_window(r, &key))
             } else {
                 let instance = service_key(
@@ -919,17 +868,22 @@ impl App {
         // Another live copy of the withdrawn record (another source, or
         // the same source on another link, #264) keeps the service up:
         // only this copy's row goes `bye`. The goodbye already replaced
-        // its own observation in the cache, so the instance kinds read
-        // their rows there (#461); PTR rows still sit on the service
-        // (#462).
+        // its own observation in the cache, so every kind reads its
+        // rows there (#461, #462).
         let still_announced = if rec.rtype == 12 {
-            self.services[idx].answers.iter().any(|r| {
-                r.rtype == rec.rtype
-                    && r.name.eq_ignore_ascii_case(&rec.name)
-                    && r.rdata.eq_ignore_ascii_case(&rec.rdata)
-                    && !(r.source == rec.source && r.ifindex == rec.ifindex)
-                    && record_liveness(r) == RecordLiveness::Live
-            })
+            self.records
+                .instance_ptrs(
+                    &self.services[idx].instance,
+                    &self.services[idx].service_type,
+                )
+                .into_iter()
+                .any(|r| {
+                    r.rtype == rec.rtype
+                        && r.name.eq_ignore_ascii_case(&rec.name)
+                        && r.rdata.eq_ignore_ascii_case(&rec.rdata)
+                        && !(r.source == rec.source && r.ifindex == rec.ifindex)
+                        && record_liveness(r) == RecordLiveness::Live
+                })
         } else {
             let key = service_key(
                 &self.services[idx].instance,

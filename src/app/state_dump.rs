@@ -223,25 +223,28 @@ impl App {
             interest_keys.insert(Scheduler::provenance_key(name, rtype));
         };
         for svc in &self.services {
-            for rec in &svc.answers {
-                answer_key(&rec.name, rec.rtype);
-            }
-            // The instance's SRV, TXT and NSEC rows are the cache's
-            // (#461): their interests count like the copies' did.
+            // The service's PTR and subtype PTR rows are the cache's
+            // (#462); its instance rows are too (#461): their
+            // interests count like the copies' did.
             for rec in self
                 .records
-                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+                .instance_ptrs(&svc.instance, &svc.service_type)
+                .into_iter()
+                .chain(
+                    self.records
+                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
+                )
             {
                 answer_key(&rec.name, rec.rtype);
             }
         }
         for entry in &self.enum_entries {
-            for rec in &entry.answers {
+            for rec in self.records.ptrs_of_type(&entry.name) {
                 answer_key(&rec.name, rec.rtype);
             }
         }
         for p in &self.pending_instances {
-            for rec in &p.answers {
+            for rec in self.pending_answers(p) {
                 answer_key(&rec.name, rec.rtype);
             }
         }
@@ -335,9 +338,12 @@ impl App {
                 .iter()
                 .map(|e| dump::RawGroup {
                     name: e.name.clone(),
-                    answers: e
-                        .answers
-                        .iter()
+                    // First-seen order, as the copies' arrival order was
+                    // (#462); the dump's consumers sort their own view.
+                    answers: self
+                        .records
+                        .ptrs_of_type(&e.name)
+                        .into_iter()
                         .map(|r| Self::dump_answer_row(r, &book))
                         .collect(),
                     questions: e
@@ -354,9 +360,9 @@ impl App {
                 .iter()
                 .map(|p| dump::RawGroup {
                     name: crate::browse::instance_name(&p.instance, &p.service_type),
-                    answers: p
-                        .answers
-                        .iter()
+                    answers: self
+                        .pending_answers(p)
+                        .into_iter()
                         .map(|r| Self::dump_answer_row(r, &book))
                         .collect(),
                     questions: p

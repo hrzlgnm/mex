@@ -147,13 +147,13 @@ impl App {
 
     /// The rows a service shows: its instance's own records (SRV, TXT,
     /// instance NSEC) out of the cache's per-instance store (#461),
-    /// its PTR and subtype PTR rows (still filed on the service until
-    /// #462), plus the host-owned rows (A/AAAA, HINFO, host NSEC, NS,
-    /// CNAME) of every host it lives on (#460), with NSEC address
-    /// denials applied per service while the host keeps them. One row
-    /// per identity, sorted as `ordered_answers` always was — the sort
-    /// key totally orders distinct rows, so no store's rows can move
-    /// another's.
+    /// its PTR and subtype PTR rows out of the cache's per-type
+    /// stores (#462), plus the host-owned rows (A/AAAA, HINFO, host
+    /// NSEC, NS, CNAME) of every host it lives on (#460), with NSEC
+    /// address denials applied per service while the host keeps them.
+    /// One row per identity, sorted as `ordered_answers` always was —
+    /// the sort key totally orders distinct rows, so no store's rows
+    /// can move another's.
     pub fn service_answers<'a>(&'a self, svc: &'a ServiceEntry) -> Vec<&'a browse::RawRecord> {
         let key = service_key(&svc.instance, &svc.service_type);
         let mut seen = HashSet::new();
@@ -166,10 +166,10 @@ impl App {
                 out.push(rec);
             }
         };
-        for rec in self.records.instance_rows(&key) {
+        for rec in self.records.instance_ptrs(&svc.instance, &svc.service_type) {
             file(rec, &mut out);
         }
-        for rec in svc.answers.iter() {
+        for rec in self.records.instance_rows(&key) {
             file(rec, &mut out);
         }
         for host in self.service_hosts(svc) {
@@ -196,6 +196,42 @@ impl App {
         out
     }
 
+    /// The enumeration row's PTR rows, straight from the cache's store
+    /// for the enumeration name (#462), sorted as the Answers pane has
+    /// always shown them.
+    pub fn enum_ordered_answers(&self, entry: &EnumEntry) -> Vec<&browse::RawRecord> {
+        let mut rows = self.records.ptrs_of_type(&entry.name);
+        rows.sort_by(|a, b| {
+            (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
+                &b.rtype_str,
+                b.source,
+                &b.name,
+                &b.rdata,
+                b.ifindex,
+            ))
+        });
+        rows
+    }
+
+    /// A pending instance's rows, all held by the cache (#462): the
+    /// PTR and subtype PTR rows that name it, plus its instance's own
+    /// rows (TXT, instance NSEC — an SRV would have promoted it). A
+    /// pending instance is a cache entry without an SRV yet, so
+    /// promotion moves no records; the dump, the analyzer and the
+    /// refresh scan read this view.
+    pub(super) fn pending_answers(&self, p: &PendingService) -> Vec<&browse::RawRecord> {
+        let mut rows = self
+            .records
+            .instance_ptrs(&p.instance, &p.service_type)
+            .into_iter()
+            .collect::<Vec<_>>();
+        rows.extend(
+            self.records
+                .instance_rows(&service_key(&p.instance, &p.service_type)),
+        );
+        rows
+    }
+
     /// The right panes' record rows, ordered as the service's view
     /// (or the enumeration row's own answers).
     pub fn detail_ordered_answers<'a>(
@@ -204,7 +240,7 @@ impl App {
     ) -> Vec<&'a browse::RawRecord> {
         match target {
             DetailTarget::Service(svc) => self.service_answers(svc),
-            DetailTarget::Enum(entry) => entry.ordered_answers(),
+            DetailTarget::Enum(entry) => self.enum_ordered_answers(entry),
             DetailTarget::Unattributed => Vec::new(),
         }
     }
@@ -218,7 +254,11 @@ impl App {
     ) -> Vec<&'a browse::RawRecord> {
         match target {
             DetailTarget::Service(svc) => {
-                let mut rows: Vec<&browse::RawRecord> = svc.answers.iter().collect();
+                let mut rows: Vec<&browse::RawRecord> = self
+                    .records
+                    .instance_ptrs(&svc.instance, &svc.service_type)
+                    .into_iter()
+                    .collect();
                 rows.extend(
                     self.records
                         .instance_rows(&service_key(&svc.instance, &svc.service_type)),
@@ -228,7 +268,7 @@ impl App {
                 }
                 rows
             }
-            DetailTarget::Enum(entry) => entry.answers.iter().collect(),
+            DetailTarget::Enum(entry) => self.records.ptrs_of_type(&entry.name),
             DetailTarget::Unattributed => Vec::new(),
         }
     }
