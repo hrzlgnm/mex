@@ -854,6 +854,17 @@ fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
+/// Where an app's packets come from and its queries go: the listener's
+/// channels live, a capture replay's offline (#471).
+struct Transport {
+    query_tx: browse::QueryTx,
+    rx: mpsc::Receiver<browse::Event>,
+    own_rx: mpsc::Receiver<browse::OwnSend>,
+    drop_stats: Arc<browse::DropStats>,
+    link_stats: browse::LinkStats,
+    local_ips: HashSet<std::net::IpAddr>,
+}
+
 pub struct App {
     services: Vec<ServiceEntry>,
     packet_count: u64,
@@ -884,6 +895,10 @@ pub struct App {
     /// Where Ctrl+J writes state dumps: the working directory (empty
     /// path) unless a test points it elsewhere.
     state_dump_dir: std::path::PathBuf,
+    /// The capture being replayed (`--capture`, #471); `None` live.
+    capture: Option<Arc<crate::capture::Info>>,
+    /// The replay closed its channel and every event it sent was drained.
+    replay_done: bool,
 
     rx: mpsc::Receiver<browse::Event>,
     /// Our own sent query copies, reported by the listener (#431).
@@ -1211,7 +1226,57 @@ impl App {
             passive,
             interfaces
         );
-        Ok(Self {
+        Ok(Self::assemble(
+            passive,
+            interfaces,
+            Transport {
+                query_tx,
+                rx,
+                own_rx,
+                drop_stats,
+                link_stats,
+                local_ips: browse::local_ips(),
+            },
+            None,
+        ))
+    }
+
+    /// An app fed from a capture replay (#471): passive, no sockets, no
+    /// host links or local addresses (the capture's traffic is not this
+    /// host's), events through the same drain and ingest as live ones.
+    pub fn from_capture(replay: crate::capture::Replay) -> Result<Self> {
+        let (_own_tx, own_rx) = mpsc::channel();
+        log::info!("mex: app created from capture {}", replay.info.source);
+        Ok(Self::assemble(
+            true,
+            None,
+            Transport {
+                query_tx: browse::QueryTx::offline()?,
+                rx: replay.events,
+                own_rx,
+                drop_stats: replay.drops,
+                link_stats: browse::LinkStats::default(),
+                local_ips: HashSet::new(),
+            },
+            Some(replay.info),
+        ))
+    }
+
+    fn assemble(
+        passive: bool,
+        interfaces: Option<HashSet<String>>,
+        transport: Transport,
+        capture: Option<Arc<crate::capture::Info>>,
+    ) -> Self {
+        let Transport {
+            query_tx,
+            rx,
+            own_rx,
+            drop_stats,
+            link_stats,
+            local_ips,
+        } = transport;
+        Self {
             view_state: ViewState::default(),
             layout: Layout::default(),
             passive,
@@ -1230,7 +1295,7 @@ impl App {
             last_ip_refresh: Instant::now(),
             collapsed_hosts: HashSet::new(),
             expanded_txt: HashSet::new(),
-            local_ips: browse::local_ips(),
+            local_ips,
             // The Answers pane holds finding child rows (#248): it gets
             // the larger share.
             detail_svc_key: None,
@@ -1261,7 +1326,9 @@ impl App {
             link_stats,
             drop_stats,
             state_dump_dir: std::path::PathBuf::new(),
-        })
+            capture,
+            replay_done: false,
+        }
     }
 
     pub fn run(&mut self, terminal: &mut Option<ui::Terminal>) -> Result<()> {
@@ -1326,9 +1393,14 @@ impl App {
     }
 
     fn run_headless(&mut self) -> Result<()> {
-        log::info!("mex: started (no TUI available, listening on port 5353)");
+        if self.capture.is_some() {
+            log::info!("mex: started (no TUI available, replaying a capture)");
+        } else {
+            log::info!("mex: started (no TUI available, listening on port 5353)");
+        }
         let mut logged_tens = 0;
-        while self.running {
+        // Headless, a replay ends with its capture: nobody is watching.
+        while self.running && !self.replay_done {
             self.tick();
             if let Some(line) = self.headless_progress(&mut logged_tens) {
                 log::info!("{line}");
@@ -1343,6 +1415,34 @@ impl App {
             std::thread::sleep(Duration::from_millis(50));
         }
         Ok(())
+    }
+
+    /// Run a capture replay to its end (#471): tick until the replay
+    /// closed its channel and every event it sent was ingested. Returns
+    /// at once for a live app.
+    pub fn replay_to_end(&mut self) {
+        if self.capture.is_none() {
+            return;
+        }
+        loop {
+            self.tick();
+            if self.replay_done {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The replay's summary line, once it has ended; `None` live or while
+    /// it runs.
+    pub fn replay_summary(&self) -> Option<String> {
+        let info = self.capture.as_ref()?;
+        self.replay_done.then(|| info.summary().line(info))
+    }
+
+    /// The state dump as pretty JSON (`--dump-state`, Ctrl+J).
+    pub fn state_dump_json(&self) -> Result<String> {
+        Ok(serde_json::to_string_pretty(&self.state_dump())?)
     }
 
     /// One pass of background work shared by both run loops: file new
@@ -1421,9 +1521,27 @@ impl App {
 
     fn drain_events(&mut self) {
         let mut batch: Vec<browse::Event> = Vec::new();
-        while let Ok(ev) = self.rx.try_recv() {
-            self.packet_count += 1;
-            batch.push(ev);
+        loop {
+            match self.rx.try_recv() {
+                Ok(ev) => {
+                    self.packet_count += 1;
+                    batch.push(ev);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                // Live, the listener only closes it as the app stops; a
+                // replay closes it at the end of the capture.
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if !self.replay_done {
+                        if let Some(info) = &self.capture {
+                            self.replay_done = true;
+                            let line = info.summary().line(info);
+                            log::info!("mex: replay finished: {line}");
+                            self.show_status(format!("replay finished: {line}"));
+                        }
+                    }
+                    break;
+                }
+            }
         }
         for ev in &batch {
             self.note_packet_diagnostics(ev);
@@ -1482,6 +1600,11 @@ impl App {
     /// snapshot `note_query` records as a query's interfaces).
     fn refresh_link_snapshot(&mut self) {
         self.last_ip_refresh = Instant::now();
+        // A replay's traffic was captured elsewhere: this host's links
+        // and addresses say nothing about it.
+        if self.capture.is_some() {
+            return;
+        }
         self.local_ips = browse::local_ips();
         self.link_stats = browse::link_stats(self.interfaces.as_ref());
     }

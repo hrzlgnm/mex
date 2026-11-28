@@ -8,6 +8,7 @@ mod answer_sections;
 mod answers_scroll;
 mod batches;
 mod cache;
+mod capture;
 mod conflicting_answers;
 mod denials;
 mod devices;

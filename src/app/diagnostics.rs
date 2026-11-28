@@ -107,6 +107,61 @@ impl App {
                 .unwrap_or_else(|| "—".to_string()),
         );
 
+        // The capture being replayed (#471), right under the session
+        // it feeds.
+        if let Some(info) = &self.capture {
+            let summary = info.summary();
+            section(&mut rows, "Capture");
+            kv(&mut rows, "source", info.source.clone());
+            kv(
+                &mut rows,
+                "link type",
+                format!("{} ({})", info.linktype_name, info.linktype_code),
+            );
+            kv(
+                &mut rows,
+                "packets",
+                format!(
+                    "{} read, {} mDNS, {} parsed, {} malformed, {} skipped",
+                    summary.packets,
+                    summary.mdns_candidates,
+                    summary.parsed,
+                    summary.malformed,
+                    summary.skipped
+                ),
+            );
+            kv(
+                &mut rows,
+                "span",
+                match summary.first_ts {
+                    Some(first) => format!(
+                        "{:.3}s from {}",
+                        summary.span().as_secs_f64(),
+                        dump::system_time_to_iso(crate::capture::Summary::wall_clock(first))
+                    ),
+                    None => "—".to_string(),
+                },
+            );
+            let state = if let Some(e) = &summary.error {
+                format!("stopped early ({e})")
+            } else if self.replay_done {
+                "complete".to_string()
+            } else {
+                "running".to_string()
+            };
+            let speed = if info.speed > 0.0 {
+                format!("speed {}", info.speed)
+            } else {
+                "speed 0 (fast)".to_string()
+            };
+            let cut = if summary.truncated {
+                ", ends mid-record"
+            } else {
+                ""
+            };
+            kv(&mut rows, "replay", format!("{state}, {speed}{cut}"));
+        }
+
         // Discovery.
         section(&mut rows, "Discovery");
         let active = self.services.iter().filter(|s| s.is_active).count();

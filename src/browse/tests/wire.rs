@@ -1316,3 +1316,52 @@ fn an_extended_rcode_in_the_opt_record_counts() {
     assert!(!ev.is_ignored());
     assert_eq!(ev.answers.len(), 1, "the A record still parses");
 }
+
+#[test]
+fn parse_packet_at_stamps_the_supplied_receive_time_on_every_row() {
+    // Capture replay (#471) hands in the packet's capture time: the
+    // event and each of its rows must carry it, not the parse time.
+    let at = Instant::now() - Duration::from_secs(42);
+    let mut q = Packet::new_query(0);
+    q.questions.push(simple_dns::Question::new(
+        simple_dns::Name::new_unchecked("svc._http._tcp.local."),
+        QTYPE::TYPE(TYPE::PTR),
+        QCLASS::CLASS(CLASS::IN),
+        false,
+    ));
+    q.answers.push(known_answer(
+        "svc._http._tcp.local.",
+        "Inst.svc._http._tcp.local.",
+        120,
+    ));
+    let ev = parse_packet_at(
+        &q.build_bytes_vec().unwrap(),
+        test_source(),
+        std::net::IpAddr::V4(MDNS_V4),
+        "capture",
+        0,
+        at,
+    )
+    .unwrap();
+    assert_eq!(ev.received_at, at);
+    assert_eq!(ev.questions[0].received_at, at);
+    assert_eq!(ev.query_kas[0].received_at, at);
+
+    let mut r = Packet::new_reply(0);
+    r.answers.push(known_answer(
+        "svc._http._tcp.local.",
+        "Inst.svc._http._tcp.local.",
+        120,
+    ));
+    let ev = parse_packet_at(
+        &r.build_bytes_vec().unwrap(),
+        test_source(),
+        std::net::IpAddr::V4(MDNS_V4),
+        "capture",
+        0,
+        at,
+    )
+    .unwrap();
+    assert_eq!(ev.received_at, at);
+    assert_eq!(ev.answers[0].received_at, at);
+}

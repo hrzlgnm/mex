@@ -34,6 +34,30 @@ and ingested; unknown names abort at startup with the available list.
 An explicit selection overrides the default loopback/container skip.
 Without the flag, all usable links are browsed.
 .TP
+.B \-\-capture \fIPATH\fR
+Replay a classic pcap capture (\fB\-\fR for stdin) instead of listening
+live: its UDP datagrams to port 5353 go through the same analysis as live
+traffic. Implies \fB\-\-passive\fR, opens no socket, and cannot be
+combined with \fB\-i\fR. Ethernet, raw IP, BSD loopback and Linux cooked
+(v1, v2) captures are read; pcapng is refused (convert with
+\fBeditcap \-F pcap\fR). Runs in the TUI when stdin is a terminal;
+headless, mex exits at the end of the capture.
+.TP
+.B \-\-replay\-speed \fIFACTOR\fR
+Capture replay pacing. 1 (the default) delivers each packet at its
+original offset from the first, 2 at half that offset. 0 delivers the
+whole capture at once, shifted so the last packet arrives now and earlier
+ones keep their age.
+.TP
+.B \-\-capture\-iface \fINAME\fR
+Interface name replayed rows carry. Default: capture, or
+capture<index> for a Linux cooked v2 capture.
+.TP
+.B \-\-dump\-state \fIPATH\fR
+With \fB\-\-capture\fR: replay to the end, write the state dump to
+\fIPATH\fR (\fB\-\fR for stdout), print the replay summary to stderr
+and exit, without the TUI.
+.TP
 .B \-\-log\-file \fIPATH\fR
 Override the default log file (state-dir mex.log on Linux,
 ~/Library/Logs/mex on macOS, %LOCALAPPDATA%\\mex\\logs on Windows).
@@ -156,6 +180,10 @@ Listen only, never transmit:
 Browse only one link:
 .br
 .B mex \-i br0
+.IP \(bu
+Replay a capture at once and dump the result:
+.br
+.B mex \-\-capture lan.pcap \-\-replay\-speed 0 \-\-dump\-state \-
 .RE
 
 .SH AUTHOR

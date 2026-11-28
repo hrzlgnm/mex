@@ -68,6 +68,16 @@ Options:
                            Report multicast-rate-limit findings (experimental, off
                            by default)
   -i, --interfaces <IFACES>  Network interfaces to use for mDNS discovery (e.g., br0, eth0)
+      --capture <PATH>     Replay a classic pcap capture (`-` for stdin) instead of
+                           listening live; implies --passive
+      --replay-speed <FACTOR>
+                           Capture replay pacing: 1 real time (default), 2 twice as
+                           fast, 0 all at once
+      --capture-iface <NAME>
+                           Interface name replayed packets carry (default: capture,
+                           or capture<index> for Linux cooked v2)
+      --dump-state <PATH>  After replaying the capture, write the state dump to PATH
+                           (`-` for stdout) and exit
       --log-file <PATH>    Override the default log file (state-dir mex.log on Linux,
                            ~/Library/Logs/mex on macOS, %LOCALAPPDATA%\mex\logs on Windows).
                            Appended; rotated past 5 MiB with 3 backups kept. Without it,
@@ -93,6 +103,37 @@ links (repeatable and comma-separated: `-i br0,eth0`). Unknown names abort
 at startup with the available list; an explicit selection overrides the
 default loopback/container skip. Without the flag, all usable links are
 browsed as before.
+
+### Replaying a capture
+
+`--capture <PATH>` replays a saved capture through the same analysis as
+live traffic, instead of opening sockets: services, records, questions,
+findings and diagnostics read as they would have live. It implies
+`--passive` and refuses `-i`. Only classic pcap is read; Wireshark saves
+pcapng by default, so convert first (`editcap -F pcap in.pcapng out.pcap`,
+or *Save As* "Wireshark/tcpdump - pcap"). Ethernet (VLAN tags skipped),
+raw IP, BSD loopback and Linux cooked v1/v2 captures work; only UDP
+datagrams to port 5353 are replayed, everything else is counted as
+skipped, and undecodable mDNS datagrams as malformed.
+
+```sh
+dumpcap -i eth0 -f "udp port 5353" -F pcap -w lan.pcap   # record
+mex --capture lan.pcap                                    # inspect in the TUI
+mex --capture lan.pcap --replay-speed 0 --dump-state -    # JSON on stdout
+```
+
+At the default `--replay-speed 1` each packet arrives at its original
+offset from the first, so TTLs age and rate windows run as captured;
+`2` halves the offsets. `0` delivers the whole capture at once, shifted so
+the last packet arrives now and earlier ones keep their age. A capture
+holds no interface metadata, so rows carry the interface `capture`
+(`capture<index>` for a Linux cooked v2 capture, which names it), or the
+name given with `--capture-iface`. `--dump-state` waits until every
+packet was ingested, writes the dump (with a `capture` section: source,
+speed, link type, packet counts and capture time span), prints the replay
+summary to stderr and exits. Without it, the replay runs in the TUI (the
+diagnostics overlay gets a Capture section); headless (stdin not a
+terminal, as with `--capture -`), mex exits at the end of the capture.
 
 ## Layout
 

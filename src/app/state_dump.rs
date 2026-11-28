@@ -338,6 +338,30 @@ impl App {
                 application_name: crate::APP_NAME.to_string(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
             },
+            capture: self.capture.as_ref().map(|info| {
+                let summary = info.summary();
+                let iso = |ts: Option<std::time::Duration>| {
+                    ts.map(|t| dump::system_time_to_iso(crate::capture::Summary::wall_clock(t)))
+                        .unwrap_or_default()
+                };
+                dump::DumpCapture {
+                    source: info.source.clone(),
+                    replay_speed: info.speed,
+                    linktype: info.linktype_name.to_string(),
+                    linktype_code: info.linktype_code,
+                    packets: summary.packets,
+                    mdns_candidates: summary.mdns_candidates,
+                    parsed: summary.parsed,
+                    malformed: summary.malformed,
+                    skipped: summary.skipped,
+                    first_packet: iso(summary.first_ts),
+                    last_packet: iso(summary.last_ts),
+                    span_secs: summary.span().as_secs_f64(),
+                    complete: summary.complete,
+                    truncated: summary.truncated,
+                    error: summary.error.clone(),
+                }
+            }),
             services: self
                 .services
                 .iter()
@@ -457,7 +481,7 @@ impl App {
     }
 
     pub(super) fn save_state_dump_to(&self, dir: &std::path::Path) -> Result<std::path::PathBuf> {
-        let json = serde_json::to_string_pretty(&self.state_dump())?;
+        let json = self.state_dump_json()?;
         let stem = dump::file_stem_iso();
         let json_path = dir.join(format!(
             "{stem}-{appname}-{version}.json",

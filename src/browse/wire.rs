@@ -140,6 +140,20 @@ pub(crate) fn parse_packet(
     iface: &str,
     ifindex: u32,
 ) -> Option<Event> {
+    parse_packet_at(raw, source, dst, iface, ifindex, Instant::now())
+}
+
+/// `parse_packet` with the receive time supplied: capture replay (#471)
+/// stamps the event and every row with the packet's capture time, so
+/// record ages and rate windows keep their original spacing.
+pub(crate) fn parse_packet_at(
+    raw: &[u8],
+    source: SocketAddr,
+    dst: std::net::IpAddr,
+    iface: &str,
+    ifindex: u32,
+    received_at: Instant,
+) -> Option<Event> {
     // Walk the record headers first: out-of-scope records are made
     // opaque before `Packet::parse`, so their rdata is never decoded and
     // a malformed one cannot fail the whole packet.
@@ -160,6 +174,7 @@ pub(crate) fn parse_packet(
         iface,
         ifindex,
         dst_is_multicast,
+        received_at,
     };
 
     let mut answers = Vec::new();
@@ -247,7 +262,7 @@ pub(crate) fn parse_packet(
             u16::from(wire.extended_rcode) << 4
                 | u16::from(raw.get(3).copied().unwrap_or_default() & 0x0f)
         }),
-        received_at: Instant::now(),
+        received_at,
         raw_bytes: raw.to_vec(),
         source,
     })
@@ -261,6 +276,7 @@ pub(super) struct Ingress<'a> {
     pub(super) iface: &'a str,
     pub(super) ifindex: u32,
     pub(super) dst_is_multicast: bool,
+    pub(super) received_at: Instant,
 }
 
 /// One parsed resource record. Out-of-scope types
@@ -326,7 +342,7 @@ pub(super) fn record_row(
         ifindex: ing.ifindex,
         dst_is_multicast: ing.dst_is_multicast,
         section,
-        received_at: Instant::now(),
+        received_at: ing.received_at,
         trigger: None,
         rdata_digest: (!in_scope).then(|| opaque_digest(&rec.rdata)),
     }
@@ -367,7 +383,7 @@ pub(super) fn question_row(q: &Question<'_>, ing: Ingress<'_>) -> RawRecord {
         ifindex: ing.ifindex,
         dst_is_multicast: ing.dst_is_multicast,
         section: RecordSection::Question,
-        received_at: Instant::now(),
+        received_at: ing.received_at,
         trigger: None,
         rdata_digest: None,
     }

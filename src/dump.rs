@@ -189,9 +189,42 @@ pub struct DumpAnomaly {
     pub in_response_to_own: Option<bool>,
 }
 
+/// The capture a replayed state came from (`--capture`, #471). Record
+/// `received_at` and ages are replay times; the capture's own clock is
+/// `first_packet`/`last_packet`.
+#[derive(serde::Serialize)]
+pub struct DumpCapture {
+    /// The capture path, or `stdin`.
+    pub source: String,
+    /// `--replay-speed`; 0 delivered everything at once.
+    pub replay_speed: f64,
+    pub linktype: String,
+    pub linktype_code: u32,
+    pub packets: u64,
+    pub mdns_candidates: u64,
+    pub parsed: u64,
+    pub malformed: u64,
+    pub skipped: u64,
+    /// Capture timestamps (ISO8601, UTC) of the first and latest record;
+    /// empty for a capture without records.
+    pub first_packet: String,
+    pub last_packet: String,
+    pub span_secs: f64,
+    /// The whole capture was replayed.
+    pub complete: bool,
+    /// The capture ended inside a record.
+    pub truncated: bool,
+    /// The read error that ended the replay early.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(serde::Serialize)]
 pub struct StateDump {
     pub metadata: Metadata,
+    /// Present for a capture replay only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<DumpCapture>,
     pub passive: bool,
     pub services: Vec<DumpService>,
     /// Live browse set, as stored (lowercase, dotless).

@@ -6,6 +6,7 @@
 mod anomalies;
 mod app;
 mod browse;
+mod capture;
 mod devices;
 mod dump;
 mod logging;
@@ -49,6 +50,47 @@ struct Args {
     )]
     interfaces: Option<Vec<String>>,
 
+    /// Replay a classic pcap capture instead of listening live
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with = "interfaces",
+        help = "Replay a classic pcap capture (`-` for stdin) instead of listening live",
+        long_help = "Replay a classic pcap capture (`-` for stdin) instead of listening live: its mDNS packets (UDP to port 5353) go through the same analysis as live traffic. Implies --passive and opens no socket. Runs in the TUI when stdin is a terminal; otherwise (as with `-`) headless, exiting at the end of the capture. Ethernet, raw IP, BSD loopback and Linux cooked (v1, v2) captures are read; pcapng is not (convert with `editcap -F pcap <in> <out>`)."
+    )]
+    capture: Option<String>,
+
+    /// Replay pacing: 1 real time, 2 twice as fast, 0 all at once
+    #[arg(
+        long,
+        value_name = "FACTOR",
+        default_value_t = 1.0,
+        requires = "capture",
+        value_parser = parse_replay_speed,
+        help = "Capture replay pacing: 1 real time, 2 twice as fast, 0 all at once",
+        long_help = "Capture replay pacing. 1 (the default) delivers each packet at its original offset from the first; 2 at half that offset, and so on. 0 delivers the whole capture at once, its timestamps shifted so the last packet arrives now and record ages stay as captured."
+    )]
+    replay_speed: f64,
+
+    /// Interface name for replayed packets
+    #[arg(
+        long,
+        value_name = "NAME",
+        requires = "capture",
+        help = "Interface name replayed packets carry (default: capture, or capture<index> for Linux cooked v2)"
+    )]
+    capture_iface: Option<String>,
+
+    /// Write a state dump after the capture replay ends, then exit
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "capture",
+        help = "After replaying the capture, write the state dump to PATH (`-` for stdout) and exit",
+        long_help = "After replaying the capture to its end and ingesting every packet, write the state dump (as Ctrl+J would) to PATH, or to stdout for `-`, print the replay summary to stderr, and exit without starting the TUI."
+    )]
+    dump_state: Option<String>,
+
     /// Override the default log file. Appended; rotated past 5 MiB
     /// with 3 backups kept.
     #[arg(
@@ -80,12 +122,69 @@ fn apply_finding_flags(app: &mut app::App, args: &Args) {
     }
 }
 
+fn parse_replay_speed(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(speed) if speed.is_finite() && speed >= 0.0 => Ok(speed),
+        _ => Err(format!(
+            "invalid replay speed: {value} (a non-negative number; 0 replays at once)"
+        )),
+    }
+}
+
+/// Open the `--capture` file and start its replay; the header is checked
+/// before anything else starts.
+fn open_capture(args: &Args) -> Result<Option<capture::Replay>> {
+    let Some(path) = args.capture.as_deref() else {
+        return Ok(None);
+    };
+    capture::open(
+        &capture::Source::from_arg(path),
+        args.replay_speed,
+        args.capture_iface.clone(),
+    )
+    .map(Some)
+}
+
+/// `--capture` with `--dump-state`: replay to the end, write the dump,
+/// and return the summary line.
+fn run_capture_dump(args: &Args) -> Result<String> {
+    let (Some(replay), Some(target)) = (open_capture(args)?, args.dump_state.as_deref()) else {
+        anyhow::bail!("--dump-state needs --capture");
+    };
+    let mut app = app::App::from_capture(replay)?;
+    apply_finding_flags(&mut app, args);
+    app.replay_to_end();
+    let json = app.state_dump_json()?;
+    if target == "-" {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        out.write_all(json.as_bytes())?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+    } else {
+        std::fs::write(target, format!("{json}\n"))
+            .map_err(|e| anyhow::anyhow!("cannot write state dump to {target}: {e}"))?;
+    }
+    Ok(app.replay_summary().unwrap_or_default())
+}
+
 fn parse_log_level(value: &str) -> Result<log::LevelFilter, String> {
     log::LevelFilter::from_str(value).map_err(|_| format!("invalid log level: {value}"))
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    // Batch replay: no TUI, logs to the file and stderr, the dump to its
+    // target, the summary to stderr.
+    if args.dump_state.is_some() {
+        init_logging(args.log_file.as_deref(), false, args.log_level)?;
+        let summary = run_capture_dump(&args)?;
+        eprintln!("mex: {summary}");
+        return Ok(());
+    }
+    // Opened before the TUI starts, so a bad capture fails on a sane
+    // terminal.
+    let replay = open_capture(&args)?;
     let interfaces = match args.interfaces.as_ref() {
         Some(ifs) => Some(browse::validate_selection(
             ifs,
@@ -108,7 +207,10 @@ fn main() -> Result<()> {
     if has_tui {
         log::info!("mex: starting in TUI mode");
     }
-    let mut app = if args.passive {
+    let mut app = if let Some(replay) = replay {
+        log::info!("mex: replaying capture {}", replay.info.source);
+        app::App::from_capture(replay)?
+    } else if args.passive {
         app::App::new_with(true, interfaces)?
     } else if let Some(sel) = interfaces {
         app::App::new_with(false, Some(sel))?
@@ -118,6 +220,10 @@ fn main() -> Result<()> {
     apply_finding_flags(&mut app, &args);
     let res = app.run(&mut terminal);
     ui::try_restore(has_tui)?;
+    // Headless, a replay ends with its capture: say what it held.
+    if let Some(summary) = app.replay_summary() {
+        eprintln!("mex: {summary}");
+    }
     res
 }
 
@@ -187,6 +293,148 @@ mod tests {
         let args = Args::try_parse_from(["mex", "--log-level", "TRACE"]).unwrap();
         assert_eq!(args.log_level, Some(log::LevelFilter::Trace));
         assert!(Args::try_parse_from(["mex", "--log-level", "nope"]).is_err());
+    }
+
+    #[test]
+    fn capture_flags_parse() {
+        let args = Args::try_parse_from(["mex"]).unwrap();
+        assert!(args.capture.is_none());
+        assert_eq!(args.replay_speed, 1.0, "real time by default");
+        let args = Args::try_parse_from([
+            "mex",
+            "--capture",
+            "trace.pcap",
+            "--replay-speed",
+            "0",
+            "--capture-iface",
+            "br0",
+            "--dump-state",
+            "-",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.capture.as_deref().map(capture::Source::from_arg),
+            Some(capture::Source::Path("trace.pcap".into()))
+        );
+        assert_eq!(args.replay_speed, 0.0);
+        assert_eq!(args.capture_iface.as_deref(), Some("br0"));
+        assert_eq!(args.dump_state.as_deref(), Some("-"));
+        let args = Args::try_parse_from(["mex", "--capture", "-"]).unwrap();
+        assert_eq!(
+            args.capture.as_deref().map(capture::Source::from_arg),
+            Some(capture::Source::Stdin)
+        );
+    }
+
+    #[test]
+    fn capture_refuses_live_interface_selection() {
+        let err = Args::try_parse_from(["mex", "--capture", "t.pcap", "-i", "eth0"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn replay_only_flags_need_a_capture() {
+        for flags in [
+            &["--dump-state", "out.json"][..],
+            &["--replay-speed", "2"],
+            &["--capture-iface", "br0"],
+        ] {
+            let err = Args::try_parse_from(std::iter::once("mex").chain(flags.iter().copied()))
+                .unwrap_err();
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{flags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn replay_speed_must_be_a_non_negative_number() {
+        for bad in ["-1", "nan", "inf", "fast"] {
+            assert!(
+                Args::try_parse_from(["mex", "--capture", "t.pcap", "--replay-speed", bad])
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        let args =
+            Args::try_parse_from(["mex", "--capture", "t.pcap", "--replay-speed", "2.5"]).unwrap();
+        assert_eq!(args.replay_speed, 2.5);
+    }
+
+    #[test]
+    fn a_capture_replays_to_a_state_dump_file() {
+        // A classic pcap holding one Ethernet frame: an mDNS PTR answer.
+        let mut reply = simple_dns::Packet::new_reply(0);
+        reply.answers.push(simple_dns::ResourceRecord::new(
+            simple_dns::Name::new_unchecked("_http._tcp.local"),
+            simple_dns::CLASS::IN,
+            4500,
+            simple_dns::rdata::RData::PTR(
+                simple_dns::Name::new_unchecked("Printer._http._tcp.local").into(),
+            ),
+        ));
+        let dns = reply.build_bytes_vec().unwrap();
+        let mut frame = vec![
+            1, 0, 0x5e, 0, 0, 0xfb, 2, 0, 0, 0, 0, 7, 0x08, 0x00, 0x45, 0,
+        ];
+        frame.extend(((28 + dns.len()) as u16).to_be_bytes());
+        frame.extend([0, 0, 0, 0, 255, 17, 0, 0, 10, 0, 0, 7, 224, 0, 0, 251]);
+        frame.extend([0x14, 0xe9, 0x14, 0xe9]);
+        frame.extend(((8 + dns.len()) as u16).to_be_bytes());
+        frame.extend([0, 0]);
+        frame.extend(&dns);
+        let mut pcap = 0xa1b2_c3d4u32.to_le_bytes().to_vec();
+        pcap.extend([
+            2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0,
+        ]);
+        pcap.extend([0; 8]);
+        pcap.extend((frame.len() as u32).to_le_bytes());
+        pcap.extend((frame.len() as u32).to_le_bytes());
+        pcap.extend(&frame);
+
+        let dir = std::env::temp_dir().join(format!("mex-capture-dump-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("in.pcap");
+        let output = dir.join("out.json");
+        std::fs::write(&input, pcap).unwrap();
+        let args = Args::try_parse_from([
+            "mex",
+            "--capture",
+            input.to_str().unwrap(),
+            "--replay-speed",
+            "0",
+            "--dump-state",
+            output.to_str().unwrap(),
+        ])
+        .unwrap();
+        let summary = run_capture_dump(&args).unwrap();
+        assert!(summary.contains("1 parsed"), "{summary}");
+        let dump: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&output).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(dump["capture"]["parsed"], 1);
+        assert_eq!(dump["capture"]["complete"], true);
+        assert_eq!(dump["passive"], true);
+        assert_eq!(dump["enum_groups"].as_array().map(Vec::len), Some(1));
+        assert!(dump["pending"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["name"].as_str().unwrap().starts_with("Printer")));
+    }
+
+    #[test]
+    fn a_pcapng_capture_fails_with_a_conversion_hint() {
+        let dir = std::env::temp_dir().join(format!("mex-capture-ng-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("in.pcapng");
+        std::fs::write(&input, [0x0a, 0x0d, 0x0d, 0x0a, 0x1c, 0, 0, 0]).unwrap();
+        let args = Args::try_parse_from(["mex", "--capture", input.to_str().unwrap()]).unwrap();
+        let err = format!("{:#}", open_capture(&args).err().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(err.contains("editcap -F pcap"), "{err}");
     }
 
     #[test]
