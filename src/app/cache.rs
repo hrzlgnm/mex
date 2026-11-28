@@ -24,12 +24,6 @@ use super::*;
 /// service grace and the enumeration prune (`ttl + 120`) today.
 const ENTRY_GRACE: Duration = Duration::from_secs(120);
 
-/// The record cache (#459): one store per record kind.
-///
-/// Each entry holds one observation per source and ingress link (#264),
-/// the full raw record as seen — the identity `push_record` replaces by
-/// today: ASCII-folded owner name (the store key already folds it),
-/// exact rdata, source, ifindex.
 /// One store of the [`RecordCache`], named for readers that list the
 /// cache as filed (the state dump, #473).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +38,25 @@ impl Store {
     /// Every store, in the order the dump lists them.
     pub(super) const ALL: [Store; 4] =
         [Store::Ptr, Store::Subtypes, Store::Instances, Store::Hosts];
+
+    /// The store's name in the dump: its `records` key and its
+    /// `cache_<label>_*` diagnostics.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Store::Ptr => "ptr",
+            Store::Subtypes => "subtypes",
+            Store::Instances => "instances",
+            Store::Hosts => "hosts",
+        }
+    }
 }
 
+/// The record cache (#459): one store per record kind.
+///
+/// Each entry holds one observation per source and ingress link (#264),
+/// the full raw record as seen — the identity `push_record` replaces by
+/// today: ASCII-folded owner name (the store key already folds it),
+/// exact rdata, source, ifindex.
 #[derive(Debug, Default)]
 pub(super) struct RecordCache {
     /// PTR observations by service type (the PTR owner; the

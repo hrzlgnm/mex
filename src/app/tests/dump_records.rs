@@ -365,3 +365,39 @@ fn reverse_ptrs_and_out_of_scope_records_stay_out() {
         assert_eq!(records[store], serde_json::json!([]), "store {store}");
     }
 }
+
+#[test]
+fn every_store_row_count_matches_its_list() {
+    let mut app = knulp_app();
+    ingest(&mut app, &a_knulp());
+    ingest(
+        &mut app,
+        &raw_record(
+            "_printer._sub._http._tcp.local.",
+            12,
+            "PTR",
+            "Test._http._tcp.local.",
+            4500,
+        ),
+    );
+    let dump = serde_json::to_value(app.state_dump()).unwrap();
+    let stores = dump["records"].as_object().unwrap();
+    assert_eq!(stores.len(), STORES.len());
+    for (label, owners) in stores {
+        let owners = owners.as_array().unwrap();
+        let rows: usize = owners
+            .iter()
+            .map(|o| o["answers"].as_array().unwrap().len())
+            .sum();
+        assert_eq!(
+            dump["diagnostics"][format!("cache_{label}_rows")],
+            rows as u64,
+            "{label}"
+        );
+        assert_eq!(
+            dump["diagnostics"][format!("cache_{label}_owners")],
+            owners.len() as u64,
+            "{label}"
+        );
+    }
+}

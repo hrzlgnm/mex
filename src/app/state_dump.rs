@@ -154,12 +154,19 @@ impl App {
             owners.sort_by(|a, b| a.owner.cmp(&b.owner));
             owners
         };
-        dump::DumpRecords {
-            ptr: store(cache::Store::Ptr),
-            subtypes: store(cache::Store::Subtypes),
-            instances: store(cache::Store::Instances),
-            hosts: store(cache::Store::Hosts),
+        let mut records = dump::DumpRecords::default();
+        for kind in cache::Store::ALL {
+            // Exhaustive: a new store fails to compile until the dump
+            // model lists it.
+            let list = match kind {
+                cache::Store::Ptr => &mut records.ptr,
+                cache::Store::Subtypes => &mut records.subtypes,
+                cache::Store::Instances => &mut records.instances,
+                cache::Store::Hosts => &mut records.hosts,
+            };
+            *list = store(kind);
         }
+        records
     }
 
     /// Snapshot of mex's own browse state.
@@ -188,12 +195,7 @@ impl App {
         // The record cache's size per store, as the `records` section
         // lists it (#473).
         for store in cache::Store::ALL {
-            let label = match store {
-                cache::Store::Ptr => "ptr",
-                cache::Store::Subtypes => "subtypes",
-                cache::Store::Instances => "instances",
-                cache::Store::Hosts => "hosts",
-            };
+            let label = store.label();
             let (mut owners, mut rows) = (0u64, 0u64);
             for (_, recs) in self.records.owners(store) {
                 owners += 1;
