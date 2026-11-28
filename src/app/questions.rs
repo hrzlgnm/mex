@@ -36,12 +36,10 @@ impl App {
                     &self.services[i].service_type,
                 )
                 .to_ascii_lowercase();
-                let host = self.services[i]
-                    .hostname
-                    .trim_end_matches('.')
-                    .to_ascii_lowercase();
+                // The host is a live SRV's target (#453): once the SRV is
+                // gone, the service no longer claims its former host.
                 if full == name
-                    || host == name
+                    || Self::service_hosts(&self.services[i]).contains(&name)
                     || self.services[i].service_type.to_ascii_lowercase() == name
                 {
                     owned = true;
@@ -209,12 +207,8 @@ impl App {
                 &self.services[i].service_type,
             )
             .to_ascii_lowercase();
-            let host = self.services[i]
-                .hostname
-                .trim_end_matches('.')
-                .to_ascii_lowercase();
             if full == key
-                || host == key
+                || Self::service_hosts(&self.services[i]).contains(&key)
                 || self.services[i].service_type.to_ascii_lowercase() == key
             {
                 let svc = &mut self.services[i];
