@@ -877,61 +877,61 @@ impl App {
     }
 
     /// Flip a service inactive when a goodbye names it. For a PTR goodbye
-    /// the withdrawn instance is the rdata (base-type withdrawal, e.g. a
-    /// phone stopping its share), so match that too. DNS names are
-    /// case-insensitive.
-    pub(super) fn mark_goodbye(&mut self, rec: &browse::RawRecord) {
-        let mut candidates = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
-        if rec.rtype == 12 {
-            candidates.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
-        }
-        let Some(idx) = self.services.iter().position(|svc| {
-            let full =
-                crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
-            candidates.iter().any(|n| {
-                n == &full || *n == browse::escape_label(&svc.instance).to_ascii_lowercase()
-            })
-        }) else {
-            return;
-        };
-        // Another live copy of the withdrawn record (another source, or
-        // the same source on another link, #264) keeps the service up:
-        // only this copy's row goes `bye`. The goodbye already replaced
-        // its own observation in the cache, so every kind reads its
-        // rows there (#461, #462).
-        let still_announced = if rec.rtype == 12 {
-            self.records
-                .instance_ptrs(
-                    &self.services[idx].instance,
-                    &self.services[idx].service_type,
-                )
-                .into_iter()
-                .any(|r| {
-                    r.rtype == rec.rtype
-                        && r.name.eq_ignore_ascii_case(&rec.name)
-                        && r.rdata.eq_ignore_ascii_case(&rec.rdata)
-                        && !(r.source == rec.source && r.ifindex == rec.ifindex)
-                        && record_liveness(r) == RecordLiveness::Live
-                })
-        } else {
-            let key = service_key(
+/// the withdrawn instance is the rdata (base-type withdrawal, e.g. a
+/// phone stopping its share), so match that too. DNS names are
+/// case-insensitive.
+pub(super) fn mark_goodbye(&mut self, rec: &browse::RawRecord) {
+    let mut candidates = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
+    if rec.rtype == 12 {
+        candidates.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
+    }
+    let Some(idx) = self.services.iter().position(|svc| {
+        let full =
+            crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
+        candidates.iter().any(|n| {
+            n == &full || *n == browse::escape_label(&svc.instance).to_ascii_lowercase()
+        })
+    }) else {
+        return;
+    };
+    // Another live copy of the withdrawn record (another source, or
+    // the same source on another link, #264) keeps the service up:
+    // only this copy's row goes `bye`. The goodbye already replaced
+    // its own observation in the cache, so every kind reads its
+    // rows there (#461, #462).
+    let still_announced = if rec.rtype == 12 {
+        self.records
+            .instance_ptrs(
                 &self.services[idx].instance,
                 &self.services[idx].service_type,
-            );
-            // Any other live row of the same name+type keeps the service
-            // up: a different SRV target from the same responder is still
-            // an active announcement. The withdrawn observation itself is
-            // already a goodbye in the cache, so it cannot match Live.
-            self.records.instance_rows(&key).into_iter().any(|r| {
+            )
+            .into_iter()
+            .any(|r| {
                 r.rtype == rec.rtype
                     && r.name.eq_ignore_ascii_case(&rec.name)
+                    && r.rdata.eq_ignore_ascii_case(&rec.rdata)
+                    && !(r.source == rec.source && r.ifindex == rec.ifindex)
                     && record_liveness(r) == RecordLiveness::Live
             })
-        };
-        if !still_announced {
-            self.services[idx].is_active = false;
-        }
+    } else {
+        let key = service_key(
+            &self.services[idx].instance,
+            &self.services[idx].service_type,
+        );
+        // Any other live row of the same name+type keeps the service
+        // up: a different SRV target from the same responder is still
+        // an active announcement. The withdrawn observation itself is
+        // already a goodbye in the cache, so it cannot match Live.
+        self.records.instance_rows(&key).into_iter().any(|r| {
+            r.rtype == rec.rtype
+                && r.name.eq_ignore_ascii_case(&rec.name)
+                && record_liveness(r) == RecordLiveness::Live
+        })
+    };
+    if !still_announced {
+        self.services[idx].is_active = false;
     }
+}
 }
 
 /// Whether `r` is a live row of `key` still inside its 80%-TTL refresh

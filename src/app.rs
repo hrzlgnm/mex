@@ -969,7 +969,7 @@ pub struct ServiceEntry {
     pub hostname: String,
     pub port: u16,
     pub subtypes: Vec<Vec<u8>>,
-||||||| parent of de51b1a (refactor: hold SRV, TXT and NSEC per instance in the cache)
+||||||| parent of a822706 (refactor: hold PTRs per type in the cache; pending instances and enumeration rows as views)
     pub answers: Vec<browse::RawRecord>,
 =======
     /// The service's PTR and subtype PTR rows, the last kinds whose
@@ -1630,7 +1630,12 @@ impl App {
             // (#461): their keys count like the per-service copies' did.
             for rec in self
                 .records
-                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+                .instance_ptrs(&svc.instance, &svc.service_type)
+                .into_iter()
+                .chain(
+                    self.records
+                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
+                )
             {
                 live.insert((
                     rec.name.trim_end_matches('.').to_ascii_lowercase(),

@@ -241,7 +241,12 @@ impl App {
             // (#461): their interests count like the copies' did.
             for rec in self
                 .records
-                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+                .instance_ptrs(&svc.instance, &svc.service_type)
+                .into_iter()
+                .chain(
+                    self.records
+                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
+                )
             {
                 answer_key(&rec.name, rec.rtype);
             }
