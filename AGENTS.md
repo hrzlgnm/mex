@@ -85,8 +85,11 @@ Headless run (no TTY) logs to stderr.
   hostnames once to the host (`anomalies::host_id`), shown in every
   sibling service's pane. Questions for a pending instance park on it,
   ours and other queriers' alike, and move to the service on promotion.
-  A service claims a host, in question routing and sightings, only
-  while a live SRV of its names it (`App::service_hosts`, #453).
+  A service lives on a host only while a live SRV of its names it
+  (`ServiceEntry::live_hosts`, #453): question routing and sightings
+  match those hosts, and `evict_expired` moves `hostname` (so pane
+  grouping and address queries) to the newest live SRV's target, or to
+  no host, once its SRV expires or says goodbye.
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA
   (legacy zeroconf form) keeps that address type off that one service

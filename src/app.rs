@@ -975,6 +975,71 @@ pub struct ServiceEntry {
 }
 
 impl ServiceEntry {
+    /// The service's live SRVs, oldest first: the records that name the
+    /// hosts it lives on.
+    fn live_srvs(&self) -> impl DoubleEndedIterator<Item = &browse::RawRecord> {
+        self.answers
+            .iter()
+            .filter(|r| r.rtype == 33 && r.ttl > r.received_at.elapsed().as_secs() as u32)
+    }
+
+    /// The hosts the service lives on (`anomalies::host_id`): its live
+    /// SRVs' targets, alternate targets included. A host whose SRV expired
+    /// or said goodbye is no longer one (#453).
+    pub(crate) fn live_hosts(&self) -> Vec<String> {
+        let mut hosts = Vec::new();
+        for r in self.live_srvs() {
+            if let Some(target) = srv_target(&r.rdata) {
+                let target = anomalies::host_id(target);
+                if !hosts.contains(&target) {
+                    hosts.push(target);
+                }
+            }
+        }
+        hosts
+    }
+
+    /// Whether a question for `name` (an ASCII-folded key, no root dot)
+    /// asks for this service: its instance name, a host it lives on
+    /// (`live_hosts`), or its service type.
+    pub(super) fn claims_question(&self, name: &str) -> bool {
+        crate::browse::instance_name(&self.instance, &self.service_type).to_ascii_lowercase()
+            == name
+            || self.live_hosts().iter().any(|h| h == name)
+            || self.service_type.to_ascii_lowercase() == name
+    }
+
+    /// Keep `hostname` on a live SRV's target (#453): once no live SRV
+    /// names it, the service moves to the newest live SRV's host (and
+    /// port), or to no host at all, so scheduling, pane grouping and
+    /// question routing stop treating the former host as current. A new
+    /// SRV sets it again (`handle_srv`). Returns whether it changed.
+    pub(super) fn follow_live_host(&mut self) -> bool {
+        if self
+            .live_hosts()
+            .contains(&anomalies::host_id(&self.hostname))
+        {
+            return false;
+        }
+        // A `.` target (RFC 2782: no service here) names no host.
+        let newest = self.live_srvs().rev().find_map(|r| {
+            let host = srv_target(&r.rdata)?;
+            let port = r.rdata.split(' ').nth(2).and_then(|p| p.parse().ok());
+            Some((format!("{host}."), port))
+        });
+        match newest {
+            Some((host, port)) => {
+                self.hostname = host;
+                if let Some(port) = port {
+                    self.port = port;
+                }
+            }
+            None if self.hostname.is_empty() => return false,
+            None => self.hostname.clear(),
+        }
+        true
+    }
+
     /// Raw answers deduped by name/type/rdata/source (latest wins), sorted by
     /// type then source for display. Same record announced by different
     /// responders counts as distinct observations, grouped adjacently.
@@ -1622,6 +1687,13 @@ impl App {
         }
         self.address_denials.expire_withheld();
         Self::expire_stale_services(&mut self.services);
+        let mut moved = false;
+        for svc in &mut self.services {
+            moved |= svc.follow_live_host();
+        }
+        if moved {
+            self.touch();
+        }
         let before = self.services.len();
         self.services
             .retain(|s| s.is_active || now.duration_since(s.last_seen) < grace);

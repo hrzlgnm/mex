@@ -31,17 +31,7 @@ impl App {
             }
         } else {
             for i in 0..self.services.len() {
-                let full = crate::browse::instance_name(
-                    &self.services[i].instance,
-                    &self.services[i].service_type,
-                )
-                .to_ascii_lowercase();
-                // The host is a live SRV's target (#453): once the SRV is
-                // gone, the service no longer claims its former host.
-                if full == name
-                    || Self::service_hosts(&self.services[i]).contains(&name)
-                    || self.services[i].service_type.to_ascii_lowercase() == name
-                {
+                if self.services[i].claims_question(&name) {
                     owned = true;
                     let svc = &mut self.services[i];
                     Self::file_question_counted(
@@ -202,15 +192,7 @@ impl App {
             return;
         }
         for i in 0..self.services.len() {
-            let full = crate::browse::instance_name(
-                &self.services[i].instance,
-                &self.services[i].service_type,
-            )
-            .to_ascii_lowercase();
-            if full == key
-                || Self::service_hosts(&self.services[i]).contains(&key)
-                || self.services[i].service_type.to_ascii_lowercase() == key
-            {
+            if self.services[i].claims_question(&key) {
                 let svc = &mut self.services[i];
                 Self::file_question_counted(
                     &mut svc.questions,

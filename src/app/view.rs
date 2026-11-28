@@ -75,7 +75,7 @@ impl App {
     pub(super) fn host_address_views(&self) -> Vec<anomalies::HostAddressView<'_>> {
         let mut hosts: Vec<String> = Vec::new();
         for svc in &self.services {
-            for host in Self::service_hosts(svc) {
+            for host in svc.live_hosts() {
                 if !hosts.contains(&host) {
                     hosts.push(host);
                 }
@@ -572,7 +572,7 @@ impl App {
             }));
         }
         if let DetailTarget::Service(svc) = target {
-            for host in Self::service_hosts(svc) {
+            for host in svc.live_hosts() {
                 let host_findings: Vec<&anomalies::Anomaly> =
                     found.iter().filter(|a| a.service == host).collect();
                 if host_findings.is_empty() {

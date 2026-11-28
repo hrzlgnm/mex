@@ -8,7 +8,7 @@ use super::*;
 pub(super) fn own_hosts(target: &crate::app::DetailTarget<'_>) -> HashSet<String> {
     match target {
         crate::app::DetailTarget::Service(svc) => {
-            let mut hosts: HashSet<String> = App::service_hosts(svc).into_iter().collect();
+            let mut hosts: HashSet<String> = svc.live_hosts().into_iter().collect();
             hosts.insert(crate::anomalies::host_id(&svc.hostname));
             hosts
         }

@@ -358,3 +358,101 @@ fn a_new_srv_naming_the_host_restores_routing_to_the_service() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].service, "Test._http._tcp.local");
 }
+
+/// Host group labels in pane order, enumeration header left out.
+fn host_groups(app: &App) -> Vec<String> {
+    app.display_items()
+        .into_iter()
+        .filter_map(|item| match item {
+            DisplayItem::Host { label } if label != ENUM_HOST => Some(label),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_goodbye_srv_releases_the_former_host() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    ingest(&mut app, &srv_record(0));
+    storm_at(&mut app, "test.local.", 4, Duration::from_millis(200));
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].service, anomalies::UNATTRIBUTED_SERVICE);
+}
+
+#[test]
+fn an_expired_srv_moves_the_service_off_its_host() {
+    // Grouping and address queries follow the live SRV too.
+    let mut app = service_with_expired_srv();
+    assert!(app
+        .desired_continuous()
+        .contains_key(&("test.local".to_string(), 1)));
+    app.evict_expired();
+    assert_eq!(app.services[0].hostname, "");
+    assert_eq!(host_groups(&app), [""], "under (unknown host)");
+    let wanted = app.desired_continuous();
+    assert!(
+        !wanted.keys().any(|(name, _)| name == "test.local"),
+        "no address queries for the former host: {wanted:?}"
+    );
+    // A new SRV restores it.
+    ingest(&mut app, &srv_record(120));
+    assert_eq!(app.services[0].hostname, "test.local.");
+    assert_eq!(host_groups(&app), ["test.local"]);
+}
+
+#[test]
+fn an_expired_srv_gives_way_to_a_live_alternate_target() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    let mut alt = raw_record(
+        "Test._http._tcp.local.",
+        33,
+        "SRV",
+        "0 0 8080 alt.local.",
+        120,
+    );
+    alt.flush_bit = true;
+    ingest(&mut app, &alt);
+    ingest(&mut app, &srv_record(120));
+    assert_eq!(app.services[0].hostname, "test.local.", "the newer target");
+    for rec in app.services[0]
+        .answers
+        .iter_mut()
+        .filter(|r| r.rtype == 33 && r.rdata.ends_with(" test.local."))
+    {
+        rec.received_at = Instant::now() - Duration::from_secs(200);
+    }
+    app.evict_expired();
+    assert_eq!(app.services[0].hostname, "alt.local.");
+    assert_eq!(app.services[0].port, 8080);
+    // Nothing changes while the host is live.
+    app.evict_expired();
+    assert_eq!(app.services[0].hostname, "alt.local.");
+}
+
+#[test]
+fn a_dot_target_names_no_host() {
+    // RFC 2782: a `.` target means the service isn't offered here.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    let mut none = raw_record("Test._http._tcp.local.", 33, "SRV", "0 0 0 .", 120);
+    none.flush_bit = true;
+    ingest(&mut app, &none);
+    for rec in app.services[0]
+        .answers
+        .iter_mut()
+        .filter(|r| r.rtype == 33 && r.rdata.ends_with(" test.local."))
+    {
+        rec.received_at = Instant::now() - Duration::from_secs(200);
+    }
+    assert!(app.services[0].live_hosts().is_empty());
+    app.evict_expired();
+    assert_eq!(app.services[0].hostname, "", "no host, not \".\"");
+    // Once cleared, a further pass changes nothing.
+    app.evict_expired();
+    assert_eq!(app.services[0].hostname, "");
+}
