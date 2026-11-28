@@ -1,7 +1,40 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
+use std::cmp::Ordering;
+
 use super::*;
+
+/// Row order for the Answers pane: by type string, then source, then
+/// owner name, rdata and link index — a total order over distinct rows,
+/// matching `ordered_answers` before the cache refactor.
+fn cmp_record_rows(a: &browse::RawRecord, b: &browse::RawRecord) -> Ordering {
+    (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
+        &b.rtype_str,
+        b.source,
+        &b.name,
+        &b.rdata,
+        b.ifindex,
+    ))
+}
+
+/// Dedup key for the merged service view: the cache observation identity
+/// folded as names are (ASCII case), so a case-variant copy never slips
+/// through the cross-store merge.
+fn record_view_key(rec: &browse::RawRecord) -> (String, u16, String, std::net::SocketAddr, u32) {
+    let rdata = if rec.rtype == 12 {
+        rec.rdata.to_ascii_lowercase()
+    } else {
+        rec.rdata.clone()
+    };
+    (
+        rec.name.to_ascii_lowercase(),
+        rec.rtype,
+        rdata,
+        rec.source,
+        rec.ifindex,
+    )
+}
 
 impl App {
     pub fn display_items(&self) -> Vec<DisplayItem> {
@@ -162,7 +195,7 @@ impl App {
         // on two links is two observations — each store already keeps
         // them apart, so this only guards the merge across stores.
         let mut file = |rec: &'a browse::RawRecord, out: &mut Vec<&'a browse::RawRecord>| {
-            if seen.insert((&rec.name, rec.rtype, &rec.rdata, rec.source, rec.ifindex)) {
+            if seen.insert(record_view_key(rec)) {
                 out.push(rec);
             }
         };
@@ -184,15 +217,7 @@ impl App {
                 file(rec, &mut out);
             }
         }
-        out.sort_by(|a, b| {
-            (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
-                &b.rtype_str,
-                b.source,
-                &b.name,
-                &b.rdata,
-                b.ifindex,
-            ))
-        });
+        out.sort_by(|a, b| cmp_record_rows(a, b));
         out
     }
 
@@ -201,15 +226,7 @@ impl App {
     /// always shown them.
     pub fn enum_ordered_answers(&self, entry: &EnumEntry) -> Vec<&browse::RawRecord> {
         let mut rows = self.records.ptrs_of_type(&entry.name);
-        rows.sort_by(|a, b| {
-            (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
-                &b.rtype_str,
-                b.source,
-                &b.name,
-                &b.rdata,
-                b.ifindex,
-            ))
-        });
+        rows.sort_by(|a, b| cmp_record_rows(a, b));
         rows
     }
 
