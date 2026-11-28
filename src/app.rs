@@ -1626,7 +1626,9 @@ impl App {
         // Cache entries go once their last row is `ttl` past its lapse
         // (stale rows stay readable until then, like services); a host
         // nothing claims goes the same way, since views never show it.
-        self.records.expire();
+        if self.records.expire() {
+            self.touch();
+        }
         Self::expire_stale_services(&mut self.services);
         let before = self.services.len();
         self.services

@@ -162,16 +162,21 @@ impl RecordCache {
 
     /// Evict whole entries only: an owner goes once its last row is
     /// `ttl` + [`ENTRY_GRACE`] old. Stale (expired) rows stay readable
-    /// until then; a live row keeps its owner indefinitely.
-    pub(super) fn expire(&mut self) {
+    /// until then; a live row keeps its owner indefinitely. Returns
+    /// whether anything was evicted.
+    pub(super) fn expire(&mut self) -> bool {
+        let mut changed = false;
         for store in [
             &mut self.ptr,
             &mut self.subtypes,
             &mut self.instances,
             &mut self.hosts,
         ] {
+            let before = store.len();
             store.retain(|_, rows| rows.iter().any(keeps_entry));
+            changed |= store.len() != before;
         }
+        changed
     }
 
     /// The store `rec` belongs in, by kind: PTRs by service type (a
