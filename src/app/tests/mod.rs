@@ -12,6 +12,7 @@ mod denials;
 mod devices;
 mod diagnostics;
 mod drawn_rows;
+mod expired_srv;
 mod finding_owners;
 mod finding_targets;
 mod finding_wrap;
@@ -709,4 +710,15 @@ fn shows_row(lines: &[String], key: &str, value: &str) -> bool {
         l.split_once(key)
             .is_some_and(|(_, rest)| rest.trim_start().starts_with(value))
     })
+}
+
+/// The test service with its SRV expired, its PTR still live.
+fn service_with_expired_srv() -> App {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    for rec in app.services[0].answers.iter_mut().filter(|r| r.rtype == 33) {
+        rec.received_at = Instant::now() - Duration::from_secs(200);
+    }
+    app
 }

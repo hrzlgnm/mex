@@ -295,17 +295,6 @@ fn a_violation_on_one_link_stays_on_that_link() {
 
 // --- #453: a service whose SRV is gone no longer claims its host ---
 
-/// The test service with its SRV expired, its PTR still live.
-fn service_with_expired_srv() -> App {
-    let mut app = App::new().unwrap();
-    ingest(&mut app, &ptr_record(4500));
-    ingest(&mut app, &srv_record(120));
-    for rec in app.services[0].answers.iter_mut().filter(|r| r.rtype == 33) {
-        rec.received_at = Instant::now() - Duration::from_secs(200);
-    }
-    app
-}
-
 #[test]
 fn a_storm_for_the_former_host_of_an_expired_srv_is_unattributed() {
     let mut app = service_with_expired_srv();
@@ -359,17 +348,6 @@ fn a_new_srv_naming_the_host_restores_routing_to_the_service() {
     assert_eq!(found[0].service, "Test._http._tcp.local");
 }
 
-/// Host group labels in pane order, enumeration header left out.
-fn host_groups(app: &App) -> Vec<String> {
-    app.display_items()
-        .into_iter()
-        .filter_map(|item| match item {
-            DisplayItem::Host { label } if label != ENUM_HOST => Some(label),
-            _ => None,
-        })
-        .collect()
-}
-
 #[test]
 fn a_goodbye_srv_releases_the_former_host() {
     let mut app = App::new().unwrap();
@@ -380,90 +358,4 @@ fn a_goodbye_srv_releases_the_former_host() {
     let found = rate(&app);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].service, anomalies::UNATTRIBUTED_SERVICE);
-}
-
-#[test]
-fn an_expired_srv_keeps_the_header_but_stops_address_queries() {
-    // A quiet device keeps its last known host in the pane; mex stops
-    // asking for that host's addresses until a new SRV names it.
-    let mut app = service_with_expired_srv();
-    app.evict_expired();
-    assert_eq!(app.services[0].hostname, "test.local.", "last known host");
-    assert_eq!(host_groups(&app), ["test.local"], "the header stays");
-    let wanted = app.desired_continuous();
-    assert!(
-        !wanted.keys().any(|(name, _)| name == "test.local"),
-        "no address queries for the former host: {wanted:?}"
-    );
-    ingest(&mut app, &srv_record(120));
-    assert!(app
-        .desired_continuous()
-        .contains_key(&("test.local".to_string(), 1)));
-}
-
-#[test]
-fn a_dot_target_names_no_host() {
-    // RFC 2782: a `.` target means the service isn't offered here, so
-    // it names no host and drives no address queries.
-    let mut app = service_with_expired_srv();
-    let mut none = raw_record("Test._http._tcp.local.", 33, "SRV", "0 0 0 .", 120);
-    none.flush_bit = true;
-    ingest(&mut app, &none);
-    assert!(app.services[0].live_hosts().is_empty());
-    assert!(app.services[0].current_host().is_none());
-}
-
-/// An A record for test.local at 83% of its 120 s TTL: refresh due.
-fn address_due() -> browse::RawRecord {
-    let mut a = raw_record("test.local.", 1, "A", "192.168.1.10", 120);
-    a.flush_bit = true;
-    a.received_at = Instant::now() - Duration::from_secs(100);
-    a
-}
-
-fn refreshes_address(app: &App) -> bool {
-    app.scheduler
-        .refresh_rows()
-        .keys()
-        .any(|r| r.0 == "test.local" && r.1 == 1)
-}
-
-#[test]
-fn an_address_outliving_its_srv_is_not_refreshed() {
-    let mut app = service_with_expired_srv();
-    ingest(&mut app, &address_due());
-    app.requery_expiring();
-    assert!(
-        !refreshes_address(&app),
-        "no refresh for a host no live SRV names"
-    );
-}
-
-#[test]
-fn a_sibling_naming_the_host_keeps_its_address_refreshed() {
-    let mut app = service_with_expired_srv();
-    let mut ptr = raw_record(
-        "_ipp._tcp.local.",
-        12,
-        "PTR",
-        "Other._ipp._tcp.local.",
-        4500,
-    );
-    ptr.flush_bit = false;
-    ingest(&mut app, &ptr);
-    let mut srv = raw_record(
-        "Other._ipp._tcp.local.",
-        33,
-        "SRV",
-        "0 0 631 test.local.",
-        120,
-    );
-    srv.flush_bit = true;
-    ingest(&mut app, &srv);
-    ingest(&mut app, &address_due());
-    app.requery_expiring();
-    assert!(
-        refreshes_address(&app),
-        "the sibling's live SRV names the host"
-    );
 }

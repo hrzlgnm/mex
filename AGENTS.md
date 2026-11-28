@@ -86,12 +86,11 @@ Headless run (no TTY) logs to stderr.
   sibling service's pane. Questions for a pending instance park on it,
   ours and other queriers' alike, and move to the service on promotion.
   A service lives on a host only while a live SRV of its names it
-  (`ServiceEntry::live_hosts`, #453): question routing and sightings
-  match those hosts, a service's A/AAAA rows are refreshed only for
-  those hosts, and address queries and interest pruning ask
+  (`ServiceEntry::live_hosts`, #453) for question routing, sightings and
+  its A/AAAA refreshes; address queries and interest pruning ask
   `ServiceEntry::current_host` (the stored host, while a live SRV names
-  it). `hostname` stays the last known host for pane grouping, so a
-  device that goes quiet keeps its header.
+  it). `hostname` stays the last known host for pane grouping and record
+  routing, so a device that goes quiet keeps its header and its rows.
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA
   (legacy zeroconf form) keeps that address type off that one service
