@@ -72,6 +72,14 @@ struct Args {
     log_level: Option<log::LevelFilter>,
 }
 
+/// Apply the flags that choose which findings are reported.
+fn apply_finding_flags(app: &mut app::App, args: &Args) {
+    if args.multicast_rate_limit {
+        log::info!("mex: multicast-rate-limit findings enabled");
+        app.set_multicast_rate_findings(true);
+    }
+}
+
 fn parse_log_level(value: &str) -> Result<log::LevelFilter, String> {
     log::LevelFilter::from_str(value).map_err(|_| format!("invalid log level: {value}"))
 }
@@ -107,10 +115,7 @@ fn main() -> Result<()> {
     } else {
         app::App::new()?
     };
-    if args.multicast_rate_limit {
-        log::info!("mex: multicast-rate-limit findings enabled");
-        app.set_multicast_rate_findings(true);
-    }
+    apply_finding_flags(&mut app, &args);
     let res = app.run(&mut terminal);
     ui::try_restore(has_tui)?;
     res
@@ -126,6 +131,18 @@ mod tests {
         assert!(!args.multicast_rate_limit, "off by default");
         let args = Args::try_parse_from(["mex", "--multicast-rate-limit"]).unwrap();
         assert!(args.multicast_rate_limit);
+    }
+
+    #[test]
+    fn the_multicast_rate_limit_flag_turns_its_findings_on() {
+        let mut app = app::App::new().unwrap();
+        apply_finding_flags(&mut app, &Args::try_parse_from(["mex"]).unwrap());
+        assert!(!app.multicast_rate_findings());
+        apply_finding_flags(
+            &mut app,
+            &Args::try_parse_from(["mex", "--multicast-rate-limit"]).unwrap(),
+        );
+        assert!(app.multicast_rate_findings());
     }
 
     #[test]
