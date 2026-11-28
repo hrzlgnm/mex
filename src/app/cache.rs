@@ -108,7 +108,6 @@ impl RecordCache {
         out
     }
 
-
     /// The SRV, TXT and instance-NSEC observations of one instance (its
     /// full owner name). First-seen order.
     pub(super) fn instance_rows(&self, instance: &str) -> Vec<&browse::RawRecord> {
@@ -180,7 +179,6 @@ impl RecordCache {
     /// around: every instance whose live SRVs name it, alternate
     /// targets included. Owner keys (ASCII-folded full instance names),
     /// sorted so the answer is stable.
-    #[allow(dead_code)] // reverse host rule; no production reader yet, exercised by cache tests
     pub(super) fn instances_on(&self, host: &str) -> Vec<String> {
         let host = anomalies::host_id(host);
         let mut instances: Vec<String> = self
