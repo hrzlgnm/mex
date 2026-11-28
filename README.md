@@ -222,7 +222,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `r` | send the `self` question under the cursor now (Questions; its LAST then reads `manual`; QM, at most once per second per question, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
-| `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing) |
+| `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show |
 | `d` | diagnostics overlay (traffic, discovery, queries, links, process) |
 | `q` / `Esc` / `Ctrl+C` | quit (`d` / `Esc` closes the overlay first) |
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |

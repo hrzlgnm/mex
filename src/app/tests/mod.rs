@@ -14,6 +14,7 @@ mod denials;
 mod devices;
 mod diagnostics;
 mod drawn_rows;
+mod dump_records;
 mod expired_srv;
 mod finding_owners;
 mod finding_targets;

@@ -30,6 +30,22 @@ const ENTRY_GRACE: Duration = Duration::from_secs(120);
 /// the full raw record as seen — the identity `push_record` replaces by
 /// today: ASCII-folded owner name (the store key already folds it),
 /// exact rdata, source, ifindex.
+/// One store of the [`RecordCache`], named for readers that list the
+/// cache as filed (the state dump, #473).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Store {
+    Ptr,
+    Subtypes,
+    Instances,
+    Hosts,
+}
+
+impl Store {
+    /// Every store, in the order the dump lists them.
+    pub(super) const ALL: [Store; 4] =
+        [Store::Ptr, Store::Subtypes, Store::Instances, Store::Hosts];
+}
+
 #[derive(Debug, Default)]
 pub(super) struct RecordCache {
     /// PTR observations by service type (the PTR owner; the
@@ -137,6 +153,23 @@ impl RecordCache {
     /// Every host that owns observations, name keys as filed.
     pub(super) fn host_owners(&self) -> impl Iterator<Item = &String> {
         self.hosts.keys()
+    }
+
+    /// One store as filed: each owner key with its observations in
+    /// first-seen order, live, expired and goodbye rows alike, no view
+    /// rules applied. Owners come in no particular order (#473).
+    pub(super) fn owners(
+        &self,
+        store: Store,
+    ) -> impl Iterator<Item = (&str, &[browse::RawRecord])> {
+        let map = match store {
+            Store::Ptr => &self.ptr,
+            Store::Subtypes => &self.subtypes,
+            Store::Instances => &self.instances,
+            Store::Hosts => &self.hosts,
+        };
+        map.iter()
+            .map(|(key, rows)| (key.as_str(), rows.as_slice()))
     }
 
     /// The hosts an instance lives on (`anomalies::host_id`): its live
