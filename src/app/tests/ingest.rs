@@ -1733,6 +1733,7 @@ fn a_nonzero_rcode_alone_is_not_counted_as_ignored_opcode() {
 /// finding, then `flood` ignored packets built by `ignored`.
 fn repeat_then_flood(flood: usize, ignored: impl Fn() -> browse::Event) -> App {
     let mut app = App::new().unwrap();
+    app.set_multicast_rate_findings(true);
     ingest(&mut app, &ptr_record(4500));
     let srv = srv_record(120);
     let base = Instant::now() - Duration::from_secs(2);
@@ -1802,5 +1803,20 @@ fn the_hex_pane_shows_an_ignored_reply_when_it_is_the_source_s_newest() {
         app.latest_event_for_selected()
             .is_some_and(|ev| ev.is_ignored()),
         "the newer ignored reply"
+    );
+}
+
+#[test]
+fn multicast_rate_findings_are_opt_in() {
+    // Off by default (`--multicast-rate-limit` turns them on): the same
+    // repeated record raises no finding until enabled.
+    let mut app = repeat_then_flood(0, rcode_3_reply);
+    app.set_multicast_rate_findings(false);
+    assert!(findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    app.set_multicast_rate_findings(true);
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    assert!(
+        !App::new().unwrap().multicast_rate_findings,
+        "off by default"
     );
 }

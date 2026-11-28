@@ -33,6 +33,13 @@ struct Args {
     #[arg(long)]
     passive: bool,
 
+    /// Report multicast-rate-limit findings (experimental)
+    #[arg(
+        long,
+        long_help = "Report multicast-rate-limit findings: responders multicasting a record again within a second (RFC 6762 §6). Experimental and off by default while the check is polished: on a busy network, mex's own startup queries still trigger most of them."
+    )]
+    multicast_rate_limit: bool,
+
     /// Network interfaces to use for mDNS discovery
     #[arg(
         long,
@@ -100,6 +107,10 @@ fn main() -> Result<()> {
     } else {
         app::App::new()?
     };
+    if args.multicast_rate_limit {
+        log::info!("mex: multicast-rate-limit findings enabled");
+        app.set_multicast_rate_findings(true);
+    }
     let res = app.run(&mut terminal);
     ui::try_restore(has_tui)?;
     res
@@ -108,6 +119,14 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multicast_rate_limit_flag_parses() {
+        let args = Args::try_parse_from(["mex"]).unwrap();
+        assert!(!args.multicast_rate_limit, "off by default");
+        let args = Args::try_parse_from(["mex", "--multicast-rate-limit"]).unwrap();
+        assert!(args.multicast_rate_limit);
+    }
 
     #[test]
     fn passive_flag_parses() {

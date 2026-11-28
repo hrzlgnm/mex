@@ -21,6 +21,9 @@ cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/' --open
 
 No codegen, no external commands. Multicast sockets need no root.
 Headless run (no TTY) logs to stderr.
+`multicast-rate-limit` findings are opt-in (`--multicast-rate-limit`,
+`App::set_multicast_rate_findings`); app tests that expect them turn
+them on.
 
 ## Layout
 

@@ -196,12 +196,16 @@ impl App {
             host_addresses,
             device_names,
         };
-        let found = anomalies::analyze_observations(
+        let mut found = anomalies::analyze_observations(
             &snap,
             &self.raw_events,
             &self.own_sends,
             &address_queries,
         );
+        // Opt-in while the check is polished (`--multicast-rate-limit`).
+        if !self.multicast_rate_findings {
+            found.retain(|a| a.kind != anomalies::AnomalyKind::MulticastRateLimit);
+        }
         self.unattributed_findings.set(
             found
                 .iter()

@@ -323,6 +323,7 @@ fn rate_finding_names_the_querier_device() {
     // multicasting it: the finding names the querier as its device, from
     // the retained query packets, not only from address-record sources.
     let mut app = fritz_mesh();
+    app.set_multicast_rate_findings(true);
     let mut srv = from(
         raw_record(
             "Fritzel._fbox._tcp.local.",

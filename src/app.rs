@@ -863,6 +863,11 @@ pub struct App {
     running: bool,
     /// Listen-only mode (`--passive`): never transmit queries.
     passive: bool,
+    /// Report `multicast-rate-limit` findings (`--multicast-rate-limit`).
+    /// Opt-in while the check is still being polished: mex's own startup
+    /// queries still trigger most of them (#451). Off, the check's
+    /// findings are dropped from every view and dump.
+    multicast_rate_findings: bool,
     /// Explicit interface selection (`-i/--interfaces`): `None` browses
     /// all usable links; `Some` restricts joins, queries, and ingress to
     /// the named links. Local-address detection stays global.
@@ -1300,6 +1305,13 @@ impl App {
         Self::new_with(false, None)
     }
 
+    /// Turn `multicast-rate-limit` findings on or off
+    /// (`--multicast-rate-limit`); off by default.
+    pub fn set_multicast_rate_findings(&mut self, on: bool) {
+        self.multicast_rate_findings = on;
+        self.touch();
+    }
+
     /// `passive` listens only: no QU batch, no continuous stream, no
     /// TTL refreshes. Everything else (ingest, expiry, display) runs
     /// as usual, so the view shows recently heard traffic decaying by
@@ -1322,6 +1334,7 @@ impl App {
             view_state: ViewState::default(),
             layout: Layout::default(),
             passive,
+            multicast_rate_findings: false,
             interfaces,
             services: Vec::new(),
             packet_count: 0,
