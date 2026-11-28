@@ -341,3 +341,60 @@ fn a_root_target_names_no_host() {
     // The observation itself is kept: only the host rule refuses it.
     assert_eq!(cache.instance_rows("A._http._tcp.local").len(), 1);
 }
+
+#[test]
+fn duplicate_host_targets_are_not_repeated() {
+    let mut cache = RecordCache::default();
+    cache.insert(&raw_record(
+        "A._http._tcp.local.",
+        33,
+        "SRV",
+        "0 0 80 Test.local.",
+        120,
+    ));
+    // Same host, different port — alternate target, same host identity.
+    cache.insert(&raw_record(
+        "A._http._tcp.local.",
+        33,
+        "SRV",
+        "0 0 8080 test.local.",
+        120,
+    ));
+    assert_eq!(
+        cache.live_hosts_of("A._http._tcp.local"),
+        vec!["test.local"]
+    );
+    assert_eq!(
+        cache.live_host_names_of("A._http._tcp.local"),
+        vec!["Test.local"]
+    );
+}
+
+#[test]
+fn instance_nsec_with_empty_owner_labels_routes_by_name() {
+    let mut cache = RecordCache::default();
+    let mut rec = raw_record(
+        "A._http._tcp.local.",
+        47,
+        "NSEC",
+        "A._http._tcp.local. SRV TXT",
+        120,
+    );
+    rec.owner_labels.clear();
+    cache.insert(&rec);
+    assert_eq!(cache.instance_rows("A._http._tcp.local.").len(), 1);
+    assert!(cache.host_rows("A._http._tcp.local.").is_empty());
+}
+
+#[test]
+fn reverse_ptr_is_refused() {
+    let mut cache = RecordCache::default();
+    cache.insert(&raw_record(
+        "1.1.168.192.in-addr.arpa.",
+        12,
+        "PTR",
+        "host.local.",
+        120,
+    ));
+    assert!(cache.ptrs_of_type("1.1.168.192.in-addr.arpa.").is_empty());
+}
