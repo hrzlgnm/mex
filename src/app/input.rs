@@ -518,7 +518,7 @@ impl App {
         // nothing.
         if let Some(rows) = self.layout.answers_rows.borrow().as_ref() {
             let key = rows.owner(rows.row_at_line(offset, line)?)?;
-            return Self::position_of_detail(&self.display_detail()?, key);
+            return self.position_of_detail(&self.display_detail()?, key);
         }
         // Nothing drawn for this target yet: the current layout, one
         // line per row.
@@ -550,7 +550,7 @@ impl App {
             }
             self.detail_anchor = self
                 .display_detail()
-                .and_then(|d| Self::identity_at_detail(&d, self.view_state.detail_selected));
+                .and_then(|d| self.identity_at_detail(&d, self.view_state.detail_selected));
         }
     }
 
@@ -567,7 +567,7 @@ impl App {
         let Some(target) = self.display_detail() else {
             return;
         };
-        let raws = target.ordered_answers().len();
+        let raws = self.detail_ordered_answers(&target).len();
         let offset = self.layout.questions_offset.get();
         // Each question row is followed by its finding rows (#248), which
         // can wrap (#410); hit the frame as drawn, by the drawn question's
@@ -576,7 +576,7 @@ impl App {
         let drawn = self.layout.questions_rows.borrow().as_ref().map(|rows| {
             rows.row_at_line(offset, rel)
                 .and_then(|table_row| rows.owner(table_row))
-                .and_then(|key| Self::position_of_detail(&target, key))
+                .and_then(|key| self.position_of_detail(&target, key))
         });
         let table_row = offset.saturating_add(rel);
         let hit = drawn.unwrap_or_else(|| {
@@ -598,7 +598,7 @@ impl App {
             }
             self.detail_anchor = self
                 .display_detail()
-                .and_then(|d| Self::identity_at_detail(&d, self.view_state.detail_selected));
+                .and_then(|d| self.identity_at_detail(&d, self.view_state.detail_selected));
         }
     }
 
@@ -847,10 +847,8 @@ impl App {
         let (raws, total) = self
             .display_detail()
             .map(|d| {
-                (
-                    d.ordered_answers().len(),
-                    d.ordered_answers().len() + d.questions_len(),
-                )
+                let raws = self.detail_ordered_answers(&d).len();
+                (raws, raws + d.questions_len())
             })
             .unwrap_or((0, 0));
         match self.view_state.focus {
@@ -878,7 +876,7 @@ impl App {
         }
         self.detail_anchor = self
             .display_detail()
-            .and_then(|d| Self::identity_at_detail(&d, self.view_state.detail_selected));
+            .and_then(|d| self.identity_at_detail(&d, self.view_state.detail_selected));
     }
 
     /// Record cursor over the focused table: raw answers for Answers,
@@ -905,7 +903,7 @@ impl App {
         }
         self.detail_anchor = self
             .display_detail()
-            .and_then(|d| Self::identity_at_detail(&d, self.view_state.detail_selected));
+            .and_then(|d| self.identity_at_detail(&d, self.view_state.detail_selected));
         // New row means new hex bytes: restart the dump at the top.
         if self.view_state.detail_selected != before {
             self.restart_for_new_row();
@@ -926,7 +924,7 @@ impl App {
         self.view_state.detail_selected = if first { lo } else { hi - 1 };
         self.detail_anchor = self
             .display_detail()
-            .and_then(|d| Self::identity_at_detail(&d, self.view_state.detail_selected));
+            .and_then(|d| self.identity_at_detail(&d, self.view_state.detail_selected));
         if self.view_state.detail_selected != before {
             self.restart_for_new_row();
         }
@@ -1068,10 +1066,11 @@ impl App {
     /// Identity of the table row at an index (raw answers first, then
     /// questions by type/newest-first, matching the rendered table).
     pub(super) fn identity_at_detail(
+        &self,
         target: &DetailTarget<'_>,
         index: usize,
     ) -> Option<DetailCursorKey> {
-        let raws = target.ordered_answers();
+        let raws = self.detail_ordered_answers(target);
         if index < raws.len() {
             return Some(DetailCursorKey::record(raws[index]));
         }
@@ -1084,10 +1083,11 @@ impl App {
 
     /// Index of the row with an identity, if still present.
     pub(super) fn position_of_detail(
+        &self,
         target: &DetailTarget<'_>,
         key: &DetailCursorKey,
     ) -> Option<usize> {
-        let raws = target.ordered_answers();
+        let raws = self.detail_ordered_answers(target);
         // A replacing copy (names folding ASCII case, as ingest files
         // them) keeps the cursor and click target. Records first, then
         // questions, as the detail index counts them.
@@ -1133,17 +1133,15 @@ impl App {
             self.restart_for_new_row();
             self.detail_anchor = self
                 .display_detail()
-                .and_then(|d| Self::identity_at_detail(&d, self.view_state.detail_selected));
+                .and_then(|d| self.identity_at_detail(&d, self.view_state.detail_selected));
             return;
         }
         // Re-anchor the index to the tracked identity; rows reshuffle as
         // TTLs tick and re-announcements land.
         let anchor = self.detail_anchor.clone();
-        let pos = self.display_detail().and_then(|d| {
-            anchor
-                .as_ref()
-                .and_then(|a| Self::position_of_detail(&d, a))
-        });
+        let pos = self
+            .display_detail()
+            .and_then(|d| anchor.as_ref().and_then(|a| self.position_of_detail(&d, a)));
         match (pos, anchor) {
             (Some(pos), _) => self.view_state.detail_selected = pos,
             (None, Some(_)) => {
@@ -1153,19 +1151,19 @@ impl App {
                 self.layout.hex_field_hits.borrow_mut().clear();
                 let parked = self
                     .display_detail()
-                    .map(|d| d.ordered_answers().len().saturating_sub(1))
+                    .map(|d| self.detail_ordered_answers(&d).len().saturating_sub(1))
                     .unwrap_or(0);
                 self.view_state.detail_selected = parked;
                 self.detail_anchor = self
                     .display_detail()
-                    .and_then(|d| Self::identity_at_detail(&d, self.view_state.detail_selected));
+                    .and_then(|d| self.identity_at_detail(&d, self.view_state.detail_selected));
             }
             (None, None) => {}
         }
         // Clamp against entries that aged away (capped question list).
         let max = self
             .display_detail()
-            .map(|d| (d.ordered_answers().len() + d.questions_len()).saturating_sub(1))
+            .map(|d| (self.detail_ordered_answers(&d).len() + d.questions_len()).saturating_sub(1))
             .unwrap_or(0);
         if self.view_state.detail_selected > max {
             self.view_state.detail_selected = max;

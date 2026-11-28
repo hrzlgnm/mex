@@ -68,12 +68,23 @@ impl App {
         items
     }
 
-    /// Every A/AAAA record held for each hostname a live service points
-    /// at (live SRV targets): filed service rows (deduped across the
-    /// services sharing the host), pending addresses and withheld
-    /// (NSEC-denied) addresses. Input of `conflicting-answers` (#247).
-    pub(super) fn host_address_views(&self) -> Vec<anomalies::HostAddressView<'_>> {
-        let mut hosts: Vec<String> = Vec::new();
+    /// The hosts a service shows records of (host-id keys): its live
+    /// SRVs' targets — the host rule of #453, still read off the
+    /// SRV rows the service owns until #461 — plus its last-known
+    /// hostname (#455), so a device that goes quiet keeps its rows.
+    pub(super) fn service_hosts(&self, svc: &ServiceEntry) -> Vec<String> {
+        let mut hosts = svc.live_hosts();
+        let last = anomalies::host_id(&svc.hostname);
+        if !last.is_empty() && !hosts.contains(&last) {
+            hosts.push(last);
+        }
+        hosts
+    }
+
+    /// Every host a live SRV of some service names: the hosts whose
+    /// cached rows stay fresh and count for scheduling (#453, #460).
+    pub(super) fn live_host_union(&self) -> Vec<String> {
+        let mut hosts = Vec::new();
         for svc in &self.services {
             for host in svc.live_hosts() {
                 if !hosts.contains(&host) {
@@ -82,28 +93,123 @@ impl App {
             }
         }
         hosts
+    }
+
+    /// Whether any service claims `host` (name key): it lives on the
+    /// host by the host rule, or keeps it as its last known one.
+    pub(super) fn host_claimed(&self, host: &str) -> bool {
+        self.services
+            .iter()
+            .any(|svc| self.service_hosts(svc).iter().any(|h| h == host))
+    }
+
+    /// Whether any service shows `host`'s rows of `rtype`: it claims
+    /// the host and no live NSEC denial keeps the family off it
+    /// (#245). The filing rule of the per-service copies, read through
+    /// the cache.
+    pub(super) fn host_family_shown(&self, host: &str, rtype: u16) -> bool {
+        self.services.iter().any(|svc| {
+            self.service_hosts(svc).iter().any(|h| h == host)
+                && !self.address_denials.covers(
+                    &service_key(&svc.instance, &svc.service_type),
+                    rtype,
+                    host,
+                )
+        })
+    }
+
+    /// The rows a service shows: its own instance records (PTR, SRV,
+    /// TXT, instance NSEC) plus the host-owned rows (A/AAAA, HINFO,
+    /// host NSEC, NS, CNAME) of every host it lives on, with NSEC
+    /// address denials applied per service while the host keeps them.
+    /// One row per identity, sorted as `ordered_answers` always was —
+    /// the sort key totally orders distinct rows, so appending the
+    /// host's rows cannot move the service's own.
+    pub fn service_answers<'a>(&'a self, svc: &'a ServiceEntry) -> Vec<&'a browse::RawRecord> {
+        let key = service_key(&svc.instance, &svc.service_type);
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for rec in svc.answers.iter().rev() {
+            // One row per link too (#264): the same record from one source
+            // on two links is two observations.
+            if seen.insert((&rec.name, rec.rtype, &rec.rdata, rec.source, rec.ifindex)) {
+                out.push(rec);
+            }
+        }
+        for host in self.service_hosts(svc) {
+            for rec in self.records.host_rows(&host) {
+                // A denied address type stays off this service (#245);
+                // the host header still lists the row.
+                if matches!(rec.rtype, 1 | 28)
+                    && self.address_denials.covers(&key, rec.rtype, &host)
+                {
+                    continue;
+                }
+                if seen.insert((&rec.name, rec.rtype, &rec.rdata, rec.source, rec.ifindex)) {
+                    out.push(rec);
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
+                &b.rtype_str,
+                b.source,
+                &b.name,
+                &b.rdata,
+                b.ifindex,
+            ))
+        });
+        out
+    }
+
+    /// The right panes' record rows, ordered as the service's view
+    /// (or the enumeration row's own answers).
+    pub fn detail_ordered_answers<'a>(
+        &'a self,
+        target: &DetailTarget<'a>,
+    ) -> Vec<&'a browse::RawRecord> {
+        match target {
+            DetailTarget::Service(svc) => self.service_answers(svc),
+            DetailTarget::Enum(entry) => entry.ordered_answers(),
+            DetailTarget::Unattributed => Vec::new(),
+        }
+    }
+
+    /// Every record row of the target in filing order, newest last:
+    /// the hex pane's fallback walks it backwards to find the newest
+    /// packet still retained for the target's sources.
+    pub fn detail_all_answers<'a>(
+        &'a self,
+        target: &DetailTarget<'a>,
+    ) -> Vec<&'a browse::RawRecord> {
+        match target {
+            DetailTarget::Service(svc) => {
+                let mut rows: Vec<&browse::RawRecord> = svc.answers.iter().collect();
+                for host in self.service_hosts(svc) {
+                    rows.extend(self.records.host_rows(&host));
+                }
+                rows
+            }
+            DetailTarget::Enum(entry) => entry.answers.iter().collect(),
+            DetailTarget::Unattributed => Vec::new(),
+        }
+    }
+
+    /// Every A/AAAA record held for each hostname a live service points
+    /// at (live SRV targets), straight from the host's own cache rows
+    /// (#460). Input of `conflicting-answers` (#247).
+    pub(super) fn host_address_views(&self) -> Vec<anomalies::HostAddressView<'_>> {
+        self.live_host_union()
             .into_iter()
             .map(|host| {
-                let mut seen = HashSet::new();
+                // Live copies only, from every source: one row per
+                // identity is already guaranteed by the store.
                 let records = self
-                    .services
-                    .iter()
-                    .flat_map(|s| s.answers.iter())
-                    .filter(|r| matches!(r.rtype, 1 | 28) && anomalies::host_id(&r.name) == host)
-                    .chain(self.pending_addrs.get(&host).into_iter().flatten())
-                    .chain(self.address_denials.withheld(&host))
-                    // Live copies only, before the dedup and from every
-                    // source: a stale copy (an earlier service's, or a
-                    // pending one) must not shadow a live one.
-                    .filter(|r| record_liveness(r) == RecordLiveness::Live)
+                    .records
+                    .host_rows(&host)
+                    .into_iter()
                     .filter(|r| {
-                        seen.insert((
-                            r.rtype,
-                            r.rdata.as_str(),
-                            r.source,
-                            r.iface.as_str(),
-                            r.ifindex,
-                        ))
+                        matches!(r.rtype, 1 | 28) && record_liveness(r) == RecordLiveness::Live
                     })
                     .collect();
                 anomalies::HostAddressView { host, records }
@@ -112,8 +218,8 @@ impl App {
     }
 
     /// Device names for source addresses (#246), from live A/AAAA
-    /// records: service answers, enumeration rows, pending services,
-    /// pending addresses and withheld (NSEC-denied) host addresses. Rebuilt on demand; never cached.
+    /// records: every address lives once per host in the cache (#460).
+    /// Rebuilt on demand; never cached.
     pub fn address_book(&self) -> AddressBook {
         let host_keys = self
             .services
@@ -122,17 +228,7 @@ impl App {
             .filter(|k| !k.is_empty())
             .collect();
         let mut book = AddressBook::new(host_keys);
-        let records = self
-            .services
-            .iter()
-            .flat_map(|s| s.answers.iter())
-            .chain(self.enum_entries.iter().flat_map(|e| e.answers.iter()))
-            .chain(self.pending_instances.iter().flat_map(|p| p.answers.iter()))
-            .chain(self.pending_addrs.values().flatten())
-            // Denied on every service (#245) but still the host's live
-            // addresses: the host header shows them, so naming does too.
-            .chain(self.address_denials.all_withheld());
-        for rec in records {
+        for rec in self.records.host_records() {
             book.add(rec);
         }
         book
@@ -192,52 +288,30 @@ impl App {
         )
     }
 
-    /// Live addresses (A/AAAA rdata) aggregated across all services on the
-    /// host, deduped with IPv4 first. Expired rows are omitted.
+    /// Live addresses (A/AAAA rdata) of one host and the live alternate
+    /// SRV targets of every service selecting it, read once from the
+    /// host's cache rows (#460), deduped with IPv4 first. Expired rows
+    /// are omitted.
     pub fn host_addresses(&self, key: &str) -> Vec<String> {
         let mut seen = HashSet::new();
         let mut v4 = Vec::new();
         let mut v6 = Vec::new();
-        // Every target whose filed rows count here; withheld rows use the
-        // same set.
+        // Every target whose rows count here: the host itself plus the
+        // alternate SRV targets of its services, so addresses published
+        // under a non-selected target still surface on the selected host.
         let mut all_targets: HashSet<String> = HashSet::from([key.to_string()]);
         for s in &self.services {
             if Self::host_key(&s.hostname) != key {
                 continue;
             }
-            // Collect the live SRV targets for this service so addresses
-            // published under an alternate (non-selected) target are still
-            // surfaced on the selected host.
-            let mut targets = vec![key.to_string()];
-            for r in &s.answers {
-                if r.rtype != 33 {
-                    continue;
-                }
-                if r.ttl <= r.received_at.elapsed().as_secs() as u32 {
-                    continue;
-                }
-                let t = r
-                    .rdata
-                    .splitn(4, ' ')
-                    .nth(3)
-                    .unwrap_or("")
-                    .trim()
-                    .trim_end_matches('.')
-                    .to_ascii_lowercase();
-                if !t.is_empty() && !targets.contains(&t) {
-                    targets.push(t);
-                }
-            }
-            all_targets.extend(targets.iter().cloned());
-            for rec in &s.answers {
-                if rec.rtype != 1 && rec.rtype != 28 {
+            all_targets.extend(s.live_host_names().iter().map(|t| t.to_ascii_lowercase()));
+        }
+        for target in &all_targets {
+            for rec in self.records.host_rows(target) {
+                if !matches!(rec.rtype, 1 | 28) {
                     continue;
                 }
                 if rec.ttl <= rec.received_at.elapsed().as_secs() as u32 {
-                    continue;
-                }
-                let owner = rec.name.trim_end_matches('.').to_ascii_lowercase();
-                if !targets.contains(&owner) {
                     continue;
                 }
                 let ip = rec.rdata.trim().to_string();
@@ -255,25 +329,6 @@ impl App {
                 } else {
                     v6.push(ip);
                 }
-            }
-        }
-        // Addresses withheld from every service of this host by an NSEC
-        // denial (#245) are still the host's own addresses.
-        let withheld = all_targets
-            .iter()
-            .flat_map(|target| self.address_denials.withheld(target));
-        for rec in withheld {
-            if rec.ttl <= rec.received_at.elapsed().as_secs() as u32 {
-                continue;
-            }
-            let ip = rec.rdata.trim().to_string();
-            if ip.is_empty() || !seen.insert(ip.clone()) {
-                continue;
-            }
-            if rec.rtype == 1 {
-                v4.push(ip);
-            } else {
-                v6.push(ip);
             }
         }
         v4.sort();
@@ -367,7 +422,7 @@ impl App {
         fn newest(log: &[browse::Event], source: std::net::SocketAddr) -> Option<&browse::Event> {
             log.iter().rev().find(|ev| ev.source == source)
         }
-        for rec in target.all_answers().iter().rev() {
+        for rec in self.detail_all_answers(&target).iter().rev() {
             let valid = newest(&self.raw_events, rec.source);
             let ignored = newest(&self.ignored_events, rec.source);
             if let Some(ev) = match (valid, ignored) {
@@ -457,7 +512,7 @@ impl App {
             // No rows of its own: nothing for the cursor or hex pane.
             DetailTarget::Unattributed => return None,
         }
-        let raws = target.ordered_answers();
+        let raws = self.detail_ordered_answers(&target);
         if self.view_state.detail_selected < raws.len() {
             return Some(DetailEntry::Record(raws[self.view_state.detail_selected]));
         }
@@ -532,7 +587,7 @@ impl App {
             }
         }
 
-        let answers = target.ordered_answers();
+        let answers = self.detail_ordered_answers(target);
         let questions = target.ordered_questions();
         let mut placed = vec![false; own.len()];
         let mut row_findings: Vec<Vec<anomalies::Anomaly>> = vec![Vec::new(); answers.len()];

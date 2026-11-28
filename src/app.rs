@@ -551,7 +551,6 @@ const MAX_CONTINUOUS_INTERVAL: Duration = Duration::from_secs(3600);
 const MANUAL_REFRESH_SPACING: Duration = Duration::from_secs(1);
 /// Local address refresh is unrelated to querying; keep it on its own timer.
 const LOCAL_IPS_REFRESH: Duration = Duration::from_secs(10);
-const PENDING_ADDR_PRUNE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Sentinel querier address marking questions inferred from our own send
 /// path (our own looped-back copies are dropped by the listener, so our
@@ -932,8 +931,10 @@ pub struct App {
     /// being skipped as noise.
     enum_entries: Vec<EnumEntry>,
     pending_instances: Vec<PendingService>,
-    pending_addrs: HashMap<String, Vec<browse::RawRecord>>,
-    next_pending_addr_prune: Instant,
+    /// Every in-scope record as observed, one store per kind (#456):
+    /// A/AAAA and host-owned rows live here once per host (#460), the
+    /// other kinds alongside the service copies until #461/#462.
+    records: cache::RecordCache,
     /// The retained packets: the newest `RETAINED_PACKETS` that mDNS
     /// gives meaning, the analyzer's window and the hex pane's source.
     raw_events: Vec<browse::Event>,
@@ -949,7 +950,8 @@ pub struct App {
     /// Questions rows, never query drivers.
     /// Oldest first, capped at `SIGHTINGS_CAP`.
     sightings: Vec<Sighting>,
-    /// NSEC address denials (#245) and the addresses they withhold.
+    /// NSEC address denials (#245): families kept off a service's view
+    /// of its host's rows; the host's own rows stay untouched.
     address_denials: AddressDenials,
     /// Transient confirmation popup (e.g. state-dump result), shown for
     /// a few seconds and dismissed by any key.
@@ -1033,10 +1035,13 @@ impl ServiceEntry {
         names
     }
 
-    /// Raw answers deduped by name/type/rdata/source (latest wins), sorted by
-    /// type then source for display. Same record announced by different
-    /// responders counts as distinct observations, grouped adjacently.
-    /// Mirrors the replace identity used by `push_record`.
+    /// The service's own rows (PTR, SRV, TXT, instance NSEC), deduped
+    /// by name/type/rdata/source (latest wins), sorted by type then
+    /// source for display. Host-owned rows are not here: they live in
+    /// the cache once per host (#460), and `App::service_answers`
+    /// appends them for the view callers. Only tests read the
+    /// service's own rows in isolation.
+    #[cfg(test)]
     pub fn ordered_answers(&self) -> Vec<&browse::RawRecord> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -1150,14 +1155,6 @@ pub enum DetailTarget<'a> {
 }
 
 impl<'a> DetailTarget<'a> {
-    pub fn ordered_answers(&self) -> Vec<&'a browse::RawRecord> {
-        match self {
-            DetailTarget::Service(s) => s.ordered_answers(),
-            DetailTarget::Enum(e) => e.ordered_answers(),
-            DetailTarget::Unattributed => Vec::new(),
-        }
-    }
-
     pub fn ordered_questions(
         &self,
     ) -> Vec<&'a (String, String, std::net::SocketAddr, Instant, Vec<u8>)> {
@@ -1173,14 +1170,6 @@ impl<'a> DetailTarget<'a> {
             DetailTarget::Service(s) => s.questions.len(),
             DetailTarget::Enum(e) => e.questions.len(),
             DetailTarget::Unattributed => 0,
-        }
-    }
-
-    pub fn all_answers(&self) -> &'a [browse::RawRecord] {
-        match self {
-            DetailTarget::Service(s) => &s.answers,
-            DetailTarget::Enum(e) => &e.answers,
-            DetailTarget::Unattributed => &[],
         }
     }
 
@@ -1368,8 +1357,7 @@ impl App {
                 last_event: None,
             }],
             pending_instances: Vec::new(),
-            pending_addrs: HashMap::new(),
-            next_pending_addr_prune: Instant::now(),
+            records: cache::RecordCache::default(),
             raw_events: Vec::new(),
             ignored_events: Vec::new(),
             sightings: Vec::new(),
@@ -1518,38 +1506,6 @@ impl App {
         TerminalAction::Handled
     }
 
-    fn flush_pending_addrs(&mut self) {
-        let mut services_by_host: HashMap<String, Vec<usize>> = HashMap::new();
-        for (i, svc) in self.services.iter().enumerate() {
-            let mut hosts = HashSet::new();
-            let selected = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
-            if !selected.is_empty() {
-                hosts.insert(selected);
-            }
-            for rec in &svc.answers {
-                if rec.rtype != 33 || rec.ttl <= rec.received_at.elapsed().as_secs() as u32 {
-                    continue;
-                }
-                if let Some(target) = srv_target(&rec.rdata) {
-                    hosts.insert(target.to_ascii_lowercase());
-                }
-            }
-            for host in hosts {
-                services_by_host.entry(host).or_default().push(i);
-            }
-        }
-
-        for (host, services) in services_by_host {
-            if let Some(records) = self.pending_addrs.remove(&host) {
-                for rec in records {
-                    for &i in &services {
-                        self.push_record(i, &rec);
-                    }
-                }
-            }
-        }
-    }
-
     /// Take the listener's reports of our own sent copies, and keep
     /// only those a retained packet could answer: sent at most a second
     /// before the oldest one. With nothing retained yet, a reply may
@@ -1572,20 +1528,12 @@ impl App {
         }
     }
 
-    fn pending_addrs_count(&self) -> usize {
-        self.pending_addrs.values().map(Vec::len).sum()
-    }
-
     fn drain_events(&mut self) {
         let mut batch: Vec<browse::Event> = Vec::new();
         while let Ok(ev) = self.rx.try_recv() {
             self.packet_count += 1;
             batch.push(ev);
         }
-        let target_changed = batch
-            .iter()
-            .filter(|ev| !ev.is_ignored())
-            .any(|ev| ev.answers.iter().any(|rec| rec.rtype == 33 && rec.ttl > 0));
         for ev in &batch {
             self.note_packet_diagnostics(ev);
             let log = if ev.is_ignored() {
@@ -1626,10 +1574,6 @@ impl App {
         }
         for ev in &batch {
             self.ingest_event(ev);
-        }
-
-        if target_changed {
-            self.flush_pending_addrs();
         }
     }
 
@@ -1679,14 +1623,12 @@ impl App {
     fn evict_expired(&mut self) {
         let grace = Duration::from_secs(120);
         let now = Instant::now();
-        if now >= self.next_pending_addr_prune {
-            self.next_pending_addr_prune = now + PENDING_ADDR_PRUNE_INTERVAL;
-            self.pending_addrs.retain(|_, records| {
-                records.retain(|r| r.ttl > 0 && r.ttl > r.received_at.elapsed().as_secs() as u32);
-                !records.is_empty()
-            });
+        // Cache entries go once their last row is `ttl` past its lapse
+        // (stale rows stay readable until then, like services); a host
+        // nothing claims goes the same way, since views never show it.
+        if self.records.expire() {
+            self.touch();
         }
-        self.address_denials.expire_withheld();
         Self::expire_stale_services(&mut self.services);
         let before = self.services.len();
         self.services

@@ -1,7 +1,15 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
+use super::cache::is_instance_owner;
 use super::*;
+
+/// Whether `rec` is held once per host in the cache (#460): an address,
+/// or a host-owned record (HINFO, host NSEC, NS, CNAME) whose owner is
+/// not a service instance. Everything else still files on its service.
+fn is_host_owned(rec: &browse::RawRecord) -> bool {
+    matches!(rec.rtype, 1 | 28) || (matches!(rec.rtype, 2 | 5 | 13 | 47) && !is_instance_owner(rec))
+}
 
 impl App {
     pub(super) fn ingest_event(&mut self, ev: &browse::Event) {
@@ -55,6 +63,11 @@ impl App {
                 self.ingest_sighting(SightingKind::Response, rec);
                 continue;
             }
+            // File every observation with its owner once (#456): host
+            // rows are read out of the cache right away (#460), a
+            // goodbye replacing the row it withdraws; the other kinds
+            // keep their service copies until #461/#462.
+            self.records.insert(rec);
             if rec.ttl == 0 {
                 self.mark_goodbye(rec);
                 self.ingest_goodbye(rec, ev);
@@ -124,59 +137,57 @@ impl App {
             }
             return;
         }
-        // An address still waiting for its service is withdrawn too: the
-        // same (type, rdata, source) identity `handle_addr` updates by,
-        // so a responder only withdraws its own announcement.
-        if matches!(rec.rtype, 1 | 28) {
-            let host = rec.name.trim_end_matches('.').to_ascii_lowercase();
-            if let Some(records) = self.pending_addrs.get_mut(&host) {
-                for pending in records.iter_mut().filter(|p| {
-                    p.rtype == rec.rtype
-                        && p.rdata == rec.rdata
-                        && p.source == rec.source
-                        && p.ifindex == rec.ifindex
-                }) {
-                    *pending = rec.clone();
-                }
+        // The goodbye row itself already replaced its host's copy in
+        // the cache (#460): every claiming service reads the
+        // withdrawal through the host rule. Only the touched services
+        // note the packet; per-service kinds still file the row.
+        let hits = self.goodbye_hits(rec);
+        for i in hits {
+            self.services[i].last_event = Some(ev.clone());
+            if !is_host_owned(rec) {
+                self.push_record(i, rec);
             }
         }
+    }
+
+    /// Services a goodbye touches, by the names it withdraws: the
+    /// record's owner, and for a PTR its target. A service matches by
+    /// full instance name, instance label, selected hostname or a live
+    /// SRV target (alternate hosts count, as for addresses).
+    fn goodbye_hits(&self, rec: &browse::RawRecord) -> Vec<usize> {
         let mut names = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
         if rec.rtype == 12 {
             names.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
         }
-        // One hostname backs many services: file the goodbye on every
-        // match (notably TTL 0 A/AAAA) instead of stopping at the first.
-        let mut hits = Vec::new();
-        for (i, svc) in self.services.iter().enumerate() {
-            let full =
-                crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
-            let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
-            let inst = browse::escape_label(&svc.instance).to_ascii_lowercase();
-            let alternate = svc.answers.iter().any(|r| {
-                if r.rtype != 33 {
-                    return false;
-                }
-                if r.ttl <= r.received_at.elapsed().as_secs() as u32 {
-                    return false;
-                }
-                let target = r
-                    .rdata
-                    .splitn(4, ' ')
-                    .nth(3)
-                    .unwrap_or("")
-                    .trim()
-                    .trim_end_matches('.')
+        self.services
+            .iter()
+            .enumerate()
+            .filter(|(_, svc)| {
+                let full = crate::browse::instance_name(&svc.instance, &svc.service_type)
                     .to_ascii_lowercase();
-                names.contains(&target)
-            });
-            if names.iter().any(|n| *n == full || *n == host || *n == inst) || alternate {
-                hits.push(i);
-            }
-        }
-        for i in hits {
-            self.services[i].last_event = Some(ev.clone());
-            self.push_record(i, rec);
-        }
+                let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
+                let inst = browse::escape_label(&svc.instance).to_ascii_lowercase();
+                let alternate = svc.answers.iter().any(|r| {
+                    if r.rtype != 33 {
+                        return false;
+                    }
+                    if r.ttl <= r.received_at.elapsed().as_secs() as u32 {
+                        return false;
+                    }
+                    let target = r
+                        .rdata
+                        .splitn(4, ' ')
+                        .nth(3)
+                        .unwrap_or("")
+                        .trim()
+                        .trim_end_matches('.')
+                        .to_ascii_lowercase();
+                    names.contains(&target)
+                });
+                names.iter().any(|n| *n == full || *n == host || *n == inst) || alternate
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 
     pub(super) fn ingest_record(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
@@ -505,55 +516,9 @@ impl App {
         }
         self.push_record(idx, rec);
         self.services[idx].last_event = Some(ev.clone());
-        // A service promoted after its host's address arrived would miss
-        // it until the next announcement (several SRVs, one host):
-        // backfill live A/AAAA rows already held by siblings. Cloning is
-        // idempotent (push_record dedups by name/type/rdata/source) and
-        // keeps the original receipt time, so TTL aging stays consistent.
-        let host_key = self.services[idx]
-            .hostname
-            .trim_end_matches('.')
-            .to_ascii_lowercase();
-        if !host_key.is_empty() {
-            let mut backfill = Vec::new();
-            for (si, svc) in self.services.iter().enumerate() {
-                if si == idx {
-                    continue;
-                }
-                if svc.hostname.trim_end_matches('.').to_ascii_lowercase() != host_key {
-                    continue;
-                }
-                for r in &svc.answers {
-                    // Owner check, not just sibling check: a sibling that
-                    // moved SRV targets keeps its old-host rows, and those
-                    // must not leak onto this host. Names compare
-                    // case-insensitively (RFC 6763 §7).
-                    if (r.rtype == 1 || r.rtype == 28)
-                        && r.name.trim_end_matches('.').to_ascii_lowercase() == host_key
-                        && r.ttl > r.received_at.elapsed().as_secs() as u32
-                    {
-                        backfill.push(r.clone());
-                    }
-                }
-            }
-            // Addresses withheld from every other service (all deny them)
-            // are still live addresses of this host.
-            let withheld: Vec<browse::RawRecord> = self
-                .address_denials
-                .withheld(&host_key)
-                .filter(|r| r.ttl > r.received_at.elapsed().as_secs() as u32)
-                .cloned()
-                .collect();
-            for r in backfill.iter().chain(&withheld) {
-                self.push_record(idx, r);
-            }
-            // A cached copy filed on a sibling is not a network update: the
-            // host keeps its own copy (the sibling may go away while the
-            // others still deny the family).
-            for r in &withheld {
-                self.address_denials.withhold(r);
-            }
-        }
+        // No backfill: the host's A/AAAA rows are held once in the
+        // cache (#460), so a service promoted after they arrived reads
+        // them through the host rule like every sibling.
 
         // merge any cached data from pending_instances, routing each
         // record through push_record so live PTRs reactivate a returned
@@ -662,12 +627,13 @@ impl App {
         }
     }
 
+    /// File an address with its host, once (#460): the cache holds the
+    /// observation per source and link, and every service on the host
+    /// shows it through the host rule — the selected hostname or any
+    /// live SRV target, as the hit scan that decides which services the
+    /// packet touched.
     pub(super) fn handle_addr(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
         let host = rec.name.trim_end_matches('.').to_ascii_lowercase();
-        // One hostname backs many services (several SRVs, one host):
-        // file on every match, not just the first. A service may also be
-        // reachable under alternate SRV targets, so route addresses for any
-        // live target of the service, not only the selected hostname.
         let mut hits = Vec::new();
         for (i, svc) in self.services.iter().enumerate() {
             let selected = svc.hostname.trim_end_matches('.').to_ascii_lowercase() == host;
@@ -680,30 +646,46 @@ impl App {
                 hits.push(i);
             }
         }
-        if hits.is_empty() {
-            let records = self.pending_addrs.entry(host).or_default();
-            if let Some(pending) = records.iter_mut().find(|pending| {
-                pending.rtype == rec.rtype
-                    && pending.rdata == rec.rdata
-                    && pending.source == rec.source
-                    && pending.ifindex == rec.ifindex
-            }) {
-                *pending = rec.clone();
-            } else {
-                records.push(rec.clone());
-            }
+        for i in &hits {
+            self.services[*i].last_event = Some(ev.clone());
+        }
+        if rec.ttl == 0 {
             return;
         }
-        for i in hits {
-            self.services[i].last_event = Some(ev.clone());
-            self.push_record(i, rec);
+        // The filing gate of old, once per record instead of per copy:
+        // schedule side effects only when some claiming service would
+        // have filed it, i.e. does not deny the family (#245).
+        let files_on = hits.iter().any(|&i| {
+            let key = service_key(&self.services[i].instance, &self.services[i].service_type);
+            !self.address_denials.denies(&key, rec)
+        });
+        if !files_on {
+            return;
         }
+        // Fresh answer resets the RFC 6762 §5.2 requery schedule, but only
+        // if no row for this key is still inside its 80%-TTL window —
+        // read off the host's own rows, the one copy there is.
+        let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
+        let still_expiring = self.records.host_rows(&host).into_iter().any(|r| {
+            if r.ttl == 0 || r.rtype != rec.rtype {
+                return false;
+            }
+            let elapsed = r.received_at.elapsed().as_secs() as u32;
+            r.name.trim_end_matches('.') == key.0.as_str()
+                && elapsed <= r.ttl
+                && in_refresh_window(elapsed, r.ttl)
+        });
+        if !still_expiring {
+            self.scheduler.refresh_answered(&key);
+        }
+        self.dampen_if_unique(rec);
     }
 
     /// In-scope records other than PTR/SRV/TXT/A/AAAA (NS, CNAME,
-    /// HINFO, NSEC). One hostname backs many services: a host-owned
-    /// record (e.g. HINFO) files on every service of that host, like
-    /// addresses, not just the first.
+    /// HINFO, NSEC). An instance-owned row (e.g. an instance NSEC)
+    /// files on its service and pending instance as before; a
+    /// host-owned one is held by the cache once per host (#460), shown
+    /// by every service on it through the host rule.
     pub(super) fn handle_other(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
         let name = rec.name.trim_end_matches('.').to_ascii_lowercase();
         let hits: Vec<usize> = self
@@ -721,28 +703,52 @@ impl App {
             })
             .map(|(i, _)| i)
             .collect();
-        for i in hits {
-            self.services[i].last_event = Some(ev.clone());
-            self.push_record(i, rec);
+        for i in &hits {
+            self.services[*i].last_event = Some(ev.clone());
         }
-        // An instance NSEC before the SRV: keep it on the pending
-        // instance, which hands its rows over on promotion.
-        if rec.rtype == 47 {
-            for p in &mut self.pending_instances {
-                let full =
-                    crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
-                if full != name {
-                    continue;
-                }
-                p.answers.retain(|r| {
-                    !(r.rtype == rec.rtype
-                        && r.name.eq_ignore_ascii_case(&rec.name)
-                        && r.source == rec.source
-                        && r.ifindex == rec.ifindex)
-                });
-                p.answers.push(rec.clone());
-                p.last_seen = Instant::now();
+        if !is_host_owned(rec) {
+            for i in hits {
+                self.push_record(i, rec);
             }
+            // An instance NSEC before the SRV: keep it on the pending
+            // instance, which hands its rows over on promotion.
+            if rec.rtype == 47 {
+                for p in &mut self.pending_instances {
+                    let full = crate::browse::instance_name(&p.instance, &p.service_type)
+                        .to_ascii_lowercase();
+                    if full != name {
+                        continue;
+                    }
+                    p.answers.retain(|r| {
+                        !(r.rtype == rec.rtype
+                            && r.name.eq_ignore_ascii_case(&rec.name)
+                            && r.source == rec.source
+                            && r.ifindex == rec.ifindex)
+                    });
+                    p.answers.push(rec.clone());
+                    p.last_seen = Instant::now();
+                }
+            }
+            return;
+        }
+        // Held once per host already: only the filing side effects of
+        // the old per-service copies remain, once (they are per record
+        // key, not per service). A host-owned row is never NSEC-denied.
+        if rec.ttl > 0 && !hits.is_empty() {
+            let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
+            let still_expiring = self.records.host_rows(&name).into_iter().any(|r| {
+                if r.ttl == 0 || r.rtype != rec.rtype {
+                    return false;
+                }
+                let elapsed = r.received_at.elapsed().as_secs() as u32;
+                r.name.trim_end_matches('.') == key.0.as_str()
+                    && elapsed <= r.ttl
+                    && in_refresh_window(elapsed, r.ttl)
+            });
+            if !still_expiring {
+                self.scheduler.refresh_answered(&key);
+            }
+            self.dampen_if_unique(rec);
         }
     }
 
@@ -795,23 +801,11 @@ impl App {
         self.services.len() - 1
     }
 
+    /// File a per-service-kind row (PTR, SRV, TXT, instance NSEC and
+    /// other instance-owned records) on its service; addresses and
+    /// host-owned records live in the cache instead (#460), so they
+    /// never pass through here.
     pub(super) fn push_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
-        // A denied address type stays off this service (#245); the host
-        // header still lists it.
-        let key = service_key(
-            &self.services[svc_idx].instance,
-            &self.services[svc_idx].service_type,
-        );
-        if self.address_denials.denies(&key, rec) {
-            self.address_denials.withhold(rec);
-            return;
-        }
-        // Filed normally: the service row is now the record's truth, so a
-        // withheld copy (from before a denial lifted) must not outlive a
-        // later goodbye or rdata change.
-        if matches!(rec.rtype, 1 | 28) {
-            self.address_denials.forget_withheld(rec);
-        }
         let s = &mut self.services[svc_idx];
         // Host addresses are not signs of service life: filing one on an
         // already-withdrawn service must not extend its grace deadline.

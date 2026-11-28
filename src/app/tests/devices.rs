@@ -103,15 +103,22 @@ fn expiry_and_goodbye_remove_the_name() {
                 ),
             );
         } else {
-            // The repeater's A record waits in the pending addresses
-            // (no service points at it); let its TTL elapse.
-            for rec in app.pending_addrs.values_mut().flatten() {
-                if rec.rtype == 1 {
-                    rec.received_at = Instant::now()
-                        .checked_sub(Duration::from_secs(500))
-                        .unwrap_or_else(Instant::now);
-                }
-            }
+            // The repeater's A record is held by its host (no service
+            // points at it); let its TTL elapse.
+            let mut aged = from(
+                raw_record(
+                    "FritzBoxRepeater.fritz.box.",
+                    1,
+                    "A",
+                    "192.168.178.109",
+                    120,
+                ),
+                REPEATER,
+            );
+            aged.received_at = Instant::now()
+                .checked_sub(Duration::from_secs(500))
+                .unwrap_or_else(Instant::now);
+            ingest(&mut app, &aged);
         }
         select_instance(&mut app, "Fritzel");
         let line = finding_line(&app, REPEATER);

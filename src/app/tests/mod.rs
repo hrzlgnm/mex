@@ -173,7 +173,7 @@ fn service_with_txt(app: &mut App, rdata: &str) {
     assert!(app.selected_service().is_some());
     let idx = {
         let svc = app.display_service().expect("service displayed");
-        svc.ordered_answers()
+        app.service_answers(svc)
             .iter()
             .position(|r| r.rtype == 16)
             .expect("TXT record merged into service")
@@ -183,7 +183,7 @@ fn service_with_txt(app: &mut App, rdata: &str) {
     app.view_state.detail_selected = idx;
     app.detail_anchor = app
         .display_detail()
-        .and_then(|d| App::identity_at_detail(&d, idx));
+        .and_then(|d| app.identity_at_detail(&d, idx));
 }
 
 /// Left-button mouse event builders shared by the resize tests:
@@ -477,11 +477,25 @@ fn service_of<'a>(app: &'a App, instance: &str) -> &'a ServiceEntry {
         .unwrap_or_else(|| panic!("no service {instance}"))
 }
 
-/// Row types of a service's live rows: not a goodbye and not past TTL.
-fn live_rows(app: &App, instance: &str) -> Vec<u16> {
-    service_of(app, instance)
-        .answers
+/// Mutable `service_of`, for fixtures aging a service's own rows.
+fn service_of_mut<'a>(app: &'a mut App, instance: &str) -> &'a mut ServiceEntry {
+    let full = instance.trim_end_matches('.');
+    let key = full.to_lowercase();
+    let idx = app
+        .services
         .iter()
+        .position(|s| service_key(&s.instance, &s.service_type) == key)
+        .or_else(|| app.services.iter().position(|s| s.instance == full))
+        .unwrap_or_else(|| panic!("no service {instance}"));
+    &mut app.services[idx]
+}
+
+/// Row types of a service's live rows: not a goodbye and not past TTL.
+/// Read through the service's view (#460): its own rows plus its
+/// hosts', as the panes show them.
+fn live_rows(app: &App, instance: &str) -> Vec<u16> {
+    app.service_answers(service_of(app, instance))
+        .into_iter()
         .filter(|r| record_liveness(r) == RecordLiveness::Live)
         .map(|r| r.rtype)
         .collect()
@@ -489,9 +503,8 @@ fn live_rows(app: &App, instance: &str) -> Vec<u16> {
 
 /// Row types of every row of a service, goodbye (TTL 0) rows included.
 fn all_rows(app: &App, instance: &str) -> Vec<u16> {
-    service_of(app, instance)
-        .answers
-        .iter()
+    app.service_answers(service_of(app, instance))
+        .into_iter()
         .map(|r| r.rtype)
         .collect()
 }

@@ -53,25 +53,15 @@ impl AddressDenial {
     fn covers(&self, service: &str, rtype: u16, host: &str) -> bool {
         self.service == service && self.applies_to(rtype, host) && self.is_live()
     }
-
-    /// Lowercased service name (`service_key`) this denial keeps rows off.
-    pub(super) fn service(&self) -> &str {
-        &self.service
-    }
 }
 
-/// NSEC address denials (#245) and the addresses they withhold.
-///
-/// Owns which services a responder said have no A or AAAA, and the
-/// address rows kept off every service of their host because of that.
-/// `App` decides what to do with the rows of a newly denied service;
-/// this type only tracks the denials and the withheld copies.
+/// NSEC address denials (#245): which services a responder said have
+/// no A or AAAA. A denied family is filtered from the service's view of
+/// its host's rows (`App::service_answers`); the host header still
+/// lists the address, straight from the host's own cache rows.
 #[derive(Debug, Default)]
 pub(super) struct AddressDenials {
     denials: Vec<AddressDenial>,
-    /// Address records withheld from every service of their host by a
-    /// denial, by lowercased host: the Hosts header still lists them.
-    withheld: HashMap<String, Vec<browse::RawRecord>>,
 }
 
 /// What [`AddressDenials::ingest`] changed.
@@ -79,9 +69,6 @@ pub(super) struct AddressDenials {
 pub(super) struct DenialUpdate {
     /// Any denial was added, refreshed or lifted.
     pub(super) changed: bool,
-    /// Live denials recorded by this packet, in order: their service's
-    /// matching address rows must come off it.
-    pub(super) applied: Vec<AddressDenial>,
 }
 
 impl AddressDenials {
@@ -186,8 +173,7 @@ impl AddressDenials {
         self.denials.len() != before
     }
 
-    /// Record (or refresh) one denial. A live one is reported in
-    /// `update.applied` so its service's rows can be taken off.
+    /// Record (or refresh) one denial.
     fn apply(&mut self, denial: AddressDenial, update: &mut DenialUpdate) {
         update.changed |= self.lift(&denial);
         // An NSEC already past its TTL denies nothing: never take live
@@ -202,7 +188,6 @@ impl AddressDenials {
             denial.form.as_str(),
             denial.source
         );
-        update.applied.push(denial.clone());
         self.denials.push(denial);
         update.changed = true;
     }
@@ -252,81 +237,15 @@ impl AddressDenials {
         self.denials
             .retain(|d| d.is_live() && owners.contains(&d.service));
     }
-
-    /// Keep an address no service may show, so its host header still
-    /// lists it (deduplicated like rows: type, address, source).
-    pub(super) fn withhold(&mut self, rec: &browse::RawRecord) {
-        let host = rec.name.trim_end_matches('.').to_ascii_lowercase();
-        let rows = self.withheld.entry(host).or_default();
-        rows.retain(|r| !same_address_row(r, rec));
-        if rec.ttl > 0 {
-            rows.push(rec.clone());
-        }
-    }
-
-    /// Drop a withheld copy of `rec` (same type, address, source).
-    pub(super) fn forget_withheld(&mut self, rec: &browse::RawRecord) {
-        let host = rec.name.trim_end_matches('.').to_ascii_lowercase();
-        if let Some(rows) = self.withheld.get_mut(&host) {
-            rows.retain(|r| !same_address_row(r, rec));
-            if rows.is_empty() {
-                self.withheld.remove(&host);
-            }
-        }
-    }
-
-    /// Withheld addresses of one host (lowercased).
-    pub(super) fn withheld(&self, host: &str) -> impl Iterator<Item = &browse::RawRecord> {
-        self.withheld.get(host).into_iter().flatten()
-    }
-
-    /// Every withheld address, of every host.
-    pub(super) fn all_withheld(&self) -> impl Iterator<Item = &browse::RawRecord> {
-        self.withheld.values().flatten()
-    }
-
-    /// Withheld addresses live for their TTL.
-    pub(super) fn expire_withheld(&mut self) {
-        self.withheld.retain(|_, rows| {
-            rows.retain(|r| r.ttl > 0 && r.received_at.elapsed().as_secs() <= u64::from(r.ttl));
-            !rows.is_empty()
-        });
-    }
-}
-
-/// Same withheld row: type, address, source and ingress link.
-fn same_address_row(a: &browse::RawRecord, b: &browse::RawRecord) -> bool {
-    a.rtype == b.rtype && a.rdata == b.rdata && a.source == b.source && a.ifindex == b.ifindex
 }
 
 impl App {
-    /// Feed a response's NSEC records to the denials, then take each
-    /// newly denied address type off its service (the rows stay as
-    /// withheld addresses of their host).
+    /// Feed a response's NSEC records to the denials (#245). Nothing
+    /// is taken off any service: the rows stay in the host store and
+    /// the view filter applies the denial from now on.
     pub(super) fn ingest_address_denials(&mut self, ev: &browse::Event) {
         let instances = self.live_service_keys();
         let update = self.address_denials.ingest(ev, instances);
-        for denial in &update.applied {
-            let Some(svc) = self
-                .services
-                .iter_mut()
-                .find(|s| service_key(&s.instance, &s.service_type) == denial.service())
-            else {
-                continue;
-            };
-            let mut withheld = Vec::new();
-            svc.answers.retain(|r| {
-                let owner = r.name.trim_end_matches('.').to_ascii_lowercase();
-                let denied = denial.applies_to(r.rtype, &owner);
-                if denied {
-                    withheld.push(r.clone());
-                }
-                !denied
-            });
-            for rec in withheld {
-                self.address_denials.withhold(&rec);
-            }
-        }
         if update.changed {
             self.touch();
         }

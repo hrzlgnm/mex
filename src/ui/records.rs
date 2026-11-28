@@ -72,8 +72,8 @@ pub(super) fn draw_records_tab(
             .map(|src| named(src.to_string(), book.resolve_label(src)).len()),
         _ => None,
     });
-    let src_w = target
-        .all_answers()
+    let src_w = app
+        .detail_all_answers(&target)
         .iter()
         .map(|r| record_source_label(r, &book, &own).len())
         .chain(finding_sources)
@@ -108,8 +108,8 @@ pub(super) fn draw_records_tab(
     // Each row's owning record by identity, so a click resolves the
     // record drawn there even if the list reorders first (#413).
     // One identity per record, which its child rows share by index.
-    let keys = target
-        .ordered_answers()
+    let keys = app
+        .detail_ordered_answers(&target)
         .into_iter()
         .map(crate::app::DetailCursorKey::record)
         .collect();
@@ -333,7 +333,7 @@ pub(super) fn detail_table_rows<'a>(
     // places finding child rows (always shown) before TXT pair children
     // (`Enter` folds those); the cursor skips every child row.
     // raw_positions maps each raw record to its table row.
-    let answers = target.ordered_answers();
+    let answers = app.detail_ordered_answers(target);
     let identity_count = crate::anomalies::identity_counts(layout.iter().filter_map(|l| match l {
         AnswerLine::Finding { anomaly, .. } => Some(&**anomaly),
         _ => None,

@@ -135,15 +135,12 @@ fn goodbye_or_expiry_of_the_repeater_ends_the_conflict() {
     }
     assert!(conflicts(&app).is_empty(), "goodbye ends it");
     let mut app = disagreeing_mesh();
-    let repeater: SocketAddr = REPEATER.parse().unwrap();
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.source == repeater && rec.rtype == 28 {
-                rec.received_at = Instant::now()
-                    .checked_sub(Duration::from_secs(500))
-                    .unwrap_or_else(Instant::now);
-            }
-        }
+    for addr in [REP_ULA, REP_GUA] {
+        let mut aged = aaaa("fritz.box.", addr, REPEATER);
+        aged.received_at = Instant::now()
+            .checked_sub(Duration::from_secs(500))
+            .unwrap_or_else(Instant::now);
+        ingest(&mut app, &aged);
     }
     assert!(conflicts(&app).is_empty(), "expiry ends it");
 }
@@ -266,13 +263,8 @@ fn dump_lists_responders_once_with_public_addresses_masked() {
 #[test]
 fn conflict_leaves_address_rows_unchanged() {
     let app = disagreeing_mesh();
-    let svc = app
-        .services
-        .iter()
-        .find(|s| s.instance == "Fritzel")
-        .unwrap();
-    let aaaa_rows = svc
-        .ordered_answers()
+    let aaaa_rows = app
+        .service_answers(service_of(&app, "Fritzel"))
         .iter()
         .filter(|r| r.rtype == 28)
         .count();
@@ -343,7 +335,7 @@ fn unnamed_links_stay_apart_by_index() {
 }
 
 #[test]
-fn stale_copy_on_an_earlier_service_does_not_hide_a_live_one() {
+fn a_shared_address_lives_once_not_per_service() {
     let mut app = disagreeing_mesh();
     // A second service on the host, filed after Fritzel.
     ingest(
@@ -370,34 +362,34 @@ fn stale_copy_on_an_earlier_service_does_not_hide_a_live_one() {
     ingest(&mut app, &from(srv, BOX_V4));
     app.evict_expired();
     let repeater: SocketAddr = REPEATER.parse().unwrap();
-    let first = app
-        .services
-        .iter()
-        .position(|s| {
-            s.answers
+    // The host holds its rows once (#460); both services show them.
+    for instance in ["Fritzel", "Fritzel._tr064._tcp.local"] {
+        assert!(
+            app.service_answers(service_of(&app, instance))
                 .iter()
-                .any(|r| r.rtype == 28 && r.source == repeater)
-        })
-        .unwrap();
-    let later = app
-        .services
-        .iter()
-        .rposition(|s| {
-            s.answers
-                .iter()
-                .any(|r| r.rtype == 28 && r.source == repeater)
-        })
-        .unwrap();
-    assert_ne!(first, later, "both services hold a copy");
-    // The earlier service's copies go stale; the later one's stay live.
-    for rec in &mut app.services[first].answers {
-        if rec.rtype == 28 && rec.source == repeater {
-            rec.received_at = Instant::now()
-                .checked_sub(Duration::from_secs(500))
-                .unwrap_or_else(Instant::now);
-        }
+                .any(|r| r.rtype == 28 && r.source == repeater),
+            "{instance} shows the host's rows"
+        );
     }
-    assert_eq!(conflicts(&app).len(), 1, "the live copy still counts");
+    assert_eq!(
+        app.records
+            .host_rows("fritz.box")
+            .iter()
+            .filter(|r| r.rtype == 28 && r.source == repeater)
+            .count(),
+        2,
+        "the repeater's two rows live once, not once per service"
+    );
+    // One row, one liveness: aged past its TTL it is stale for every
+    // service at once, and the conflict ends everywhere.
+    for addr in [REP_ULA, REP_GUA] {
+        let mut aged = aaaa("fritz.box.", addr, REPEATER);
+        aged.received_at = Instant::now()
+            .checked_sub(Duration::from_secs(500))
+            .unwrap_or_else(Instant::now);
+        ingest(&mut app, &aged);
+    }
+    assert!(conflicts(&app).is_empty(), "expiry ends it for both");
 }
 
 const BOX_GUA: &str = "2003:a:b:c:7eff:4dff:fe15:7f88";

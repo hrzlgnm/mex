@@ -51,13 +51,13 @@ fn txt_after_srv_lands_on_live_service() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    assert!(app.services[0]
-        .ordered_answers()
+    assert!(app
+        .service_answers(&app.services[0])
         .iter()
         .all(|r| r.rtype != 16));
     ingest(&mut app, &txt_record("a=1; b=2"));
-    assert!(app.services[0]
-        .ordered_answers()
+    assert!(app
+        .service_answers(&app.services[0])
         .iter()
         .any(|r| r.rtype == 16));
 }
@@ -81,8 +81,8 @@ fn subtype_after_srv_merges_into_live_service() {
         ),
     );
     assert_eq!(app.services[0].subtypes, vec![b"_printer".to_vec()]);
-    assert!(app.services[0]
-        .ordered_answers()
+    assert!(app
+        .service_answers(&app.services[0])
         .iter()
         .any(|r| r.rtype == 12 && r.name == "_printer._sub._http._tcp.local."));
     // No stranded pending entry for the confirmed instance.
@@ -360,7 +360,7 @@ fn shared_hostname_a_record_reaches_every_service() {
 }
 
 #[test]
-fn late_joiner_backfills_shared_hostname_a_record() {
+fn late_joiner_shows_the_hosts_live_addresses_without_a_backfill() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
@@ -380,8 +380,8 @@ fn late_joiner_backfills_shared_hostname_a_record() {
             120,
         ),
     );
-    // Address lands while only One is confirmed: it must still reach
-    // Two once its SRV promotes it.
+    // Address lands while only One is confirmed: Two reads it through
+    // the host rule once its SRV claims the host — no backfill (#460).
     ingest(
         &mut app,
         &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
@@ -402,6 +402,50 @@ fn late_joiner_backfills_shared_hostname_a_record() {
 }
 
 #[test]
+fn a_host_with_n_services_holds_each_address_once() {
+    let mut app = App::new().unwrap();
+    for (instance, port) in [("One", 80), ("Two", 8080), ("Three", 81)] {
+        ingest(
+            &mut app,
+            &raw_record(
+                "_http._tcp.local.",
+                12,
+                "PTR",
+                &format!("{instance}._http._tcp.local."),
+                120,
+            ),
+        );
+        ingest(
+            &mut app,
+            &raw_record(
+                &format!("{instance}._http._tcp.local."),
+                33,
+                "SRV",
+                &format!("0 0 {port} shared.local."),
+                120,
+            ),
+        );
+    }
+    ingest(
+        &mut app,
+        &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
+    );
+    ingest(
+        &mut app,
+        &raw_record("shared.local.", 28, "AAAA", "fe80::1", 120),
+    );
+    // Held once, however many services live on the host (#460): one
+    // observation per identity in the host's store, and every
+    // service shows both through the host rule.
+    let rows = app.records.host_rows("shared.local");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for instance in ["One", "Two", "Three"] {
+        let rtypes = live_rows(&app, instance);
+        assert!(rtypes.contains(&1) && rtypes.contains(&28), "{instance}");
+    }
+}
+
+#[test]
 fn shared_hostname_a_goodbye_reaches_every_service() {
     let mut app = two_on_shared_host_app();
     ingest(
@@ -416,28 +460,26 @@ fn shared_hostname_a_goodbye_reaches_every_service() {
     // Both services keep the row as an expired goodbye; neither keeps
     // a live address, and both stay browsable (A never deactivates).
     for instance in ["One", "Two"] {
-        let svc = app
-            .services
-            .iter()
-            .find(|s| s.instance == instance)
-            .expect("service present");
         assert!(
-            svc.answers
+            app.service_answers(service_of(&app, instance))
                 .iter()
                 .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10" && r.ttl == 0),
             "goodbye row missing on {instance}"
         );
         assert!(!has_live_a(&app, instance), "live A stranded on {instance}");
-        assert!(svc.is_active, "{instance} deactivated by an A goodbye");
+        assert!(
+            service_of(&app, instance).is_active,
+            "{instance} deactivated by an A goodbye"
+        );
     }
 }
 
 #[test]
-fn pending_address_flush_reaches_every_service() {
+fn address_before_any_srv_shows_on_the_service_once_one_does() {
     let mut app = App::new().unwrap();
-    // Address arrives before either SRV: no hostname matches, so it
-    // parks in pending_addrs. The ingest helper never flushes, which
-    // is exactly what this exercises.
+    // Addresses arrive before either SRV: no service claims their host
+    // yet, so they wait in the per-host store — no separate pending
+    // home, no flush to remember (#460).
     ingest(
         &mut app,
         &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
@@ -447,7 +489,6 @@ fn pending_address_flush_reaches_every_service() {
         &raw_record("shared.local.", 1, "A", "192.168.1.11", 120),
     );
     assert!(app.services.is_empty());
-    assert_eq!(app.pending_addrs_count(), 2);
     ingest(
         &mut app,
         &raw_record("_http._tcp.local.", 12, "PTR", "One._http._tcp.local.", 120),
@@ -466,6 +507,9 @@ fn pending_address_flush_reaches_every_service() {
             120,
         ),
     );
+    // The first SRV already claims the host: its service reads both
+    // addresses through the host rule, with no backfill either.
+    assert!(has_live_a(&app, "One"));
     ingest(
         &mut app,
         &raw_record(
@@ -476,65 +520,20 @@ fn pending_address_flush_reaches_every_service() {
             120,
         ),
     );
-    // Backfill finds no sibling rows (nothing flushed yet), so the
-    // parked address is still pending until the drain-time flush.
-    app.flush_pending_addrs();
-    assert!(app.pending_addrs.is_empty());
     for instance in ["One", "Two"] {
-        let service = app
-            .services
-            .iter()
-            .find(|service| service.instance == instance)
-            .unwrap();
-        assert_eq!(
-            service.answers.iter().filter(|r| r.rtype == 1).count(),
-            2,
-            "pending A records missing on {instance}"
+        assert!(
+            app.service_answers(service_of(&app, instance))
+                .iter()
+                .filter(|r| r.rtype == 1)
+                .count()
+                == 2,
+            "host A records missing on {instance}"
         );
     }
 }
 
 #[test]
-fn unrelated_packet_batch_does_not_flush_pending_addresses() {
-    let mut app = App::new_with(true, None).unwrap();
-    let (tx, rx) = mpsc::channel();
-    app.rx = rx;
-
-    tx.send(event_for(&raw_record(
-        "test.local.",
-        1,
-        "A",
-        "192.168.1.10",
-        120,
-    )))
-    .unwrap();
-    app.drain_events();
-    assert_eq!(app.pending_addrs_count(), 1);
-
-    ingest(&mut app, &ptr_record(120));
-    ingest(&mut app, &srv_record(120));
-
-    tx.send(event_for(&raw_record(
-        "unrelated.local.",
-        1,
-        "A",
-        "192.168.1.11",
-        120,
-    )))
-    .unwrap();
-    app.drain_events();
-
-    assert!(app.pending_addrs.contains_key("test.local"));
-
-    tx.send(event_for(&srv_record(120))).unwrap();
-    app.drain_events();
-
-    assert!(!app.pending_addrs.contains_key("test.local"));
-    assert!(has_live_a(&app, "Test"));
-}
-
-#[test]
-fn pending_address_flush_includes_live_alternate_srv_targets() {
+fn alternate_srv_target_address_reaches_the_service() {
     let mut app = App::new_with(true, None).unwrap();
     ingest(
         &mut app,
@@ -560,22 +559,20 @@ fn pending_address_flush_includes_live_alternate_srv_targets() {
             120,
         ),
     );
-    app.pending_addrs.insert(
-        "host-a.local".to_string(),
-        vec![raw_record("host-a.local.", 1, "A", "192.168.1.10", 120)],
+    ingest(
+        &mut app,
+        &raw_record("host-a.local.", 1, "A", "192.168.1.10", 120),
     );
-    app.flush_pending_addrs();
 
-    assert!(app.pending_addrs.is_empty());
     assert_eq!(app.services[0].hostname, "host-b.local.");
-    assert!(app.services[0]
-        .answers
+    assert!(app
+        .service_answers(&app.services[0])
         .iter()
         .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10"));
 }
 
 #[test]
-fn backfill_ignores_sibling_rows_from_old_hostname() {
+fn old_host_rows_do_not_leak_onto_sibling_services() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
@@ -593,7 +590,8 @@ fn backfill_ignores_sibling_rows_from_old_hostname() {
         &mut app,
         &raw_record("old.local.", 1, "A", "192.168.0.5", 120),
     );
-    // One moves to the shared host; its old-host rows stay put.
+    // One moves to the shared host: the old host's row stays with the
+    // old host in the store, claimed by nobody on the new one.
     ingest(
         &mut app,
         &raw_record(
@@ -615,24 +613,36 @@ fn backfill_ignores_sibling_rows_from_old_hostname() {
             120,
         ),
     );
-    let two = app
-        .services
-        .iter()
-        .find(|s| s.instance == "Two")
-        .expect("Two present");
+    // Two never claims the old host: no leak.
     assert!(
-        two.answers.iter().all(|r| r.rtype != 1 && r.rtype != 28),
+        !app.service_answers(service_of(&app, "Two"))
+            .iter()
+            .any(|r| r.rdata == "192.168.0.5"),
         "old-host address leaked onto Two"
     );
-    let one = app
-        .services
+    // One still shows the old host's row while its old SRV keeps the
+    // host claimed (#453: the live-SRV rule, now the one place).
+    assert!(app
+        .service_answers(service_of(&app, "One"))
         .iter()
-        .find(|s| s.instance == "One")
-        .expect("One present");
-    assert!(one
-        .answers
+        .any(|r| r.rdata == "192.168.0.5"));
+    for rec in &mut service_of_mut(&mut app, "One").answers {
+        if rec.rtype == 33 && rec.rdata.ends_with("old.local.") {
+            rec.received_at = Instant::now() - Duration::from_secs(121);
+        }
+    }
+    assert!(
+        !app.service_answers(service_of(&app, "One"))
+            .iter()
+            .any(|r| r.rdata == "192.168.0.5"),
+        "the lapsed SRV takes the old host's rows with it"
+    );
+    // The old host still holds its own row, for whoever returns to it.
+    assert!(app
+        .records
+        .host_rows("old.local")
         .iter()
-        .any(|r| r.rtype == 1 && r.rdata == "192.168.0.5"));
+        .any(|r| r.rdata == "192.168.0.5"));
 }
 
 #[test]
@@ -699,8 +709,8 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
         &mut app,
         &raw_record("host-a.local.", 1, "A", "192.168.1.10", 120),
     );
-    assert!(app.services[0]
-        .answers
+    assert!(app
+        .service_answers(&app.services[0])
         .iter()
         .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10"));
     assert!(app
@@ -722,11 +732,9 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
     assert!(app
         .host_addresses("host-b.local")
         .contains(&"192.168.1.10".to_string()));
-    for rec in &mut app.services[0].answers {
-        if rec.rtype == 1 && rec.rdata == "192.168.1.10" {
-            rec.received_at = Instant::now() - Duration::from_secs(121);
-        }
-    }
+    let mut aged = raw_record("host-a.local.", 1, "A", "192.168.1.10", 120);
+    aged.received_at = Instant::now() - Duration::from_secs(121);
+    ingest(&mut app, &aged);
     assert!(!app
         .host_addresses("host-b.local")
         .contains(&"192.168.1.10".to_string()));
@@ -756,21 +764,26 @@ fn stale_alternate_target_does_not_route_addr_goodbye() {
             120,
         ),
     );
-    app.services[0].answers.push(raw_record(
+    // A different responder withdraws only the alternate target's SRV.
+    let mut bye_srv = raw_record(
         "Svc._http._tcp.local.",
         33,
         "SRV",
         "0 0 80 host-a.local.",
         0,
-    ));
+    );
+    bye_srv.source = remote_source();
+    ingest(&mut app, &bye_srv);
     ingest(
         &mut app,
         &raw_record("host-a.local.", 1, "A", "192.168.1.10", 0),
     );
-    assert!(!app.services[0]
-        .answers
-        .iter()
-        .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10"));
+    assert!(
+        !app.service_answers(&app.services[0])
+            .iter()
+            .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10"),
+        "the goodbye A of a dead alternate target is no row here"
+    );
     assert!(!app
         .host_addresses("host-b.local")
         .contains(&"192.168.1.10".to_string()));
@@ -806,29 +819,24 @@ fn addr_on_withdrawn_service_keeps_grace_deadline() {
         &mut app,
         &raw_record("shared.local.", 1, "A", "192.168.1.11", 120),
     );
-    let one = app
-        .services
-        .iter()
-        .find(|s| s.instance == "One")
-        .expect("One present");
-    assert!(one
-        .answers
+    assert!(app
+        .service_answers(service_of(&app, "One"))
         .iter()
         .any(|r| r.rtype == 1 && r.rdata == "192.168.1.11"));
     // ...without extending the grace deadline; the sibling is unaffected.
-    assert_eq!(one.last_seen, deadline);
+    assert_eq!(service_of(&app, "One").last_seen, deadline);
     assert!(has_live_a(&app, "Two"));
 }
 
 #[test]
-fn pending_addrs_count_as_live_answers() {
+fn unmatched_addresses_count_as_live_answers() {
     let mut app = App::new().unwrap();
-    // An A record arrives before any SRV names the host: parked in
-    // pending_addrs, still a live answer for the interest.
+    // An A record arrives before any SRV names the host: held by the
+    // host store, still a live answer for the interest.
     let mut rec = raw_record("lonely.local.", 1, "A", "192.168.1.9", 120);
     rec.source = remote_source();
     ingest(&mut app, &rec);
-    assert_eq!(app.pending_addrs_count(), 1);
+    assert_eq!(app.records.host_rows("lonely.local").len(), 1);
     let view = app.interest_view(&("lonely.local".to_string(), 1));
     assert_eq!(view.status, InterestStatus::Answered);
 }
@@ -842,21 +850,23 @@ fn repeated_unmatched_addresses_do_not_accumulate() {
             &raw_record("lonely.local.", 1, "A", "192.168.1.9", 120),
         );
     }
-    assert_eq!(app.pending_addrs_count(), 1);
+    // One observation per identity, however often re-announced.
+    assert_eq!(app.records.host_rows("lonely.local").len(), 1);
 }
 
 #[test]
 fn expired_unmatched_addresses_are_evicted() {
     let mut app = App::new().unwrap();
     let mut rec = raw_record("lonely.local.", 1, "A", "192.168.1.9", 1);
-    rec.received_at = Instant::now() - Duration::from_secs(2);
+    rec.received_at = Instant::now() - Duration::from_secs(122);
     ingest(&mut app, &rec);
-    assert_eq!(app.pending_addrs_count(), 1);
+    assert_eq!(app.records.host_rows("lonely.local").len(), 1);
 
-    app.next_pending_addr_prune = Instant::now();
+    // Stale rows stay readable for the entry grace, then the host
+    // entry goes (`ttl` + 120, like the enumeration prune).
     app.evict_expired();
 
-    assert!(app.pending_addrs.is_empty());
+    assert!(app.records.host_rows("lonely.local").is_empty());
 }
 
 #[test]
@@ -881,7 +891,11 @@ fn nonzero_rcode_response_records_are_not_ingested() {
             source: test_source(),
         },
     );
-    assert!(app.services[0].answers.iter().all(|r| r.rtype != 1));
+    assert!(app
+        .service_answers(&app.services[0])
+        .iter()
+        .all(|r| r.rtype != 1));
+    assert!(!app.records.host_records().any(|r| r.name == "test.local."));
     assert_eq!(
         app.ignored_events.len(),
         1,
@@ -898,7 +912,7 @@ fn nonzero_rcode_response_records_are_not_ingested() {
 fn live_ptr_rows(app: &App) -> Vec<browse::RawRecord> {
     app.services
         .iter()
-        .flat_map(|s| s.ordered_answers())
+        .flat_map(|s| app.service_answers(s))
         .filter(|r| r.rtype == 12)
         .cloned()
         .collect()
@@ -941,12 +955,8 @@ fn two_on_shared_host_app() -> App {
 }
 
 fn has_live_a(app: &App, instance: &str) -> bool {
-    app.services
-        .iter()
-        .find(|s| s.instance == instance)
-        .expect("service present")
-        .answers
-        .iter()
+    app.service_answers(service_of(app, instance))
+        .into_iter()
         .any(|r| {
             r.rtype == 1
                 && r.rdata == "192.168.1.10"
@@ -1145,10 +1155,14 @@ fn srv_without_target_claims_no_pending_addresses() {
     );
     ingest_packet(&mut app, event_for(&ptr_record(120)));
     ingest_packet(&mut app, event_for(&srv_record(120)));
-    let lonely = service_of(&app, "Lonely");
-    assert!(lonely.answers.iter().all(|r| r.rtype != 1));
-    assert!(service_of(&app, "Test")
-        .answers
+    assert!(
+        app.service_answers(service_of(&app, "Lonely"))
+            .iter()
+            .all(|r| r.rtype != 1),
+        "no host to claim, no address"
+    );
+    assert!(app
+        .service_answers(service_of(&app, "Test"))
         .iter()
         .any(|r| r.rtype == 1));
 }
@@ -1287,14 +1301,14 @@ fn single_label_srv_and_txt_owners_are_ignored() {
     assert!(app.pending_instances.is_empty());
 }
 
-/// The diagnostics "pending inst / addrs" value's instance half.
+/// The diagnostics "pending inst" value.
 fn pending_instance_count(app: &App) -> String {
     let rows = app.diagnostics_rows();
     let (_, value) = rows
         .iter()
-        .find(|(k, _)| k.contains("pending inst"))
+        .find(|(k, _)| k == "pending inst")
         .expect("pending inst row");
-    value.split(" / ").next().unwrap().trim().to_string()
+    value.trim().to_string()
 }
 
 #[test]
@@ -1575,7 +1589,11 @@ fn nonzero_opcode_response_is_ignored_but_logged_and_counted() {
             source: test_source(),
         },
     );
-    assert!(app.services[0].answers.iter().all(|r| r.rtype != 1));
+    assert!(app
+        .service_answers(&app.services[0])
+        .iter()
+        .all(|r| r.rtype != 1));
+    assert!(!app.records.host_records().any(|r| r.name == "test.local."));
     assert_eq!(app.sightings.len(), sightings, "no sighting filed");
     assert_eq!(
         app.ignored_events.len(),

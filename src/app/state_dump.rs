@@ -113,8 +113,8 @@ impl App {
             is_active: svc.is_active,
             last_seen_age_secs: svc.last_seen.elapsed().as_secs(),
             subtypes,
-            answers: svc
-                .ordered_answers()
+            answers: self
+                .service_answers(svc)
                 .into_iter()
                 .map(|r| Self::dump_answer_row(r, book))
                 .collect(),
@@ -170,10 +170,6 @@ impl App {
             diag.suppressed_continuous,
         );
         diagnostics.insert("suppressed_refresh".to_string(), diag.suppressed_refresh);
-        diagnostics.insert(
-            "pending_addrs".to_string(),
-            self.pending_addrs_count() as u64,
-        );
         diagnostics.insert("services_current".to_string(), self.services.len() as u64);
         diagnostics.insert(
             "services_active".to_string(),
@@ -237,10 +233,10 @@ impl App {
                 answer_key(&rec.name, rec.rtype);
             }
         }
-        for recs in self.pending_addrs.values() {
-            for rec in recs {
-                answer_key(&rec.name, rec.rtype);
-            }
+        // Host-owned rows are held once per host (#460): claimed or
+        // not, the dump lists the interests they answer.
+        for rec in self.records.host_records() {
+            answer_key(&rec.name, rec.rtype);
         }
         let mut interest_keys: Vec<(String, u16)> = interest_keys.into_iter().collect();
         interest_keys.sort();

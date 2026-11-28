@@ -108,16 +108,11 @@ fn proxy_agreeing_with_the_merged_host_is_not_a_conflict() {
 fn foreign_responder_expiry_leaves_only_the_host() {
     let mut app = host_and_foreign_responder();
     assert_eq!(conflicts(&app).len(), 1);
-    let foreign: SocketAddr = "192.168.42.9:5353".parse().unwrap();
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.source == foreign {
-                rec.received_at = Instant::now()
-                    .checked_sub(Duration::from_secs(500))
-                    .unwrap_or_else(Instant::now);
-            }
-        }
-    }
+    let mut aged = addr(1, "192.168.42.7", "192.168.42.9:5353");
+    aged.received_at = Instant::now()
+        .checked_sub(Duration::from_secs(500))
+        .unwrap_or_else(Instant::now);
+    ingest(&mut app, &aged);
     let found = conflicts(&app);
     assert!(found.is_empty(), "expiry ends it: {found:?}");
 }
@@ -140,15 +135,15 @@ fn cursor_and_txt_expansion_stay_on_their_link() {
     select_instance(&mut app, "Test");
     let wlan_idx = app
         .display_detail()
+        .map(|d| app.detail_ordered_answers(&d))
         .unwrap()
-        .ordered_answers()
         .iter()
         .position(|r| r.rtype == 16 && r.ifindex == 3)
         .unwrap();
     app.view_state.detail_selected = wlan_idx;
     app.detail_anchor = app
         .display_detail()
-        .and_then(|d| App::identity_at_detail(&d, wlan_idx));
+        .and_then(|d| app.identity_at_detail(&d, wlan_idx));
     assert!(app.toggle_txt_expanded());
     // A refresh of the eth0 copy reorders nothing away from wlan0.
     ingest(&mut app, &txt("eth0", 2));
@@ -157,8 +152,10 @@ fn cursor_and_txt_expansion_stay_on_their_link() {
         Some(DetailEntry::Record(r)) => assert_eq!(r.ifindex, 3, "cursor stays on wlan0"),
         _ => panic!("cursor on a record"),
     }
-    let target = app.display_detail().unwrap();
-    let rows = target.ordered_answers();
+    let rows = app
+        .display_detail()
+        .map(|d| app.detail_ordered_answers(&d))
+        .unwrap();
     let expanded: Vec<u32> = rows
         .iter()
         .filter(|r| r.rtype == 16 && app.is_txt_expanded(r))
@@ -168,22 +165,20 @@ fn cursor_and_txt_expansion_stay_on_their_link() {
 }
 
 #[test]
-fn stale_pending_copy_does_not_shadow_a_live_withheld_one() {
+fn a_stale_copy_does_not_shadow_a_live_one() {
     let mut app = fritz_mesh();
     ingest(&mut app, &aaaa("fritz.box.", BOX_ULA, BOX_V4));
-    // The repeater's disagreeing address, cached twice under the same
-    // identity: a stale pending copy and a live withheld one.
+    // The repeater's disagreeing address arrives stale, then live:
+    // one identity, one row (#460), and the newest observation wins.
     let live = aaaa("fritz.box.", REP_ULA, REPEATER);
     let mut stale = live.clone();
     stale.received_at = Instant::now()
         .checked_sub(Duration::from_secs(500))
         .unwrap_or_else(Instant::now);
-    app.pending_addrs
-        .entry("fritz.box".to_string())
-        .or_default()
-        .push(stale);
-    app.address_denials.withhold(&live);
-    assert_eq!(conflicts(&app).len(), 1, "the live withheld copy counts");
+    ingest(&mut app, &stale);
+    assert!(conflicts(&app).is_empty(), "the stale copy is expired");
+    ingest(&mut app, &live);
+    assert_eq!(conflicts(&app).len(), 1, "the live copy counts");
 }
 
 #[test]

@@ -189,12 +189,8 @@ impl App {
         }
         kv(
             &mut rows,
-            "pending inst / addrs",
-            format!(
-                "{} / {}",
-                self.pending_instances.len(),
-                self.pending_addrs_count()
-            ),
+            "pending inst",
+            self.pending_instances.len().to_string(),
         );
         let (live, expired, goodbye) = self.current_record_liveness();
         kv(
@@ -488,8 +484,11 @@ impl App {
             RecordLiveness::Expired => expired += 1,
             RecordLiveness::Goodbye => goodbye += 1,
         };
+        // The service views: each service's own rows plus its hosts',
+        // so a shared host row counts once per service showing it, as
+        // the per-service copies did (#460).
         for svc in &self.services {
-            for rec in &svc.answers {
+            for rec in self.service_answers(svc) {
                 count(rec);
             }
         }

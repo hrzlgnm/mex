@@ -290,7 +290,6 @@ fn pending_instance_picks_up_a_legacy_denial_on_promotion() {
     ingest(&mut app, &aaaa_knulp());
     ingest(&mut app, &a_knulp());
     ingest(&mut app, &srv_on_knulp(DACP));
-    app.flush_pending_addrs();
     assert!(live_rows(&app, DACP).contains(&1));
     assert!(!live_rows(&app, DACP).contains(&28));
 }
@@ -372,7 +371,6 @@ fn legacy_denial_for_an_instance_first_seen_in_the_same_packet() {
     ]));
     ingest(&mut app, &aaaa_knulp());
     ingest(&mut app, &srv_on_knulp(DACP));
-    app.flush_pending_addrs();
     assert!(!live_rows(&app, DACP).contains(&28));
 }
 
