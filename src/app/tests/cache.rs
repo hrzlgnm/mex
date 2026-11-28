@@ -64,7 +64,7 @@ fn one_row_per_source_and_ingress_link() {
 }
 
 #[test]
-fn withdraw_by_goodbye_replaces_the_announcement() {
+fn goodbye_replaces_the_announcement() {
     let mut cache = RecordCache::default();
     cache.insert(&ptr_for(
         "_http._tcp.local.",
@@ -73,7 +73,7 @@ fn withdraw_by_goodbye_replaces_the_announcement() {
     ));
     // A goodbye (TTL 0) files under the same identity, so the row shows
     // as gone instead of vanishing.
-    cache.withdraw(&ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 0));
+    cache.insert(&ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 0));
     let rows = cache.ptrs_of_type("_http._tcp.local.");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].ttl, 0);
@@ -123,12 +123,12 @@ fn a_goodbye_entry_lives_out_its_grace() {
         "Test._http._tcp.local.",
         4500,
     ));
-    cache.withdraw(&ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 0));
+    cache.insert(&ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 0));
     cache.expire();
     assert_eq!(
         cache.ptrs_of_type("_http._tcp.local").len(),
         1,
-        "the withdrawn row renders for 120 s, as services do today"
+        "the goodbye row renders for 120 s, as services do today"
     );
     cache.insert(&backdated(
         ptr_for("_gone._tcp.local.", "Test._gone._tcp.local.", 0),
@@ -421,8 +421,8 @@ fn observation_identity_matches_across_root_dot_variants() {
     assert_eq!(rows.len(), 1, "root-dot variant replaces, not appends");
     assert_eq!(rows[0].ttl, 4500);
 
-    // A goodbye with the opposite root-dot form withdraws the row.
-    cache.withdraw(&raw_record(
+    // A goodbye with the opposite root-dot form files over the row.
+    cache.insert(&raw_record(
         "A._http._tcp.local",
         33,
         "SRV",
@@ -431,5 +431,5 @@ fn observation_identity_matches_across_root_dot_variants() {
     ));
     let rows = cache.instance_rows("A._http._tcp.local.");
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].ttl, 0, "goodbye across root-dot variant withdrew");
+    assert_eq!(rows[0].ttl, 0, "goodbye across root-dot variant filed");
 }

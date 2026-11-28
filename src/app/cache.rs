@@ -45,9 +45,11 @@ pub(super) struct RecordCache {
 impl RecordCache {
     /// File one response record into its kind's store, replacing the
     /// observation with the same identity (newest wins, first-seen
-    /// position kept, as `push_record` does today). Out-of-scope types
-    /// (sightings, never rows) and reverse-mapping PTRs (not service
-    /// enumeration) never enter.
+    /// position kept, as `push_record` does today). A TTL-0 goodbye
+    /// files under the same identity, so the row shows as gone instead
+    /// of vanishing — exactly what `ingest_goodbye` files through
+    /// `push_record` today. Out-of-scope types (sightings, never rows)
+    /// and reverse-mapping PTRs (not service enumeration) never enter.
     pub(super) fn insert(&mut self, rec: &browse::RawRecord) {
         if !anomalies::is_mdns_answer_type(rec.rtype) {
             return;
@@ -55,15 +57,6 @@ impl RecordCache {
         if let Some(rows) = self.rows_for(rec) {
             Self::push(rows, rec);
         }
-    }
-
-    /// Withdraw `rec` by goodbye (RFC 6762 §10.1): a TTL-0 record files
-    /// under the identity it announced with, so the row shows as gone
-    /// instead of vanishing — exactly what `ingest_goodbye` files
-    /// through `push_record` today. It leaves with its entry in
-    /// [`RecordCache::expire`].
-    pub(super) fn withdraw(&mut self, rec: &browse::RawRecord) {
-        self.insert(rec);
     }
 
     /// The PTR observations of one service type (the PTR owner name;
