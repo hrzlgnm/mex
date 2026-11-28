@@ -1809,6 +1809,7 @@ impl App {
     }
 }
 
+mod cache;
 mod denials;
 mod diagnostics;
 mod findings;

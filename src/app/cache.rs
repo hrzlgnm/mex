@@ -1,0 +1,275 @@
+// Copyright 2026 hrzlgnm
+// SPDX-License-Identifier: MIT
+
+//! The record cache (#456): one store per record kind, every entry the
+//! observations of one owner name, keyed by `anomalies::name_key`
+//! (ASCII case folded, root dot dropped, RFC 6762 §16). A deep module:
+//! callers insert records and ask for rows or hosts, never its maps.
+//!
+//! Not yet wired into ingest — `App` gains the field and its call sites
+//! in #460–#463, which migrate `ServiceEntry`, `EnumEntry` and
+//! `PendingService` record storage onto it one store at a time. Until
+//! then nothing outside this module and its tests uses it.
+
+#![allow(dead_code)]
+
+use super::*;
+
+/// How long an entry keeps its rows after they lapse: stale (expired)
+/// rows stay readable until their whole owner entry goes, like the
+/// service grace and the enumeration prune (`ttl + 120`) today.
+const ENTRY_GRACE: Duration = Duration::from_secs(120);
+
+/// The record cache (#459): one store per record kind.
+///
+/// Each entry holds one observation per source and ingress link (#264),
+/// the full raw record as seen — the identity `push_record` replaces by
+/// today: ASCII-folded owner name (the store key already folds it),
+/// exact rdata, source, ifindex.
+#[derive(Debug, Default)]
+pub(super) struct RecordCache {
+    /// PTR observations by service type (the PTR owner; the
+    /// enumeration name is just a type-shaped owner).
+    ptr: HashMap<String, Vec<browse::RawRecord>>,
+    /// Subtype PTR observations (`sub._sub._svc._tcp.local`) by
+    /// subtype owner.
+    subtypes: HashMap<String, Vec<browse::RawRecord>>,
+    /// SRV, TXT and instance NSEC observations by instance (the full
+    /// owner name).
+    instances: HashMap<String, Vec<browse::RawRecord>>,
+    /// A/AAAA and host-owned records (HINFO, host NSEC, NS, CNAME) by
+    /// hostname.
+    hosts: HashMap<String, Vec<browse::RawRecord>>,
+}
+
+impl RecordCache {
+    /// File one response record into its kind's store, replacing the
+    /// observation with the same identity (newest wins, first-seen
+    /// position kept, as `push_record` does today). Out-of-scope types
+    /// (sightings, never rows) and reverse-mapping PTRs (not service
+    /// enumeration) never enter.
+    pub(super) fn insert(&mut self, rec: &browse::RawRecord) {
+        if !anomalies::is_mdns_answer_type(rec.rtype) {
+            return;
+        }
+        if let Some(rows) = self.rows_for(rec) {
+            Self::push(rows, rec);
+        }
+    }
+
+    /// Withdraw `rec` by goodbye (RFC 6762 §10.1): a TTL-0 record files
+    /// under the identity it announced with, so the row shows as gone
+    /// instead of vanishing — exactly what `ingest_goodbye` files
+    /// through `push_record` today. It leaves with its entry in
+    /// [`RecordCache::expire`].
+    pub(super) fn withdraw(&mut self, rec: &browse::RawRecord) {
+        self.insert(rec);
+    }
+
+    /// The PTR observations of one service type (the PTR owner name;
+    /// the enumeration name included). First-seen order.
+    pub(super) fn ptrs_of_type(&self, service_type: &str) -> Vec<&browse::RawRecord> {
+        self.ptr
+            .get(&anomalies::name_key(service_type))
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The subtype PTR observations of one subtype owner name.
+    pub(super) fn subtype_ptrs(&self, owner: &str) -> Vec<&browse::RawRecord> {
+        self.subtypes
+            .get(&anomalies::name_key(owner))
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The SRV, TXT and instance-NSEC observations of one instance (its
+    /// full owner name). First-seen order.
+    pub(super) fn instance_rows(&self, instance: &str) -> Vec<&browse::RawRecord> {
+        self.instances
+            .get(&anomalies::name_key(instance))
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The observations one host owns: its A/AAAA and host records
+    /// (HINFO, host NSEC, NS, CNAME). First-seen order.
+    pub(super) fn host_rows(&self, host: &str) -> Vec<&browse::RawRecord> {
+        self.hosts
+            .get(&anomalies::name_key(host))
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The hosts an instance lives on (`anomalies::host_id`): its live
+    /// SRVs' targets, alternate targets included. A host whose SRV
+    /// lapsed or said goodbye is no longer one (#453).
+    pub(super) fn live_hosts_of(&self, instance: &str) -> Vec<String> {
+        let mut hosts = Vec::new();
+        for target in self
+            .live_srvs_of(instance)
+            .filter_map(|r| srv_target(&r.rdata))
+        {
+            let host = anomalies::host_id(target);
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
+        }
+        hosts
+    }
+
+    /// The same hosts in the wire case its live SRVs name them, one per
+    /// host, without the root dot: for address queries and interest
+    /// pruning (#453).
+    pub(super) fn live_host_names_of(&self, instance: &str) -> Vec<String> {
+        let mut seen = Vec::new();
+        let mut names = Vec::new();
+        for target in self
+            .live_srvs_of(instance)
+            .filter_map(|r| srv_target(&r.rdata))
+        {
+            let key = anomalies::host_id(target);
+            if !seen.contains(&key) {
+                seen.push(key);
+                names.push(target.to_string());
+            }
+        }
+        names
+    }
+
+    /// The instances that live on `host`, the host rule the other way
+    /// around: every instance whose live SRVs name it, alternate
+    /// targets included. Owner keys (ASCII-folded full instance names),
+    /// sorted so the answer is stable.
+    pub(super) fn instances_on(&self, host: &str) -> Vec<String> {
+        let host = anomalies::host_id(host);
+        let mut instances: Vec<String> = self
+            .instances
+            .iter()
+            .filter(|(_, rows)| {
+                rows.iter().any(|r| {
+                    r.rtype == 33
+                        && r.ttl > r.received_at.elapsed().as_secs() as u32
+                        && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
+                })
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        instances.sort();
+        instances
+    }
+
+    /// Evict whole entries only: an owner goes once its last row is
+    /// `ttl` + [`ENTRY_GRACE`] old. Stale (expired) rows stay readable
+    /// until then; a live row keeps its owner indefinitely.
+    pub(super) fn expire(&mut self) {
+        for store in [
+            &mut self.ptr,
+            &mut self.subtypes,
+            &mut self.instances,
+            &mut self.hosts,
+        ] {
+            store.retain(|_, rows| rows.iter().any(keeps_entry));
+        }
+    }
+
+    /// The store `rec` belongs in, by kind: PTRs by service type (a
+    /// subtype owner's PTRs separately), SRV/TXT and instance NSECs by
+    /// instance, everything host-owned by hostname.
+    fn rows_for(&mut self, rec: &browse::RawRecord) -> Option<&mut Vec<browse::RawRecord>> {
+        match rec.rtype {
+            // Reverse-mapping PTRs map addresses to hostnames; they are
+            // not service enumeration (`handle_ptr` refuses them today).
+            12 if anomalies::is_reverse_ptr(&rec.name) => None,
+            12 if subtype_owner_parts(rec).is_some() => Some(
+                self.subtypes
+                    .entry(anomalies::name_key(&rec.name))
+                    .or_default(),
+            ),
+            12 => Some(self.ptr.entry(anomalies::name_key(&rec.name)).or_default()),
+            // An instance NSEC (legacy-form address denial, denials.rs)
+            // carries a service type in its owner; a host NSEC (RFC
+            // form) names a host.
+            47 if is_instance_owner(rec) => Some(
+                self.instances
+                    .entry(anomalies::name_key(&rec.name))
+                    .or_default(),
+            ),
+            33 | 16 => Some(
+                self.instances
+                    .entry(anomalies::name_key(&rec.name))
+                    .or_default(),
+            ),
+            _ => Some(
+                self.hosts
+                    .entry(anomalies::name_key(&rec.name))
+                    .or_default(),
+            ),
+        }
+    }
+
+    /// The instance's live SRVs, oldest first, like
+    /// `ServiceEntry::live_srvs`.
+    fn live_srvs_of(&self, instance: &str) -> impl Iterator<Item = &browse::RawRecord> {
+        self.instances
+            .get(&anomalies::name_key(instance))
+            .into_iter()
+            .flatten()
+            .filter(|r| r.rtype == 33 && r.ttl > r.received_at.elapsed().as_secs() as u32)
+    }
+
+    /// Replace-by-identity insert (`push_record` semantics): one row per
+    /// (owner, rtype, rdata, source, link); the newest observation wins
+    /// and keeps the first-seen position.
+    fn push(rows: &mut Vec<browse::RawRecord>, rec: &browse::RawRecord) {
+        if let Some(pos) = rows.iter().position(|r| same_observation(r, rec)) {
+            rows[pos] = rec.clone();
+        } else {
+            rows.push(rec.clone());
+        }
+    }
+}
+
+/// The observation identity `push_record` replaces by: ASCII-folded
+/// owner name (the store key already folds it), exact rdata (TXT is
+/// case-sensitive), source and ingress link (#264).
+fn same_observation(a: &browse::RawRecord, b: &browse::RawRecord) -> bool {
+    a.rtype == b.rtype
+        && a.name.eq_ignore_ascii_case(&b.name)
+        && a.rdata == b.rdata
+        && a.source == b.source
+        && a.ifindex == b.ifindex
+}
+
+/// Whether one row still keeps its owner entry: a live row does, and a
+/// lapsed one (expired or goodbye) does for [`ENTRY_GRACE`] past its
+/// lapse — the `ttl + 120` the enumeration prune uses today.
+fn keeps_entry(rec: &browse::RawRecord) -> bool {
+    rec.received_at.elapsed() <= Duration::from_secs(u64::from(rec.ttl)) + ENTRY_GRACE
+}
+
+/// Whether a record's owner names a service instance
+/// (`instance._svc._tcp.local`) rather than a host: the label before
+/// `local` is `_tcp`/`_udp`.
+fn is_instance_owner(rec: &browse::RawRecord) -> bool {
+    let fallback = if rec.owner_labels.is_empty() {
+        browse::presentation_labels(&rec.name)
+            .into_iter()
+            .map(String::into_bytes)
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let labels: &[Vec<u8>] = if rec.owner_labels.is_empty() {
+        &fallback
+    } else {
+        &rec.owner_labels
+    };
+    matches!(labels,
+        [_, _, proto, local]
+            if browse::is_proto_label(proto) && local.eq_ignore_ascii_case(b"local"))
+}
