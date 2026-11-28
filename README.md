@@ -288,6 +288,9 @@ questions, moves no query scheduling and counts in no finding. The
 diagnostics overlay and state dumps count such messages (`ignored opcode`,
 `opcode_ignored_packets`). A response with a non-zero RCODE is likewise
 kept off the panes and out of every finding ([§18.11](https://www.rfc-editor.org/rfc/rfc6762#section-18.11)).
+Ignored messages are kept for the hex pane apart from the 2000 packets the
+checks read, up to the newest 200, so a burst of them never pushes valid
+packets out of the findings' history.
 
 Reverse-mapping PTRs (`*.in-addr.arpa`, `*.ip6.arpa`) are exempt from
 the shared-record rules: they are unique records. Omitting the flush

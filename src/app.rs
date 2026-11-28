@@ -644,6 +644,13 @@ const OWN_SENDS_CAP: usize = 4000;
 /// rows don't flicker out between asks. Revisit if either changes.
 pub(crate) const QUESTION_WINDOW: Duration = Duration::from_secs(4500);
 
+/// How many valid packets the analyzer's window keeps.
+const RETAINED_PACKETS: usize = 2000;
+
+/// How many ignored packets (`App::ignored_events`) are kept for the hex
+/// pane, apart from the retained packets (#452).
+const IGNORED_PACKETS: usize = 200;
+
 /// Safety cap per Questions list inside the window: bounds memory
 /// against floods of distinct queriers. Only these evictions count as
 /// drops (`questions_dropped`); ageing out is expected, not truncation.
@@ -922,7 +929,15 @@ pub struct App {
     pending_instances: Vec<PendingService>,
     pending_addrs: HashMap<String, Vec<browse::RawRecord>>,
     next_pending_addr_prune: Instant,
+    /// The retained packets: the newest `RETAINED_PACKETS` that mDNS
+    /// gives meaning, the analyzer's window and the hex pane's source.
     raw_events: Vec<browse::Event>,
+    /// Packets RFC 6762 says to ignore (`Event::is_ignored`: a non-zero
+    /// OPCODE, or a response with a non-zero RCODE), kept apart under
+    /// their own `IGNORED_PACKETS` cap so a burst of them never pushes
+    /// valid packets out of the analyzer's window (#452). Only the hex
+    /// pane reads them.
+    ignored_events: Vec<browse::Event>,
     /// Out-of-scope records and questions (`anomalies::is_mdns_answer_type`
     /// / `is_mdns_question_type` false), and in-scope questions no row
     /// owns (#429), kept only as evidence for findings: never Answers or
@@ -1290,6 +1305,7 @@ impl App {
             pending_addrs: HashMap::new(),
             next_pending_addr_prune: Instant::now(),
             raw_events: Vec::new(),
+            ignored_events: Vec::new(),
             sightings: Vec::new(),
             address_denials: AddressDenials::default(),
             status_msg: None,
@@ -1506,11 +1522,19 @@ impl App {
             .any(|ev| ev.answers.iter().any(|rec| rec.rtype == 33 && rec.ttl > 0));
         for ev in &batch {
             self.note_packet_diagnostics(ev);
-            self.raw_events.push(ev.clone());
+            let log = if ev.is_ignored() {
+                &mut self.ignored_events
+            } else {
+                &mut self.raw_events
+            };
+            log.push(ev.clone());
         }
-        if self.raw_events.len() > 2000 {
-            self.raw_events
-                .drain(0..self.raw_events.len().saturating_sub(2000));
+        for (log, cap) in [
+            (&mut self.raw_events, RETAINED_PACKETS),
+            (&mut self.ignored_events, IGNORED_PACKETS),
+        ] {
+            let over = log.len().saturating_sub(cap);
+            log.drain(..over);
         }
         self.drain_own_sends();
         // Prune the sliding rate windows even on idle ticks.

@@ -882,7 +882,11 @@ fn nonzero_rcode_response_records_are_not_ingested() {
         },
     );
     assert!(app.services[0].answers.iter().all(|r| r.rtype != 1));
-    assert_eq!(app.raw_events.len(), 1, "packet log keeps the raw packet");
+    assert_eq!(
+        app.ignored_events.len(),
+        1,
+        "packet log keeps the raw packet"
+    );
     let finding = app
         .anomalies()
         .into_iter()
@@ -1573,7 +1577,11 @@ fn nonzero_opcode_response_is_ignored_but_logged_and_counted() {
     );
     assert!(app.services[0].answers.iter().all(|r| r.rtype != 1));
     assert_eq!(app.sightings.len(), sightings, "no sighting filed");
-    assert_eq!(app.raw_events.len(), 1, "packet log keeps the raw packet");
+    assert_eq!(
+        app.ignored_events.len(),
+        1,
+        "packet log keeps the raw packet"
+    );
     let row = app
         .diagnostics_rows()
         .into_iter()
@@ -1716,5 +1724,83 @@ fn a_nonzero_rcode_alone_is_not_counted_as_ignored_opcode() {
         },
     );
     assert_eq!(app.diagnostics.opcode_ignored, 0);
-    assert_eq!(app.raw_events.len(), 1, "still in the packet log");
+    assert_eq!(app.ignored_events.len(), 1, "still in the packet log");
+}
+
+// --- #452: ignored packets keep their own cap ---
+
+/// A record repeated 300 ms apart, unsolicited: a multicast-rate-limit
+/// finding, then `flood` ignored packets built by `ignored`.
+fn repeat_then_flood(flood: usize, ignored: impl Fn() -> browse::Event) -> App {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    let srv = srv_record(120);
+    let base = Instant::now() - Duration::from_secs(2);
+    for i in 0..2u32 {
+        let mut ev = event_for(&srv);
+        ev.received_at = base + Duration::from_millis(300) * i;
+        ingest_packet(&mut app, ev);
+    }
+    let (tx, rx) = mpsc::channel();
+    app.rx = rx;
+    for _ in 0..flood {
+        tx.send(ignored()).unwrap();
+    }
+    app.drain_events();
+    app
+}
+
+fn rcode_3_reply() -> browse::Event {
+    let mut ev = event_for(&raw_record("other.local.", 1, "A", "192.168.1.99", 120));
+    ev.rcode = Some(3);
+    ev.raw_bytes = header(0x84);
+    ev
+}
+
+fn opcode_update_reply() -> browse::Event {
+    let mut ev = event_for(&raw_record("other.local.", 1, "A", "192.168.1.99", 120));
+    ev.raw_bytes = header(0x84 | OPCODE_UPDATE);
+    ev
+}
+
+#[test]
+fn a_flood_of_nonzero_rcode_replies_keeps_the_rate_finding() {
+    let app = repeat_then_flood(2100, rcode_3_reply);
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    assert_eq!(app.raw_events.len(), 2, "valid packets untouched");
+}
+
+#[test]
+fn a_flood_of_nonzero_opcode_packets_keeps_the_rate_finding() {
+    let app = repeat_then_flood(2100, opcode_update_reply);
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+}
+
+#[test]
+fn ignored_packets_are_capped_on_their_own() {
+    let app = repeat_then_flood(250, rcode_3_reply);
+    assert_eq!(app.ignored_events.len(), 200);
+    assert_eq!(app.raw_events.len(), 2);
+}
+
+#[test]
+fn the_hex_pane_shows_an_ignored_reply_when_it_is_the_source_s_newest() {
+    let mut app = App::new().unwrap();
+    ingest_packet(&mut app, event_for(&ptr_record(4500)));
+    let target = srv_record(120);
+    ingest_packet(&mut app, event_for(&target));
+    select_instance(&mut app, "Test");
+    assert!(app
+        .latest_event_for_selected()
+        .is_some_and(|ev| !ev.is_ignored()));
+    let mut ev = event_for(&target);
+    ev.rcode = Some(3);
+    ev.raw_bytes = header(0x84);
+    ev.received_at = Instant::now() + Duration::from_millis(5);
+    ingest_packet(&mut app, ev);
+    assert!(
+        app.latest_event_for_selected()
+            .is_some_and(|ev| ev.is_ignored()),
+        "the newer ignored reply"
+    );
 }
