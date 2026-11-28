@@ -398,3 +398,38 @@ fn reverse_ptr_is_refused() {
     ));
     assert!(cache.ptrs_of_type("1.1.168.192.in-addr.arpa.").is_empty());
 }
+
+#[test]
+fn observation_identity_matches_across_root_dot_variants() {
+    let mut cache = RecordCache::default();
+    cache.insert(&raw_record(
+        "A._http._tcp.local.",
+        33,
+        "SRV",
+        "0 0 80 host.local.",
+        120,
+    ));
+    // Same observation, owner written without the root dot: replaces.
+    cache.insert(&raw_record(
+        "A._http._tcp.local",
+        33,
+        "SRV",
+        "0 0 80 host.local.",
+        4500,
+    ));
+    let rows = cache.instance_rows("A._http._tcp.local.");
+    assert_eq!(rows.len(), 1, "root-dot variant replaces, not appends");
+    assert_eq!(rows[0].ttl, 4500);
+
+    // A goodbye with the opposite root-dot form withdraws the row.
+    cache.withdraw(&raw_record(
+        "A._http._tcp.local",
+        33,
+        "SRV",
+        "0 0 80 host.local.",
+        0,
+    ));
+    let rows = cache.instance_rows("A._http._tcp.local.");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ttl, 0, "goodbye across root-dot variant withdrew");
+}
