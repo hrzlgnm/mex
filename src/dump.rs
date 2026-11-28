@@ -222,6 +222,25 @@ pub struct DumpCapture {
     pub error: Option<String>,
 }
 
+/// The raw record cache (#473), one list per store in a fixed order.
+/// Owners sorted by key; rows in the cache's first-seen order, live,
+/// expired and goodbye alike. No view rules apply.
+#[derive(serde::Serialize, Default)]
+pub struct DumpRecords {
+    pub ptr: Vec<DumpOwner>,
+    pub subtypes: Vec<DumpOwner>,
+    pub instances: Vec<DumpOwner>,
+    pub hosts: Vec<DumpOwner>,
+}
+
+/// One owner of a cache store: its name key as filed (ASCII case
+/// folded, root dot dropped) and every observation it holds.
+#[derive(serde::Serialize)]
+pub struct DumpOwner {
+    pub owner: String,
+    pub answers: Vec<DumpAnswer>,
+}
+
 #[derive(serde::Serialize)]
 pub struct StateDump {
     pub metadata: Metadata,
@@ -242,6 +261,8 @@ pub struct StateDump {
     /// `questions_truncated` means only the safety cap dropped rows.
     pub question_window_secs: u64,
     pub anomalies: Vec<DumpAnomaly>,
+    /// The record cache itself, whatever the views show (#473).
+    pub records: DumpRecords,
 }
 
 /// Wall-clock ISO8601 (`%Y-%m-%dT%H:%M:%S%.6fZ`) for an `Instant` by

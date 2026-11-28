@@ -24,6 +24,33 @@ use super::*;
 /// service grace and the enumeration prune (`ttl + 120`) today.
 const ENTRY_GRACE: Duration = Duration::from_secs(120);
 
+/// One store of the [`RecordCache`], named for readers that list the
+/// cache as filed (the state dump, #473).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Store {
+    Ptr,
+    Subtypes,
+    Instances,
+    Hosts,
+}
+
+impl Store {
+    /// Every store, in the order the dump lists them.
+    pub(super) const ALL: [Store; 4] =
+        [Store::Ptr, Store::Subtypes, Store::Instances, Store::Hosts];
+
+    /// The store's name in the dump: its `records` key and its
+    /// `cache_<label>_*` diagnostics.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Store::Ptr => "ptr",
+            Store::Subtypes => "subtypes",
+            Store::Instances => "instances",
+            Store::Hosts => "hosts",
+        }
+    }
+}
+
 /// The record cache (#459): one store per record kind.
 ///
 /// Each entry holds one observation per source and ingress link (#264),
@@ -137,6 +164,23 @@ impl RecordCache {
     /// Every host that owns observations, name keys as filed.
     pub(super) fn host_owners(&self) -> impl Iterator<Item = &String> {
         self.hosts.keys()
+    }
+
+    /// One store as filed: each owner key with its observations in
+    /// first-seen order, live, expired and goodbye rows alike, no view
+    /// rules applied. Owners come in no particular order (#473).
+    pub(super) fn owners(
+        &self,
+        store: Store,
+    ) -> impl Iterator<Item = (&str, &[browse::RawRecord])> {
+        let map = match store {
+            Store::Ptr => &self.ptr,
+            Store::Subtypes => &self.subtypes,
+            Store::Instances => &self.instances,
+            Store::Hosts => &self.hosts,
+        };
+        map.iter()
+            .map(|(key, rows)| (key.as_str(), rows.as_slice()))
     }
 
     /// The hosts an instance lives on (`anomalies::host_id`): its live

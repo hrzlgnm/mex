@@ -135,6 +135,40 @@ impl App {
         }
     }
 
+    /// The record cache as filed (#473): every store, owners sorted by
+    /// key, rows in first-seen order, through the answer-row builder so
+    /// redaction and device names match the view sections.
+    fn dump_records(&self, book: &AddressBook) -> dump::DumpRecords {
+        let store = |kind| {
+            let mut owners: Vec<dump::DumpOwner> = self
+                .records
+                .owners(kind)
+                .map(|(owner, rows)| dump::DumpOwner {
+                    owner: owner.to_string(),
+                    answers: rows
+                        .iter()
+                        .map(|r| Self::dump_answer_row(r, book))
+                        .collect(),
+                })
+                .collect();
+            owners.sort_by(|a, b| a.owner.cmp(&b.owner));
+            owners
+        };
+        let mut records = dump::DumpRecords::default();
+        for kind in cache::Store::ALL {
+            // Exhaustive: a new store fails to compile until the dump
+            // model lists it.
+            let list = match kind {
+                cache::Store::Ptr => &mut records.ptr,
+                cache::Store::Subtypes => &mut records.subtypes,
+                cache::Store::Instances => &mut records.instances,
+                cache::Store::Hosts => &mut records.hosts,
+            };
+            *list = store(kind);
+        }
+        records
+    }
+
     /// Snapshot of mex's own browse state.
     pub(super) fn state_dump(&self) -> dump::StateDump {
         let book = self.address_book();
@@ -158,6 +192,18 @@ impl App {
             );
         }
         diagnostics.insert("records_other".to_string(), self.other_records_total());
+        // The record cache's size per store, as the `records` section
+        // lists it (#473).
+        for store in cache::Store::ALL {
+            let label = store.label();
+            let (mut owners, mut rows) = (0u64, 0u64);
+            for (_, recs) in self.records.owners(store) {
+                owners += 1;
+                rows += recs.len() as u64;
+            }
+            diagnostics.insert(format!("cache_{label}_owners"), owners);
+            diagnostics.insert(format!("cache_{label}_rows"), rows);
+        }
         diagnostics.insert("questions_total".to_string(), diag.questions_total);
         diagnostics.insert("questions_qu".to_string(), diag.qu_questions_seen);
         diagnostics.insert("questions_qm".to_string(), diag.qm_questions_seen);
@@ -473,6 +519,7 @@ impl App {
                     }
                 })
                 .collect(),
+            records: self.dump_records(&book),
         }
     }
 

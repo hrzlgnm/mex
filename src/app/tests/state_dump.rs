@@ -81,6 +81,7 @@ fn state_dump_models_mex_state() {
         "diagnostics",
         "enum_groups",
         "pending",
+        "records",
     ] {
         assert!(v.get(key).is_some(), "missing {key}");
     }
