@@ -446,3 +446,27 @@ fn ptr_goodbye_matches_case_varied_target() {
     assert_eq!(rows.len(), 1, "case-varied goodbye replaces");
     assert_eq!(rows[0].ttl, 0);
 }
+
+#[test]
+fn instance_owned_hinfo_ns_cname_stay_with_the_instance() {
+    let mut cache = RecordCache::default();
+    for (rtype, rtype_str, rdata) in [
+        (13, "HINFO", "PC Unix"),
+        (2, "NS", "ns.test.local."),
+        (5, "CNAME", "alias.test.local."),
+    ] {
+        cache.insert(&raw_record(
+            "Test._http._tcp.local.",
+            rtype,
+            rtype_str,
+            rdata,
+            120,
+        ));
+    }
+    assert!(
+        cache.host_rows("Test._http._tcp.local.").is_empty(),
+        "instance-owned rows must not sit in the host store"
+    );
+    let rows = cache.instance_rows("Test._http._tcp.local.");
+    assert_eq!(rows.len(), 3);
+}

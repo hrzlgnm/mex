@@ -206,6 +206,11 @@ impl RecordCache {
                     .entry(anomalies::name_key(&rec.name))
                     .or_default(),
             ),
+            2 | 5 | 13 if is_instance_owner(rec) => Some(
+                self.instances
+                    .entry(anomalies::name_key(&rec.name))
+                    .or_default(),
+            ),
             _ => Some(
                 self.hosts
                     .entry(anomalies::name_key(&rec.name))
