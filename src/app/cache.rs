@@ -69,15 +69,6 @@ impl RecordCache {
             .collect()
     }
 
-    /// The subtype PTR observations of one subtype owner name.
-    pub(super) fn subtype_ptrs(&self, owner: &str) -> Vec<&browse::RawRecord> {
-        self.subtypes
-            .get(&anomalies::name_key(owner))
-            .into_iter()
-            .flatten()
-            .collect()
-    }
-
     /// The SRV, TXT and instance-NSEC observations of one instance (its
     /// full owner name). First-seen order.
     pub(super) fn instance_rows(&self, instance: &str) -> Vec<&browse::RawRecord> {

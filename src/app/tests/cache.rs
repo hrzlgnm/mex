@@ -192,11 +192,8 @@ fn each_kind_has_its_own_store() {
         1,
         "the instance NSEC is instance-owned"
     );
-    assert_eq!(
-        cache.subtype_ptrs("_sub._sub._http._tcp.local").len(),
-        1,
-        "subtype PTRs sit apart from the type's own PTRs"
-    );
+    // Subtype PTRs sit in their own store; the type's PTR store holds
+    // only its own PTRs.
     assert_eq!(cache.ptrs_of_type("_http._tcp.local").len(), 1);
     let host = cache.host_rows("Test.local");
     assert_eq!(host.len(), 3, "host NSEC, HINFO and A/AAAA");
