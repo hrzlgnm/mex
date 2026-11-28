@@ -3,19 +3,6 @@
 
 use super::*;
 
-/// Hosts the displayed target lives on (its hostname and live SRV
-/// targets): records answered by these need no device name.
-pub(super) fn own_hosts(target: &crate::app::DetailTarget<'_>) -> HashSet<String> {
-    match target {
-        crate::app::DetailTarget::Service(svc) => {
-            let mut hosts: HashSet<String> = svc.live_hosts().into_iter().collect();
-            hosts.insert(crate::anomalies::host_id(&svc.hostname));
-            hosts
-        }
-        _ => HashSet::new(),
-    }
-}
-
 /// Width of the SECT column (`auth`).
 const SECT_WIDTH: u16 = 4;
 
@@ -57,7 +44,7 @@ pub(super) fn draw_records_tab(
         _ => None,
     }));
     let book = app.address_book();
-    let own = own_hosts(&target);
+    let own = app.detail_own_hosts(&target);
     // Size SOURCE to the longest label (record rows and finding rows,
     // device names included) so IPv6 fits, clamped to keep RDATA usable
     // on narrow terminals.

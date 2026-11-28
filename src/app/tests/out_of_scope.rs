@@ -742,11 +742,7 @@ fn expired_srv_no_longer_makes_its_target_an_owned_host() {
     // stale hostname owns nothing, so the sighting is unattributed
     // and the service pane no longer lists it.
     let mut app = test_service_app();
-    for r in app.services.iter_mut().flat_map(|s| s.answers.iter_mut()) {
-        if r.rtype == 33 {
-            r.received_at = Instant::now() - Duration::from_secs(300);
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 300);
     ingest(
         &mut app,
         &raw_record("test.local.", 15, "TYPE15", "rdlength=9", 4500),

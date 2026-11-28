@@ -626,10 +626,13 @@ fn old_host_rows_do_not_leak_onto_sibling_services() {
         .service_answers(service_of(&app, "One"))
         .iter()
         .any(|r| r.rdata == "192.168.0.5"));
-    for rec in &mut service_of_mut(&mut app, "One").answers {
-        if rec.rtype == 33 && rec.rdata.ends_with("old.local.") {
-            rec.received_at = Instant::now() - Duration::from_secs(121);
-        }
+    for rec in app
+        .records
+        .instance_rows_mut("One._http._tcp.local")
+        .iter_mut()
+        .filter(|r| r.rtype == 33 && r.rdata.ends_with("old.local."))
+    {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
     }
     assert!(
         !app.service_answers(service_of(&app, "One"))
@@ -964,10 +967,21 @@ fn has_live_a(app: &App, instance: &str) -> bool {
         })
 }
 
-/// Backdate every answer of `rtype` past its TTL.
+/// Backdate every answer of `rtype` past its TTL. PTR rows sit on the
+/// service, the instance kinds in the cache (#461).
 fn expire_answers(app: &mut App, rtype: u16) {
+    let keys: Vec<String> = app
+        .services
+        .iter()
+        .map(|s| service_key(&s.instance, &s.service_type))
+        .collect();
     for svc in &mut app.services {
-        for rec in &mut svc.answers {
+        for rec in svc.answers.iter_mut().filter(|r| r.rtype == rtype) {
+            rec.received_at = Instant::now() - Duration::from_secs(u64::from(rec.ttl) + 1);
+        }
+    }
+    for key in keys {
+        for rec in app.records.instance_rows_mut(&key).iter_mut() {
             if rec.rtype == rtype {
                 rec.received_at = Instant::now() - Duration::from_secs(u64::from(rec.ttl) + 1);
             }
@@ -1128,27 +1142,12 @@ fn srv_without_target_claims_no_pending_addresses() {
     // RFC 2782: target "." means "no service here". Such an SRV, and a
     // service with no hostname yet, never pick up a host's addresses.
     let mut app = App::new().unwrap();
-    let mut lonely = ServiceEntry {
-        instance: "Lonely".to_string(),
-        service_type: "_http._tcp.local".to_string(),
-        hostname: String::new(),
-        port: 0,
-        subtypes: Vec::new(),
-        answers: Vec::new(),
-        questions: Vec::new(),
-        questions_dropped: 0,
-        last_seen: Instant::now(),
-        is_active: true,
-        last_event: None,
-    };
-    lonely.answers.push(raw_record(
-        "Lonely._http._tcp.local.",
-        33,
-        "SRV",
-        "0 0 0 .",
-        120,
-    ));
-    app.services.push(lonely);
+    // Ingested SRV, so the cache holds the row like for any service
+    // (#461): a target of "." names no host (RFC 2782).
+    ingest(
+        &mut app,
+        &raw_record("Lonely._http._tcp.local.", 33, "SRV", "0 0 0 .", 120),
+    );
     ingest_packet(
         &mut app,
         event_for(&raw_record("test.local.", 1, "A", "192.168.1.10", 120)),
@@ -1226,8 +1225,12 @@ fn names_fold_ascii_case_only_per_rfc_6762_section_16() {
         .iter()
         .find(|s| s.instance == "\u{00C9}clair")
         .unwrap();
+    let key = service_key(&upper.instance, &upper.service_type);
     assert!(
-        upper.answers.iter().any(|r| r.rtype == 16),
+        app.records
+            .instance_rows(&key)
+            .iter()
+            .any(|r| r.rtype == 16),
         "TXT filed on \u{00C9}clair"
     );
     let groups: Vec<String> = app
@@ -1418,9 +1421,10 @@ fn service_records_coalesce_owner_name_case_variants() {
     upper.owner_labels = wire_labels(&upper.name);
     upper.section = browse::RecordSection::Additional;
     ingest(&mut app, &upper);
-    let srvs: Vec<_> = app.services[0]
-        .answers
-        .iter()
+    let srvs: Vec<_> = app
+        .records
+        .instance_rows("Test._http._tcp.local")
+        .into_iter()
         .filter(|r| r.rtype == 33)
         .collect();
     assert_eq!(srvs.len(), 1, "{srvs:#?}");
@@ -1434,14 +1438,21 @@ fn service_records_keep_non_ascii_case_variants_apart() {
     // instance stay two rows.
     let mut app = test_service_app();
     for name in ["\u{00C9}x.test.local.", "\u{00E9}x.test.local."] {
-        app.push_record(0, &raw_record(name, 16, "TXT", "a=1", 120));
+        app.records.insert(&raw_record(name, 16, "TXT", "a=1", 120));
     }
-    let txts = app.services[0]
-        .answers
-        .iter()
-        .filter(|r| r.rtype == 16)
-        .count();
+    let txts = app.records.instance_rows("\u{00C9}x.test.local.").len()
+        + app.records.instance_rows("\u{00E9}x.test.local.").len();
     assert_eq!(txts, 2);
+    assert_eq!(
+        app.records.instance_rows("\u{00C9}x.test.local.").len(),
+        1,
+        "\u{00C9} keeps its own row"
+    );
+    assert_eq!(
+        app.records.instance_rows("\u{00E9}x.test.local.").len(),
+        1,
+        "\u{00E9} keeps its own row"
+    );
 }
 
 #[test]
@@ -1450,9 +1461,10 @@ fn service_records_keep_rdata_case() {
     let mut app = test_service_app();
     ingest(&mut app, &txt_record("a=1"));
     ingest(&mut app, &txt_record("A=1"));
-    let txts = app.services[0]
-        .answers
-        .iter()
+    let txts = app
+        .records
+        .instance_rows("Test._http._tcp.local")
+        .into_iter()
         .filter(|r| r.rtype == 16)
         .count();
     assert_eq!(txts, 2);

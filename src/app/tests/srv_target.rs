@@ -355,11 +355,14 @@ fn expired_selected_target_does_not_report_against_a_live_alternate() {
     ingest(&mut app, &alternate);
 
     let expired_at = Instant::now() - Duration::from_secs(2);
-    for rec in &mut app.services[0].answers {
-        if rec.rtype == 33 && rec.rdata.ends_with("backup.local.") {
-            rec.ttl = 1;
-            rec.received_at = expired_at;
-        }
+    for rec in app
+        .records
+        .instance_rows_mut("Test._http._tcp.local")
+        .iter_mut()
+        .filter(|r| r.rtype == 33 && r.rdata.ends_with("backup.local."))
+    {
+        rec.ttl = 1;
+        rec.received_at = expired_at;
     }
     mark_address_queries(&mut app, "backup.local", Duration::from_secs(2));
 

@@ -68,12 +68,39 @@ impl App {
         items
     }
 
+    /// The hosts a service lives on by the live-SRV rule (#453): the
+    /// targets of the live SRVs the cache holds for its instance,
+    /// alternate targets included. A host whose SRV lapsed or said
+    /// goodbye is no longer one.
+    pub(super) fn service_live_hosts(&self, svc: &ServiceEntry) -> Vec<String> {
+        self.records
+            .live_hosts_of(&service_key(&svc.instance, &svc.service_type))
+    }
+
+    /// The same hosts as its live SRVs name them, wire case kept,
+    /// without the root dot, one per host: for address queries and
+    /// interest pruning (#453).
+    pub(super) fn service_live_host_names(&self, svc: &ServiceEntry) -> Vec<String> {
+        self.records
+            .live_host_names_of(&service_key(&svc.instance, &svc.service_type))
+    }
+
+    /// Hosts the displayed target lives on (its last-known hostname
+    /// and its live SRV targets, the cache's host rule, #453/#461):
+    /// records answered by these need no device name.
+    pub fn detail_own_hosts(&self, target: &DetailTarget<'_>) -> HashSet<String> {
+        match target {
+            DetailTarget::Service(svc) => self.service_hosts(svc).into_iter().collect(),
+            _ => HashSet::new(),
+        }
+    }
+
     /// The hosts a service shows records of (host-id keys): its live
-    /// SRVs' targets — the host rule of #453, still read off the
-    /// SRV rows the service owns until #461 — plus its last-known
-    /// hostname (#455), so a device that goes quiet keeps its rows.
+    /// SRVs' targets — the host rule of #453, answered by the cache
+    /// (#461) — plus its last-known hostname (#455), so a device that
+    /// goes quiet keeps its rows.
     pub(super) fn service_hosts(&self, svc: &ServiceEntry) -> Vec<String> {
-        let mut hosts = svc.live_hosts();
+        let mut hosts = self.service_live_hosts(svc);
         let last = anomalies::host_id(&svc.hostname);
         if !last.is_empty() && !hosts.contains(&last) {
             hosts.push(last);
@@ -86,7 +113,7 @@ impl App {
     pub(super) fn live_host_union(&self) -> Vec<String> {
         let mut hosts = Vec::new();
         for svc in &self.services {
-            for host in svc.live_hosts() {
+            for host in self.service_live_hosts(svc) {
                 if !hosts.contains(&host) {
                     hosts.push(host);
                 }
@@ -118,23 +145,32 @@ impl App {
         })
     }
 
-    /// The rows a service shows: its own instance records (PTR, SRV,
-    /// TXT, instance NSEC) plus the host-owned rows (A/AAAA, HINFO,
-    /// host NSEC, NS, CNAME) of every host it lives on, with NSEC
-    /// address denials applied per service while the host keeps them.
-    /// One row per identity, sorted as `ordered_answers` always was —
-    /// the sort key totally orders distinct rows, so appending the
-    /// host's rows cannot move the service's own.
+    /// The rows a service shows: its instance's own records (SRV, TXT,
+    /// instance NSEC) out of the cache's per-instance store (#461),
+    /// its PTR and subtype PTR rows (still filed on the service until
+    /// #462), plus the host-owned rows (A/AAAA, HINFO, host NSEC, NS,
+    /// CNAME) of every host it lives on (#460), with NSEC address
+    /// denials applied per service while the host keeps them. One row
+    /// per identity, sorted as `ordered_answers` always was — the sort
+    /// key totally orders distinct rows, so no store's rows can move
+    /// another's.
     pub fn service_answers<'a>(&'a self, svc: &'a ServiceEntry) -> Vec<&'a browse::RawRecord> {
         let key = service_key(&svc.instance, &svc.service_type);
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        for rec in svc.answers.iter().rev() {
-            // One row per link too (#264): the same record from one source
-            // on two links is two observations.
+        // One row per link too (#264): the same record from one source
+        // on two links is two observations — each store already keeps
+        // them apart, so this only guards the merge across stores.
+        let mut file = |rec: &'a browse::RawRecord, out: &mut Vec<&'a browse::RawRecord>| {
             if seen.insert((&rec.name, rec.rtype, &rec.rdata, rec.source, rec.ifindex)) {
                 out.push(rec);
             }
+        };
+        for rec in self.records.instance_rows(&key) {
+            file(rec, &mut out);
+        }
+        for rec in svc.answers.iter() {
+            file(rec, &mut out);
         }
         for host in self.service_hosts(svc) {
             for rec in self.records.host_rows(&host) {
@@ -145,9 +181,7 @@ impl App {
                 {
                     continue;
                 }
-                if seen.insert((&rec.name, rec.rtype, &rec.rdata, rec.source, rec.ifindex)) {
-                    out.push(rec);
-                }
+                file(rec, &mut out);
             }
         }
         out.sort_by(|a, b| {
@@ -185,6 +219,10 @@ impl App {
         match target {
             DetailTarget::Service(svc) => {
                 let mut rows: Vec<&browse::RawRecord> = svc.answers.iter().collect();
+                rows.extend(
+                    self.records
+                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
+                );
                 for host in self.service_hosts(svc) {
                     rows.extend(self.records.host_rows(&host));
                 }
@@ -304,7 +342,11 @@ impl App {
             if Self::host_key(&s.hostname) != key {
                 continue;
             }
-            all_targets.extend(s.live_host_names().iter().map(|t| t.to_ascii_lowercase()));
+            all_targets.extend(
+                self.service_live_host_names(s)
+                    .iter()
+                    .map(|t| t.to_ascii_lowercase()),
+            );
         }
         for target in &all_targets {
             for rec in self.records.host_rows(target) {
@@ -627,7 +669,7 @@ impl App {
             }));
         }
         if let DetailTarget::Service(svc) = target {
-            for host in svc.live_hosts() {
+            for host in self.service_live_hosts(svc) {
                 let host_findings: Vec<&anomalies::Anomaly> =
                     found.iter().filter(|a| a.service == host).collect();
                 if host_findings.is_empty() {

@@ -9,11 +9,13 @@
 //! Since #460 every in-scope response record files here at ingest, and
 //! A/AAAA and host-owned rows are read out of the per-host store: one
 //! observation per host, shown by every service on it through the host
-//! rule. The per-instance and PTR stores are written alongside the
-//! service copies still kept by `ServiceEntry` until #461/#462 move
-//! their readers over; this stage reads only the per-host store.
+//! rule. Since #461 a service's SRV, TXT and instance NSEC rows are
+//! the per-instance store's, read through the service view, and the
+//! live-SRV host rule (#453) is a cache lookup. The PTR stores are
+//! written alongside the per-service copies still kept by
+//! `ServiceEntry` until #462 moves their readers over.
 
-#![allow(dead_code)] // lookups of the stores #461/#462 haven't moved yet
+#![allow(dead_code)] // the PTR lookups and the reverse host rule (#462) read no caller yet
 
 use super::*;
 
@@ -52,13 +54,14 @@ impl RecordCache {
     /// of vanishing — exactly what `ingest_goodbye` files through
     /// `push_record` today. Out-of-scope types (sightings, never rows)
     /// and reverse-mapping PTRs (not service enumeration) never enter.
-    pub(super) fn insert(&mut self, rec: &browse::RawRecord) {
+    /// Returns the observation it replaced, for callers that need the
+    /// pre-filing view — the SRV host-stability rule reads what the
+    /// instance's SRVs said before this record filed.
+    pub(super) fn insert(&mut self, rec: &browse::RawRecord) -> Option<browse::RawRecord> {
         if !anomalies::is_mdns_answer_type(rec.rtype) {
-            return;
+            return None;
         }
-        if let Some(rows) = self.rows_for(rec) {
-            Self::push(rows, rec);
-        }
+        self.rows_for(rec).and_then(|rows| Self::push(rows, rec))
     }
 
     /// The PTR observations of one service type (the PTR owner name;
@@ -179,9 +182,28 @@ impl RecordCache {
         changed
     }
 
+    /// Direct row access for tests setting up state the ingest path
+    /// cannot express — backdating a row's `received_at`, planting a
+    /// row with wire bytes for the hex pane. The cache is otherwise
+    /// written only through ingest.
+    #[cfg(test)]
+    pub(super) fn instance_rows_mut(&mut self, instance: &str) -> &mut Vec<browse::RawRecord> {
+        self.instances
+            .entry(anomalies::name_key(instance))
+            .or_default()
+    }
+
+    /// [`RecordCache::instance_rows_mut`] for a host's rows.
+    #[cfg(test)]
+    pub(super) fn host_rows_mut(&mut self, host: &str) -> &mut Vec<browse::RawRecord> {
+        self.hosts.entry(anomalies::name_key(host)).or_default()
+    }
+
     /// The store `rec` belongs in, by kind: PTRs by service type (a
     /// subtype owner's PTRs separately), SRV/TXT and instance NSECs by
-    /// instance, everything host-owned by hostname.
+    /// instance, everything host-owned by hostname. An odd row an
+    /// instance owns (NS, CNAME, HINFO for the instance name) belongs
+    /// with its instance, as `handle_other` files it on the service.
     fn rows_for(&mut self, rec: &browse::RawRecord) -> Option<&mut Vec<browse::RawRecord>> {
         match rec.rtype {
             // Reverse-mapping PTRs map addresses to hostnames; they are
@@ -219,8 +241,8 @@ impl RecordCache {
         }
     }
 
-    /// The instance's live SRVs, oldest first, like
-    /// `ServiceEntry::live_srvs`.
+    /// The instance's live SRVs, oldest first, as the host rule reads
+    /// them (#453).
     fn live_srvs_of(&self, instance: &str) -> impl Iterator<Item = &browse::RawRecord> {
         self.instances
             .get(&anomalies::name_key(instance))
@@ -231,12 +253,17 @@ impl RecordCache {
 
     /// Replace-by-identity insert (`push_record` semantics): one row per
     /// (owner, rtype, rdata, source, link); the newest observation wins
-    /// and keeps the first-seen position.
-    fn push(rows: &mut Vec<browse::RawRecord>, rec: &browse::RawRecord) {
+    /// and keeps the first-seen position, returning the observation it
+    /// replaced.
+    fn push(
+        rows: &mut Vec<browse::RawRecord>,
+        rec: &browse::RawRecord,
+    ) -> Option<browse::RawRecord> {
         if let Some(pos) = rows.iter().position(|r| same_observation(r, rec)) {
-            rows[pos] = rec.clone();
+            Some(std::mem::replace(&mut rows[pos], rec.clone()))
         } else {
             rows.push(rec.clone());
+            None
         }
     }
 }
@@ -247,7 +274,7 @@ impl RecordCache {
 /// (#264). A PTR target is a name and folds ASCII case
 /// (`same_ptr_target`); any other rdata is exact (TXT data is
 /// case-sensitive).
-fn same_observation(a: &browse::RawRecord, b: &browse::RawRecord) -> bool {
+pub(super) fn same_observation(a: &browse::RawRecord, b: &browse::RawRecord) -> bool {
     a.rtype == b.rtype
         && anomalies::name_key(&a.name) == anomalies::name_key(&b.name)
         && (if a.rtype == 12 {

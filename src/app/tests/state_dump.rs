@@ -199,13 +199,7 @@ fn dump_reports_interest_query_state_and_truncation() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     // Age the SRV into the refresh window and drive one refresh.
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.requery_expiring();
     app.flush_outbox();
     let dump = app.state_dump();

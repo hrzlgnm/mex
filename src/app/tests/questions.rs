@@ -176,13 +176,7 @@ fn questions_pane_shows_last_and_due() {
     // Continuous stream exists (browse timer); SRV refresh due now.
     app.poll_continuous();
     app.flush_outbox();
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.requery_expiring();
     app.flush_outbox();
     // An observed PTR question from a peer.
@@ -245,13 +239,7 @@ fn questions_pane_last_self_suppressed() {
     ingest(&mut app, &srv_record(120));
     select_instance(&mut app, "Test");
     app.poll_continuous();
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.requery_expiring();
     // Overhear a peer's SRV question so the next refresh is suppressed.
     let ev = query_event(

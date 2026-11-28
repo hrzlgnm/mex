@@ -932,8 +932,9 @@ pub struct App {
     enum_entries: Vec<EnumEntry>,
     pending_instances: Vec<PendingService>,
     /// Every in-scope record as observed, one store per kind (#456):
-    /// A/AAAA and host-owned rows live here once per host (#460), the
-    /// other kinds alongside the service copies until #461/#462.
+    /// A/AAAA and host-owned rows per host (#460), SRV, TXT and
+    /// instance NSEC rows per instance (#461); the PTR stores still
+    /// wait for their readers (#462).
     records: cache::RecordCache,
     /// The retained packets: the newest `RETAINED_PACKETS` that mDNS
     /// gives meaning, the analyzer's window and the hex pane's source.
@@ -968,6 +969,9 @@ pub struct ServiceEntry {
     pub hostname: String,
     pub port: u16,
     pub subtypes: Vec<Vec<u8>>,
+    /// The service's PTR and subtype PTR rows, the last kinds whose
+    /// store still files here (#462 moves them); its SRV, TXT and
+    /// instance NSEC rows are the cache's per-instance rows (#461).
     pub answers: Vec<browse::RawRecord>,
     /// Recently seen questions asking for this service:
     /// (name, type, querier, received_at, query packet bytes). Aged out
@@ -982,65 +986,12 @@ pub struct ServiceEntry {
 }
 
 impl ServiceEntry {
-    /// The service's live SRVs, oldest first: the records that name the
-    /// hosts it lives on.
-    fn live_srvs(&self) -> impl Iterator<Item = &browse::RawRecord> {
-        self.answers
-            .iter()
-            .filter(|r| r.rtype == 33 && r.ttl > r.received_at.elapsed().as_secs() as u32)
-    }
-
-    /// The hosts the service lives on (`anomalies::host_id`): its live
-    /// SRVs' targets, alternate targets included. A host whose SRV expired
-    /// or said goodbye is no longer one (#453).
-    pub(crate) fn live_hosts(&self) -> Vec<String> {
-        let mut hosts = Vec::new();
-        for r in self.live_srvs() {
-            if let Some(target) = srv_target(&r.rdata) {
-                let target = anomalies::host_id(target);
-                if !hosts.contains(&target) {
-                    hosts.push(target);
-                }
-            }
-        }
-        hosts
-    }
-
-    /// Whether a question for `name` (an ASCII-folded key, no root dot)
-    /// asks for this service: its instance name, a host it lives on
-    /// (`live_hosts`), or its service type.
-    pub(super) fn claims_question(&self, name: &str) -> bool {
-        crate::browse::instance_name(&self.instance, &self.service_type).to_ascii_lowercase()
-            == name
-            || self.live_hosts().iter().any(|h| h == name)
-            || self.service_type.to_ascii_lowercase() == name
-    }
-
-    /// The hosts the service lives on as its live SRVs name them, wire
-    /// case kept, without the root dot: one per host (`live_hosts`), for
-    /// address queries and interest pruning (#453). Alternate targets are
-    /// asked too, and a host whose SRV lapsed isn't, though `hostname`
-    /// keeps it as the last known host for the pane, so a device that goes
-    /// quiet keeps its header. A new SRV brings its host back.
-    pub(super) fn live_host_names(&self) -> Vec<&str> {
-        let mut seen = Vec::new();
-        let mut names = Vec::new();
-        for target in self.live_srvs().filter_map(|r| srv_target(&r.rdata)) {
-            let key = anomalies::host_id(target);
-            if !seen.contains(&key) {
-                seen.push(key);
-                names.push(target);
-            }
-        }
-        names
-    }
-
-    /// The service's own rows (PTR, SRV, TXT, instance NSEC), deduped
-    /// by name/type/rdata/source (latest wins), sorted by type then
-    /// source for display. Host-owned rows are not here: they live in
-    /// the cache once per host (#460), and `App::service_answers`
-    /// appends them for the view callers. Only tests read the
-    /// service's own rows in isolation.
+    /// The service's own PTR and subtype PTR rows, deduped by
+    /// name/type/rdata/source (latest wins), sorted by type then
+    /// source for display. Its SRV, TXT and instance NSEC rows are the
+    /// cache's per-instance rows (#461), its hosts' rows the cache's
+    /// per-host rows (#460); `App::service_answers` lists them all for
+    /// the view callers. Only tests read the PTR rows in isolation.
     #[cfg(test)]
     pub fn ordered_answers(&self) -> Vec<&browse::RawRecord> {
         let mut seen = HashSet::new();
@@ -1599,19 +1550,25 @@ impl App {
     /// (with a fresh last_seen, granting the usual grace period), so a
     /// withdrawn service reads as gone even while its SRV keeps getting
     /// answered. Services never enumerated (no PTR rows yet) fall back to
-    /// any-record liveness. Re-announced PTRs reactivate via push_record.
-    fn expire_stale_services(services: &mut [ServiceEntry]) {
+    /// any-record liveness, their instance rows in the cache included
+    /// (#461). Re-announced PTRs reactivate via push_record.
+    fn expire_stale_services(services: &mut [ServiceEntry], records: &cache::RecordCache) {
         let now = Instant::now();
         let is_live = |r: &browse::RawRecord| r.ttl > r.received_at.elapsed().as_secs() as u32;
         for svc in services.iter_mut() {
-            if !svc.is_active || svc.answers.is_empty() {
+            if !svc.is_active {
+                continue;
+            }
+            let instance = service_key(&svc.instance, &svc.service_type);
+            let own: Vec<&browse::RawRecord> = records.instance_rows(&instance);
+            if svc.answers.is_empty() && own.is_empty() {
                 continue;
             }
             let has_ptr = svc.answers.iter().any(|r| r.rtype == 12);
             let gone = if has_ptr {
                 !svc.answers.iter().any(|r| r.rtype == 12 && is_live(r))
             } else {
-                !svc.answers.iter().any(is_live)
+                !svc.answers.iter().any(&is_live) && !own.iter().any(|r| is_live(r))
             };
             if gone {
                 svc.is_active = false;
@@ -1629,7 +1586,7 @@ impl App {
         if self.records.expire() {
             self.touch();
         }
-        Self::expire_stale_services(&mut self.services);
+        Self::expire_stale_services(&mut self.services, &self.records);
         let before = self.services.len();
         self.services
             .retain(|s| s.is_active || now.duration_since(s.last_seen) < grace);
@@ -1692,12 +1649,23 @@ impl App {
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
             live.insert((full.clone(), 33));
             live.insert((full, 16));
-            for host in svc.live_host_names() {
+            for host in &self.service_live_host_names(svc) {
                 let host = host.to_ascii_lowercase();
                 live.insert((host.clone(), 1));
                 live.insert((host, 28));
             }
             for rec in &svc.answers {
+                live.insert((
+                    rec.name.trim_end_matches('.').to_ascii_lowercase(),
+                    rec.rtype,
+                ));
+            }
+            // The instance's SRV, TXT and NSEC rows are the cache's
+            // (#461): their keys count like the per-service copies' did.
+            for rec in self
+                .records
+                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+            {
                 live.insert((
                     rec.name.trim_end_matches('.').to_ascii_lowercase(),
                     rec.rtype,
@@ -1713,9 +1681,14 @@ impl App {
         }
         self.scheduler.evict(live);
         // Drop TXT expansion state for answers that no longer exist.
+        // TXT rows are the instance's in the cache (#461); the
+        // enumeration rows keep their own.
         let mut live_txt = HashSet::new();
         for svc in &self.services {
-            for rec in &svc.answers {
+            for rec in self
+                .records
+                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+            {
                 if rec.rtype == 16 {
                     live_txt.insert(Self::txt_key(rec));
                 }

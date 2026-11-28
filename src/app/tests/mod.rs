@@ -477,19 +477,6 @@ fn service_of<'a>(app: &'a App, instance: &str) -> &'a ServiceEntry {
         .unwrap_or_else(|| panic!("no service {instance}"))
 }
 
-/// Mutable `service_of`, for fixtures aging a service's own rows.
-fn service_of_mut<'a>(app: &'a mut App, instance: &str) -> &'a mut ServiceEntry {
-    let full = instance.trim_end_matches('.');
-    let key = full.to_lowercase();
-    let idx = app
-        .services
-        .iter()
-        .position(|s| service_key(&s.instance, &s.service_type) == key)
-        .or_else(|| app.services.iter().position(|s| s.instance == full))
-        .unwrap_or_else(|| panic!("no service {instance}"));
-    &mut app.services[idx]
-}
-
 /// Row types of a service's live rows: not a goodbye and not past TTL.
 /// Read through the service's view (#460): its own rows plus its
 /// hosts', as the panes show them.
@@ -731,8 +718,16 @@ fn service_with_expired_srv() -> App {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
-    for rec in app.services[0].answers.iter_mut().filter(|r| r.rtype == 33) {
-        rec.received_at = Instant::now() - Duration::from_secs(200);
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 200);
     app
+}
+
+/// Backdate every SRV row an instance owns in the cache (#461), the
+/// rows the per-service copies held until then.
+fn age_srv_rows(app: &mut App, instance: &str, secs: u64) {
+    for rec in app.records.instance_rows_mut(instance) {
+        if rec.rtype == 33 {
+            rec.received_at = Instant::now() - Duration::from_secs(secs);
+        }
+    }
 }

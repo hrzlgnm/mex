@@ -30,7 +30,7 @@ impl App {
             if full == name || (question && svc.service_type.to_ascii_lowercase() == name) {
                 add(anomalies::service_id(&svc.instance, &svc.service_type));
             }
-            if svc.live_hosts().contains(&name) {
+            if self.service_live_hosts(svc).contains(&name) {
                 add(anomalies::host_id(&name));
             }
         }

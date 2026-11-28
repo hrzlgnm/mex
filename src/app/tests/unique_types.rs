@@ -107,13 +107,7 @@ fn a_dampened_question_comes_back_only_through_the_refresh() {
     let srv_key = (INSTANCE.to_string(), 33);
     assert!(!asked(&rx).contains(&srv_key));
     // Aged into its 80% window, the refresh asks it.
-    for svc in &mut app.services {
-        for rec in &mut svc.answers {
-            if rec.rtype == 33 {
-                rec.received_at = Instant::now() - Duration::from_secs(100);
-            }
-        }
-    }
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.send_queries();
     assert!(asked(&rx).contains(&srv_key));
 }

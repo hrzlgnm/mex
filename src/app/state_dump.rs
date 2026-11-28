@@ -7,11 +7,15 @@ impl App {
     /// Live TXT pairs, deduped and sorted by key (expired and goodbye
     /// rows omitted). High-entropy values are redacted (keys kept) so
     /// dumps are safe to share; dedup runs after redaction so identical
-    /// keys collapse to one `key=*REDACTED*` row.
-    pub(super) fn txt_records_for_dump(svc: &ServiceEntry) -> Vec<String> {
+    /// keys collapse to one `key=*REDACTED*` row. TXT rows are the
+    /// instance's in the cache (#461).
+    pub(super) fn txt_records_for_dump(&self, svc: &ServiceEntry) -> Vec<String> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        for rec in &svc.answers {
+        for rec in self
+            .records
+            .instance_rows(&service_key(&svc.instance, &svc.service_type))
+        {
             if rec.rtype != 16 || rec.ttl == 0 {
                 continue;
             }
@@ -109,7 +113,7 @@ impl App {
             hostname: svc.hostname.clone(),
             port: svc.port,
             addresses,
-            txt_records: Self::txt_records_for_dump(svc),
+            txt_records: self.txt_records_for_dump(svc),
             is_active: svc.is_active,
             last_seen_age_secs: svc.last_seen.elapsed().as_secs(),
             subtypes,
@@ -220,6 +224,14 @@ impl App {
         };
         for svc in &self.services {
             for rec in &svc.answers {
+                answer_key(&rec.name, rec.rtype);
+            }
+            // The instance's SRV, TXT and NSEC rows are the cache's
+            // (#461): their interests count like the copies' did.
+            for rec in self
+                .records
+                .instance_rows(&service_key(&svc.instance, &svc.service_type))
+            {
                 answer_key(&rec.name, rec.rtype);
             }
         }
