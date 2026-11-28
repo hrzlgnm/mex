@@ -969,14 +969,15 @@ pub struct ServiceEntry {
     pub hostname: String,
     pub port: u16,
     pub subtypes: Vec<Vec<u8>>,
-||||||| parent of 16e4e12 (refactor: hold SRV, TXT and NSEC per instance in the cache)
+||||||| parent of de51b1a (refactor: hold SRV, TXT and NSEC per instance in the cache)
     pub answers: Vec<browse::RawRecord>,
 =======
     /// The service's PTR and subtype PTR rows, the last kinds whose
     /// store still files here (#462 moves them); its SRV, TXT and
     /// instance NSEC rows are the cache's per-instance rows (#461).
     pub answers: Vec<browse::RawRecord>,
->>>>>>> 16e4e12 (refactor: hold SRV, TXT and NSEC per instance in the cache)
+>>>>>>> de51b1a (refactor: hold SRV, TXT and NSEC per instance in the cache)
+>>>>>>> theirs
     /// Recently seen questions asking for this service:
     /// (name, type, querier, received_at, query packet bytes). Aged out
     /// after `QUESTION_WINDOW`, bounded by `QUESTION_CAP`.
