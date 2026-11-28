@@ -47,6 +47,7 @@ fn srv_copy(at: Instant) -> browse::Event {
 #[test]
 fn a_repeat_after_our_query_names_mex_on_the_answers_row() {
     let mut app = App::new().unwrap();
+    app.set_multicast_rate_findings(true);
     ingest(&mut app, &ptr_record(4500));
     let base = Instant::now() - Duration::from_secs(2);
     let ms = |n| base + Duration::from_millis(n);

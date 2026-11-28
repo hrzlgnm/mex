@@ -33,6 +33,13 @@ struct Args {
     #[arg(long)]
     passive: bool,
 
+    /// Report multicast-rate-limit findings (experimental)
+    #[arg(
+        long,
+        long_help = "Report multicast-rate-limit findings: responders multicasting a record again within a second (RFC 6762 §6). Experimental and off by default while the check is polished: on a busy network, mex's own startup queries still trigger most of them."
+    )]
+    multicast_rate_limit: bool,
+
     /// Network interfaces to use for mDNS discovery
     #[arg(
         long,
@@ -63,6 +70,14 @@ struct Args {
         long_help = "Minimum log level recorded by every active sink (off, error, warn, info, debug, trace). When omitted, the file sink records info and above and headless stderr records warn and above, as before. When provided, the chosen level applies to all active sinks."
     )]
     log_level: Option<log::LevelFilter>,
+}
+
+/// Apply the flags that choose which findings are reported.
+fn apply_finding_flags(app: &mut app::App, args: &Args) {
+    if args.multicast_rate_limit {
+        log::info!("mex: multicast-rate-limit findings enabled");
+        app.set_multicast_rate_findings(true);
+    }
 }
 
 fn parse_log_level(value: &str) -> Result<log::LevelFilter, String> {
@@ -100,6 +115,7 @@ fn main() -> Result<()> {
     } else {
         app::App::new()?
     };
+    apply_finding_flags(&mut app, &args);
     let res = app.run(&mut terminal);
     ui::try_restore(has_tui)?;
     res
@@ -108,6 +124,26 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multicast_rate_limit_flag_parses() {
+        let args = Args::try_parse_from(["mex"]).unwrap();
+        assert!(!args.multicast_rate_limit, "off by default");
+        let args = Args::try_parse_from(["mex", "--multicast-rate-limit"]).unwrap();
+        assert!(args.multicast_rate_limit);
+    }
+
+    #[test]
+    fn the_multicast_rate_limit_flag_turns_its_findings_on() {
+        let mut app = app::App::new().unwrap();
+        apply_finding_flags(&mut app, &Args::try_parse_from(["mex"]).unwrap());
+        assert!(!app.multicast_rate_findings());
+        apply_finding_flags(
+            &mut app,
+            &Args::try_parse_from(["mex", "--multicast-rate-limit"]).unwrap(),
+        );
+        assert!(app.multicast_rate_findings());
+    }
 
     #[test]
     fn passive_flag_parses() {

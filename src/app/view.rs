@@ -709,6 +709,13 @@ impl App {
     }
 
     /// Listen-only mode (`--passive`): never transmit queries.
+    /// Whether `multicast-rate-limit` findings are reported
+    /// (`--multicast-rate-limit`).
+    #[cfg(test)]
+    pub fn multicast_rate_findings(&self) -> bool {
+        self.multicast_rate_findings
+    }
+
     pub fn is_passive(&self) -> bool {
         self.passive
     }
