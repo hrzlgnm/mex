@@ -220,12 +220,18 @@ impl RecordCache {
 
 /// The observation identity `push_record` replaces by: ASCII-folded
 /// owner name (the store key already folds it, so the name comparison
-/// normalizes root-dot variants too), exact rdata (TXT is case-sensitive),
-/// source and ingress link (#264).
+/// normalizes root-dot variants too), rdata, source and ingress link
+/// (#264). A PTR target is a name and folds ASCII case
+/// (`same_ptr_target`); any other rdata is exact (TXT data is
+/// case-sensitive).
 fn same_observation(a: &browse::RawRecord, b: &browse::RawRecord) -> bool {
     a.rtype == b.rtype
         && anomalies::name_key(&a.name) == anomalies::name_key(&b.name)
-        && a.rdata == b.rdata
+        && (if a.rtype == 12 {
+            same_ptr_target(a, b)
+        } else {
+            a.rdata == b.rdata
+        })
         && a.source == b.source
         && a.ifindex == b.ifindex
 }

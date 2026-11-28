@@ -430,3 +430,19 @@ fn observation_identity_matches_across_root_dot_variants() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].ttl, 0, "goodbye across root-dot variant filed");
 }
+
+#[test]
+fn ptr_goodbye_matches_case_varied_target() {
+    let mut cache = RecordCache::default();
+    cache.insert(&ptr_for(
+        "_http._tcp.local.",
+        "Test._http._tcp.local.",
+        4500,
+    ));
+    // PTR rdata is a DNS name; a case-varied TTL-0 goodbye must replace
+    // the announcement, not become a second row.
+    cache.insert(&ptr_for("_http._tcp.local.", "TEST._HTTP._TCP.LOCAL.", 0));
+    let rows = cache.ptrs_of_type("_http._tcp.local.");
+    assert_eq!(rows.len(), 1, "case-varied goodbye replaces");
+    assert_eq!(rows[0].ttl, 0);
+}
