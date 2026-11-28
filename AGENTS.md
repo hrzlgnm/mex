@@ -87,9 +87,9 @@ Headless run (no TTY) logs to stderr.
   ours and other queriers' alike, and move to the service on promotion.
   A service lives on a host only while a live SRV of its names it
   (`ServiceEntry::live_hosts`, #453) for question routing, sightings and
-  its A/AAAA refreshes; address queries and interest pruning ask
-  `ServiceEntry::current_host` (the stored host, while a live SRV names
-  it). `hostname` stays the last known host for pane grouping and record
+  its A/AAAA refreshes; address queries and interest pruning ask every
+  live host (`ServiceEntry::live_host_names`, wire case kept, alternate
+  targets included). `hostname` stays the last known host for pane grouping and record
   routing, so a device that goes quiet keeps its header and its rows.
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA

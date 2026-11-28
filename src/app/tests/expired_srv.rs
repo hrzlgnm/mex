@@ -45,7 +45,7 @@ fn a_dot_target_names_no_host() {
     none.flush_bit = true;
     ingest(&mut app, &none);
     assert!(app.services[0].live_hosts().is_empty());
-    assert!(app.services[0].current_host().is_none());
+    assert!(app.services[0].live_host_names().is_empty());
 }
 
 /// An A record for test.local at 83% of its 120 s TTL: refresh due.
@@ -101,4 +101,44 @@ fn a_sibling_naming_the_host_keeps_its_address_refreshed() {
         refreshes_address(&app),
         "the sibling's live SRV names the host"
     );
+}
+
+#[test]
+fn every_live_host_is_asked_for_its_addresses() {
+    // Alternate targets too, while the stored host is live and after its
+    // SRV lapses.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    let mut alt = raw_record(
+        "Test._http._tcp.local.",
+        33,
+        "SRV",
+        "0 0 8080 Alt.local.",
+        120,
+    );
+    alt.flush_bit = true;
+    ingest(&mut app, &alt);
+    ingest(&mut app, &srv_record(120));
+    assert_eq!(app.services[0].hostname, "test.local.");
+    let asked = |app: &App, host: &str| {
+        let wanted = app.desired_continuous();
+        [1, 28]
+            .iter()
+            .all(|t| wanted.contains_key(&(host.to_string(), *t)))
+    };
+    assert!(asked(&app, "test.local") && asked(&app, "alt.local"));
+    assert_eq!(
+        app.desired_continuous()[&("alt.local".to_string(), 1)],
+        "Alt.local",
+        "wire case kept"
+    );
+    for rec in app.services[0]
+        .answers
+        .iter_mut()
+        .filter(|r| r.rtype == 33 && r.rdata.ends_with(" test.local."))
+    {
+        rec.received_at = Instant::now() - Duration::from_secs(200);
+    }
+    assert!(!asked(&app, "test.local"), "the lapsed host");
+    assert!(asked(&app, "alt.local"), "the live alternate");
 }

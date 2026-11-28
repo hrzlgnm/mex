@@ -1009,14 +1009,23 @@ impl ServiceEntry {
             || self.service_type.to_ascii_lowercase() == name
     }
 
-    /// The stored host, while a live SRV still names it (#453). `hostname`
-    /// itself is the last known host and only groups the service in the
-    /// pane, so a device that goes quiet keeps its header; address queries
-    /// and interest pruning use this instead, so mex stops asking for a
-    /// host nothing advertises any more. A new SRV brings it back.
-    pub(super) fn current_host(&self) -> Option<&str> {
-        let host = self.hostname.trim_end_matches('.');
-        (!host.is_empty() && self.live_hosts().contains(&anomalies::host_id(host))).then_some(host)
+    /// The hosts the service lives on as its live SRVs name them, wire
+    /// case kept, without the root dot: one per host (`live_hosts`), for
+    /// address queries and interest pruning (#453). Alternate targets are
+    /// asked too, and a host whose SRV lapsed isn't, though `hostname`
+    /// keeps it as the last known host for the pane, so a device that goes
+    /// quiet keeps its header. A new SRV brings its host back.
+    pub(super) fn live_host_names(&self) -> Vec<&str> {
+        let mut seen = Vec::new();
+        let mut names = Vec::new();
+        for target in self.live_srvs().filter_map(|r| srv_target(&r.rdata)) {
+            let key = anomalies::host_id(target);
+            if !seen.contains(&key) {
+                seen.push(key);
+                names.push(target);
+            }
+        }
+        names
     }
 
     /// Raw answers deduped by name/type/rdata/source (latest wins), sorted by
@@ -1728,7 +1737,7 @@ impl App {
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
             live.insert((full.clone(), 33));
             live.insert((full, 16));
-            if let Some(host) = svc.current_host() {
+            for host in svc.live_host_names() {
                 let host = host.to_ascii_lowercase();
                 live.insert((host.clone(), 1));
                 live.insert((host, 28));
