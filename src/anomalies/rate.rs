@@ -177,22 +177,28 @@ pub(super) fn check_query_rate(
             }
         }
     }
-    let mut verdicts: HashMap<AskingKey, Option<Repeats>> = HashMap::new();
+    let mut verdicts: HashMap<(AskingKey, Option<Link>), Option<Repeats>> = HashMap::new();
     for q in questions
         .iter()
         .filter(|q| is_continuous_querier(&q.source))
     {
         let key = asking_key(q.name, q.rtype, q.source);
-        // The row stands for every link the querier asked on: its worst
-        // link (the shortest gap) decides.
-        let verdict = verdicts.entry(key.clone()).or_insert_with(|| {
-            times.get(&key).and_then(|links| {
-                links
-                    .values()
-                    .filter_map(|t| repeats(t.clone()))
-                    .min_by_key(|r| r.min_gap)
-            })
-        });
+        let link = q.link.map(|(iface, index)| (iface.to_string(), index));
+        // A sighting is one asking on its own link, judged on that link. A
+        // row stands for every link the querier asked on: its worst link
+        // (the shortest gap) decides.
+        let verdict = verdicts
+            .entry((key.clone(), link.clone()))
+            .or_insert_with(|| {
+                let links = times.get(&key)?;
+                match &link {
+                    Some(link) => repeats(links.get(link)?.clone()),
+                    None => links
+                        .values()
+                        .filter_map(|t| repeats(t.clone()))
+                        .min_by_key(|r| r.min_gap),
+                }
+            });
         let Some(rep) = verdict else {
             continue;
         };

@@ -259,3 +259,36 @@ fn a_pending_instance_of_another_name_leaves_the_storm_unowned() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].service, anomalies::UNATTRIBUTED_SERVICE);
 }
+
+#[test]
+fn a_storm_claimed_by_a_new_row_is_counted_once() {
+    // Unowned at first, then the service appears and the querier asks
+    // again: the row replaces the sighting, one finding remains.
+    let mut app = App::new().unwrap();
+    storm_ended(
+        &mut app,
+        "test.local.",
+        4,
+        Duration::from_millis(200),
+        Duration::from_secs(2),
+    );
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    storm_at(&mut app, "TEST.local.", 1, Duration::from_millis(200));
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].service, "Test._http._tcp.local");
+}
+
+#[test]
+fn a_violation_on_one_link_stays_on_that_link() {
+    let mut app = App::new().unwrap();
+    storm_at(&mut app, "echo-dot.local.", 2, Duration::from_millis(200));
+    let mut ev = query_event("echo-dot.local.", 28, "AAAA", false, Vec::new(), chatty());
+    ev.questions[0].iface = "wlan0".to_string();
+    ev.questions[0].ifindex = 3;
+    ingest_packet(&mut app, ev);
+    let found = rate(&app);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].source.as_deref(), Some("192.168.1.70:5353@eth0"));
+}

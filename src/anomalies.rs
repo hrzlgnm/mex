@@ -324,6 +324,10 @@ pub struct QuestionView<'a> {
     /// `RawRecord::source_label`, so one address on two links stays two
     /// findings.
     pub source_label: String,
+    /// The ingress link it was asked on (interface name and index), when
+    /// the view stands for one asking: a question sighting. `None` for a
+    /// Questions row, which stands for every link the querier asked on.
+    pub link: Option<(&'a str, u32)>,
 }
 
 /// One transmitted A/AAAA lookup for a live SRV target.

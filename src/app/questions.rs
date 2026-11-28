@@ -83,7 +83,11 @@ impl App {
         // service names) is sighted instead, like out-of-scope questions,
         // so the analyzer still judges its rate; ownership resolves when it
         // runs, so a service that appears later claims it.
-        if !owned {
+        if owned {
+            // A row now stands for this asking: a sighting filed while
+            // nothing owned the name would count the same storm twice.
+            self.drop_question_sightings(q);
+        } else {
             self.ingest_sighting(SightingKind::Question, q.clone());
         }
     }

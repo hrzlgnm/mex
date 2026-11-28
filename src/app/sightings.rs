@@ -69,6 +69,25 @@ impl App {
     /// the goodbye paths, so no real answer row is marked gone); a
     /// known answer is never a goodbye. Re-filing moves the sighting to
     /// the back, so the cap evicts the one seen least recently.
+    /// Drop the question sightings a Questions row now stands for (#450):
+    /// same name (ASCII-folded), type and querier, on any link, since the
+    /// row keeps none.
+    pub(super) fn drop_question_sightings(&mut self, q: &browse::RawRecord) {
+        let before = self.sightings.len();
+        self.sightings.retain(|s| {
+            !(s.kind == SightingKind::Question
+                && s.rec.rtype == q.rtype
+                && s.rec.source == q.source
+                && s.rec
+                    .name
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(q.name.trim_end_matches('.')))
+        });
+        if self.sightings.len() != before {
+            self.touch();
+        }
+    }
+
     pub(super) fn ingest_sighting(&mut self, kind: SightingKind, rec: browse::RawRecord) {
         if kind == SightingKind::Response && rec.ttl == 0 {
             let before = self.sightings.len();
