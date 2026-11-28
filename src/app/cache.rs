@@ -110,6 +110,40 @@ impl RecordCache {
         out
     }
 
+    /// The PTR and subtype PTR observations that name one service
+    /// instance `(instance, service_type)`: the rows `handle_ptr`
+    /// files on the service (or its pending instance) — its type's
+    /// PTRs, a shorter type's PTRs whose multi-label target names it
+    /// as the deeper type, and the subtype PTRs naming it. First-seen
+    /// order. What the per-service copies held until #462.
+    pub(super) fn instance_ptrs(
+        &self,
+        instance: &str,
+        service_type: &str,
+    ) -> Vec<&browse::RawRecord> {
+        let type_key = anomalies::name_key(service_type);
+        let mut out = Vec::new();
+        for (owner_key, rows) in &self.ptr {
+            // The type's own PTRs, and a shorter type's: a multi-label
+            // target under the shorter owner names an instance of the
+            // deeper type, so its rows can belong to this service.
+            if owner_key != &type_key && !type_key.ends_with(&format!(".{owner_key}")) {
+                continue;
+            }
+            out.extend(
+                rows.iter()
+                    .filter(|r| ptr_names_instance(r, instance, service_type)),
+            );
+        }
+        for rows in self.subtypes.values() {
+            out.extend(
+                rows.iter()
+                    .filter(|r| ptr_names_instance(r, instance, service_type)),
+            );
+        }
+        out
+    }
+
     /// The SRV, TXT and instance-NSEC observations of one instance (its
     /// full owner name). First-seen order.
     pub(super) fn instance_rows(&self, instance: &str) -> Vec<&browse::RawRecord> {
