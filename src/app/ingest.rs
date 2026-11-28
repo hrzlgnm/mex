@@ -935,10 +935,13 @@ impl App {
                 &self.services[idx].instance,
                 &self.services[idx].service_type,
             );
+            // Any other live row of the same name+type keeps the service
+            // up: a different SRV target from the same responder is still
+            // an active announcement. The withdrawn observation itself is
+            // already a goodbye in the cache, so it cannot match Live.
             self.records.instance_rows(&key).into_iter().any(|r| {
                 r.rtype == rec.rtype
                     && r.name.eq_ignore_ascii_case(&rec.name)
-                    && !(r.source == rec.source && r.ifindex == rec.ifindex)
                     && record_liveness(r) == RecordLiveness::Live
             })
         };
