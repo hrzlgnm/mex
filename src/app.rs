@@ -969,7 +969,7 @@ pub struct ServiceEntry {
     pub hostname: String,
     pub port: u16,
     pub subtypes: Vec<Vec<u8>>,
-||||||| parent of a822706 (refactor: hold PTRs per type in the cache; pending instances and enumeration rows as views)
+||||||| parent of b8f71a3 (refactor: hold SRV, TXT and NSEC per instance in the cache)
     pub answers: Vec<browse::RawRecord>,
 =======
     /// The service's PTR and subtype PTR rows, the last kinds whose
@@ -992,6 +992,7 @@ pub struct ServiceEntry {
 
 impl ServiceEntry {
 <<<<<<< HEAD
+>>>>>>> theirs
     /// Questions sorted by type, then newest first — mirroring how answers
     /// sort by type. Reverse age keeps the freshest query for each type on
     /// top while the cursor identity (name/type/source) stays stable.
@@ -1636,6 +1637,17 @@ impl App {
                     self.records
                         .instance_rows(&service_key(&svc.instance, &svc.service_type)),
                 )
+            {
+                live.insert((
+                    rec.name.trim_end_matches('.').to_ascii_lowercase(),
+                    rec.rtype,
+                ));
+            }
+            // The instance's SRV, TXT and NSEC rows are the cache's
+            // (#461): their keys count like the per-service copies' did.
+            for rec in self
+                .records
+                .instance_rows(&service_key(&svc.instance, &svc.service_type))
             {
                 live.insert((
                     rec.name.trim_end_matches('.').to_ascii_lowercase(),
