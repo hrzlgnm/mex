@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.27.0](https://github.com/hrzlgnm/mex/compare/v0.26.0...v0.27.0) (2026-11-28)
+
+
+### Features
+
+* dump the record cache in the state dump ([#474](https://github.com/hrzlgnm/mex/issues/474)) ([b694760](https://github.com/hrzlgnm/mex/commit/b694760d8484cef4cd95ccb551c0cde4be9a3614))
+* replay classic pcap captures offline (--capture) ([#472](https://github.com/hrzlgnm/mex/issues/472)) ([809cdda](https://github.com/hrzlgnm/mex/commit/809cddae4709377ceffd120cb2a9b20612ad3b30))
+
+
+### Documentation
+
+* describe the record cache and view accessors ([#468](https://github.com/hrzlgnm/mex/issues/468)) ([1c26738](https://github.com/hrzlgnm/mex/commit/1c26738c2d08e5cd4602006454e411d89c1136bb))
+
+
+### Code Refactoring
+
+* add the record cache module ([#464](https://github.com/hrzlgnm/mex/issues/464)) ([b4fa7be](https://github.com/hrzlgnm/mex/commit/b4fa7be2238e6a0a57df8fefb1e18a23d0cc0c68))
+* hold addresses and host records once per host in the cache ([#465](https://github.com/hrzlgnm/mex/issues/465)) ([5811d3d](https://github.com/hrzlgnm/mex/commit/5811d3dbb00052dca47179a5837139dda4ba6d30))
+* hold PTRs per type in the cache; pending instances and enumeration rows as views ([#467](https://github.com/hrzlgnm/mex/issues/467)) ([d9838a4](https://github.com/hrzlgnm/mex/commit/d9838a47367080cc4227aff0c04272e4c287b41a))
+* hold SRV, TXT and NSEC per instance in the cache ([#466](https://github.com/hrzlgnm/mex/issues/466)) ([be22e3b](https://github.com/hrzlgnm/mex/commit/be22e3befb9743afa5be386a229777e50453d120))
+
 ## [0.26.0](https://github.com/hrzlgnm/mex/compare/v0.25.0...v0.26.0) (2026-11-28)
 
 
