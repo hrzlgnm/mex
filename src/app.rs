@@ -969,10 +969,6 @@ pub struct ServiceEntry {
     pub hostname: String,
     pub port: u16,
     pub subtypes: Vec<Vec<u8>>,
-||||||| parent of d988c98 (refactor: hold PTRs per type in the cache; pending instances and enumeration rows as views)
->>>>>>> c11557c (fix: resolve rebase conflict artifacts)
-=======
->>>>>>> e4be221 (fix: resolve rebase conflict artifacts)
     /// Recently seen questions asking for this service:
     /// (name, type, querier, received_at, query packet bytes). Aged out
     /// after `QUESTION_WINDOW`, bounded by `QUESTION_CAP`.
