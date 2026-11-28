@@ -87,7 +87,8 @@ Headless run (no TTY) logs to stderr.
   ours and other queriers' alike, and move to the service on promotion.
   A service lives on a host only while a live SRV of its names it
   (`ServiceEntry::live_hosts`, #453): question routing and sightings
-  match those hosts, and address queries and interest pruning ask
+  match those hosts, a service's A/AAAA rows are refreshed only for
+  those hosts, and address queries and interest pruning ask
   `ServiceEntry::current_host` (the stored host, while a live SRV names
   it). `hostname` stays the last known host for pane grouping, so a
   device that goes quiet keeps its header.

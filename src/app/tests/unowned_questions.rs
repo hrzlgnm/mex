@@ -412,3 +412,58 @@ fn a_dot_target_names_no_host() {
     assert!(app.services[0].live_hosts().is_empty());
     assert!(app.services[0].current_host().is_none());
 }
+
+/// An A record for test.local at 83% of its 120 s TTL: refresh due.
+fn address_due() -> browse::RawRecord {
+    let mut a = raw_record("test.local.", 1, "A", "192.168.1.10", 120);
+    a.flush_bit = true;
+    a.received_at = Instant::now() - Duration::from_secs(100);
+    a
+}
+
+fn refreshes_address(app: &App) -> bool {
+    app.scheduler
+        .refresh_rows()
+        .keys()
+        .any(|r| r.0 == "test.local" && r.1 == 1)
+}
+
+#[test]
+fn an_address_outliving_its_srv_is_not_refreshed() {
+    let mut app = service_with_expired_srv();
+    ingest(&mut app, &address_due());
+    app.requery_expiring();
+    assert!(
+        !refreshes_address(&app),
+        "no refresh for a host no live SRV names"
+    );
+}
+
+#[test]
+fn a_sibling_naming_the_host_keeps_its_address_refreshed() {
+    let mut app = service_with_expired_srv();
+    let mut ptr = raw_record(
+        "_ipp._tcp.local.",
+        12,
+        "PTR",
+        "Other._ipp._tcp.local.",
+        4500,
+    );
+    ptr.flush_bit = false;
+    ingest(&mut app, &ptr);
+    let mut srv = raw_record(
+        "Other._ipp._tcp.local.",
+        33,
+        "SRV",
+        "0 0 631 test.local.",
+        120,
+    );
+    srv.flush_bit = true;
+    ingest(&mut app, &srv);
+    ingest(&mut app, &address_due());
+    app.requery_expiring();
+    assert!(
+        refreshes_address(&app),
+        "the sibling's live SRV names the host"
+    );
+}

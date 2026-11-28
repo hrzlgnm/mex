@@ -581,7 +581,17 @@ impl App {
                 .push((row, rec.ttl, due));
         };
         for svc in &self.services {
-            svc.answers.iter().for_each(&mut scan);
+            // A service's address rows are refreshed only for a host a
+            // live SRV of its names (#453): one that outlived its SRV is no
+            // interest of this service. A sibling whose live SRV names the
+            // host still keeps the shared row fresh.
+            let hosts = svc.live_hosts();
+            svc.answers
+                .iter()
+                .filter(|r| {
+                    !matches!(r.rtype, 1 | 28) || hosts.contains(&anomalies::host_id(&r.name))
+                })
+                .for_each(&mut scan);
         }
         for entry in &self.enum_entries {
             entry.answers.iter().for_each(&mut scan);
