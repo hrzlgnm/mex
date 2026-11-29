@@ -43,10 +43,29 @@ fn replay_fixture(path: &Path) -> App {
     app
 }
 
-/// One field of a finding line: `-` when absent, line breaks escaped so
-/// every finding stays on one line.
+/// One field of a finding line: `-` when absent. The encoding is
+/// reversible, so two different values never write the same text: a
+/// backslash is escaped first, then line breaks (each finding stays on
+/// one line) and `|` (the column separator), and a value that is just
+/// `-` reads `\-`, apart from an absent one.
 fn field(value: Option<&str>) -> String {
-    value.map_or_else(|| "-".to_string(), |v| v.replace('\n', "\\n"))
+    let Some(v) = value else {
+        return "-".to_string();
+    };
+    if v == "-" {
+        return "\\-".to_string();
+    }
+    let mut out = String::with_capacity(v.len());
+    for c in v.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '|' => out.push_str("\\|"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// A finding's record type as name and number (`SRV/33`), so a change to
@@ -411,6 +430,25 @@ fn a_truncated_replay_is_reported_and_never_snapshotted() {
         );
         assert!(!scratch.0.join("cut.snap").exists());
     }
+}
+
+#[test]
+fn fields_escape_unambiguously() {
+    // Each pair once wrote the same text.
+    let pairs = [
+        ("a\nb", "a\\nb"),
+        ("a\rb", "a\\rb"),
+        ("a | b", "a \\| b"),
+        ("a\\", "a\\\\"),
+    ];
+    for (one, other) in pairs {
+        assert_ne!(field(Some(one)), field(Some(other)), "{one:?} vs {other:?}");
+    }
+    assert_ne!(field(Some("-")), field(None));
+    assert_eq!(field(None), "-");
+    assert_eq!(field(Some("-")), "\\-");
+    assert_eq!(field(Some("a\nb|c\\d")), "a\\nb\\|c\\\\d");
+    assert_eq!(field(Some("plain text")), "plain text");
 }
 
 #[test]
