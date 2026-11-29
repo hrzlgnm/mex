@@ -80,7 +80,15 @@ them on.
   closed and drained (`--dump-state`, tests). Child modules: `pcap`
   (file reader, pcapng refused), `frame` (link layer, VLAN, IPv4/IPv6,
   UDP: just enough to find the datagram). Tests in `src/capture/tests/`;
-  the app-level ones in `src/app/tests/capture.rs`.
+  the app-level ones in `src/app/tests/capture.rs`. Snapshot tests on
+  real captures (#482, `src/app/tests/capture_snapshots.rs`): every
+  `tests/captures/*.pcap` is replayed (speed 0, rate findings on) and
+  its summary and sorted findings compared with its `.snap`;
+  `UPDATE_SNAPSHOTS=1 cargo test capture_snapshots` rewrites them, and a
+  PR that changes analyzer output commits the updated snapshots. Only
+  MIT/BSD captures, trimmed to UDP 5353; each fixture's source, upstream
+  commit, license and trimming command go in `tests/captures/README.md`,
+  the license texts in `tests/captures/licenses/`.
 * `src/app.rs` — browser state, query scheduling, ingest/expire, selection.
   Our own sent copies (`OwnSend`, #431) are kept apart from received
   packets, no older than a second before the oldest retained one and

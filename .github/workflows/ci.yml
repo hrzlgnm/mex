@@ -93,6 +93,7 @@ jobs:
               - '.github/workflows/build-reusable.yml'
               - '.github/workflows/ci.yml'
               - 'src/**'
+              - 'tests/**'
               - 'build.rs'
               - 'Cargo.toml'
               - 'Cargo.lock'

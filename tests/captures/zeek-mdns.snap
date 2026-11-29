@@ -1,0 +1,10 @@
+# zeek-mdns
+packets 18
+mdns_candidates 18
+parsed 18
+malformed 0
+skipped 0
+complete true
+truncated false
+
+findings 0

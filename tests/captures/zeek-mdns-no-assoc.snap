@@ -1,0 +1,10 @@
+# zeek-mdns-no-assoc
+packets 6
+mdns_candidates 6
+parsed 6
+malformed 0
+skipped 0
+complete true
+truncated false
+
+findings 0

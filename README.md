@@ -372,6 +372,26 @@ Requires no external commands — interface enumeration goes through the
 `if-addrs` crate. No root needed. Without a TTY it runs headless and logs
 to stderr.
 
+### Test captures
+
+`cargo test` also replays a few real mDNS captures from `tests/captures/`
+and compares what mex reports with a stored snapshot, so changes to the
+analysis show up as a diff. After an intended change, rewrite them with
+`UPDATE_SNAPSHOTS=1 cargo test capture_snapshots`.
+
+The captures are third-party test data, trimmed to mDNS traffic:
+
+- [Zeek](https://github.com/zeek/zeek) test traces, under Zeek's
+  BSD-style license;
+- device-setup captures from the
+  [IoT Sentinel](https://github.com/andypitcher/IoT_Sentinel) dataset,
+  under the MIT license.
+
+[`tests/captures/README.md`](tests/captures/README.md) lists each file's
+upstream path and commit, what it exercises, and how it was trimmed. The
+license texts are in [`tests/captures/licenses/`](tests/captures/licenses/).
+mex's own MIT license covers the code, not this test data.
+
 ## Known limitations
 
 **Subtypes of quiet publishers can remain hidden.** DNS-SD has no query
