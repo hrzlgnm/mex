@@ -36,7 +36,7 @@ impl Repeats {
     /// `asked 27 times in 6 s, as little as 0.2 s apart`.
     pub fn describe(&self, verb: &str) -> String {
         format!(
-            "{verb} {} times in {} s, as little as {} s apart",
+            "{verb} {} times in {}, as little as {} apart",
             self.count,
             fmt_secs(self.span),
             fmt_secs(self.min_gap)
@@ -72,21 +72,18 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
 /// Truncated, never rounded up: a 999 ms gap reads `0.99`, not `1`,
 /// which would look like it kept the one-second floor.
 pub(super) fn fmt_secs(d: Duration) -> String {
-    // Sub-millisecond precision so a 4 us gap reads as 0.000004 s instead
-    // of 0 s; sub-second gaps keep millisecond precision; whole seconds
-    // and above keep three decimals.
+    // Use the unit that keeps the value readable: microseconds below 1 ms,
+    // milliseconds below 1 s, seconds otherwise.
     let us = d.as_micros();
     if us < 1000 {
-        let s = format!("0.{:06}", us);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+        format!("{} us", us)
     } else {
         let ms = us / 1000;
         if ms < 1000 {
-            let s = format!("0.{:03}", ms);
-            s.trim_end_matches('0').trim_end_matches('.').to_string()
+            format!("{} ms", ms)
         } else {
             let s = format!("{}.{:03}", ms / 1000, ms % 1000);
-            s.trim_end_matches('0').trim_end_matches('.').to_string()
+            format!("{} s", s.trim_end_matches('0').trim_end_matches('.'))
         }
     }
 }

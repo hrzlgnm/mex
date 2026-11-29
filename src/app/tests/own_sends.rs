@@ -65,7 +65,7 @@ fn a_repeat_after_our_query_names_mex_on_the_answers_row() {
         .filter(|a| a.kind == anomalies::AnomalyKind::MulticastRateLimit)
         .map(|a| a.message)
         .collect();
-    let expected = "multicast 2 times in 0.25 s, as little as 0.25 s apart, 2 of 2 after \
+    let expected = "multicast 2 times in 250 ms, as little as 250 ms apart, 2 of 2 after \
                     mex's own queries, answering mex (this host) asking \
                     Test._http._tcp.local. SRV";
     assert_eq!(flood, [expected]);
