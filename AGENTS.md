@@ -271,6 +271,11 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   link behaves as before: the stream dampens to hourly,
   also when cached before the interest appeared (e.g. A/AAAA additionals);
   the 80%-TTL refresh takes over.
+* `Scheduler::browse_links` decides the links a stream's next browse
+  tick asks, for both the poll and the interest view (#509): DUE shows
+  a browse only when that tick, or one of the question's link streams,
+  sends on some link (never in passive mode or while transmission is
+  on hold); otherwise the projected refresh, or none.
 * While no family can transmit (`browse::TransmitState`, set by the
   listener's pause/resume), both schedules hold: nothing is counted as
   sent, discovery doesn't back off, refresh attempts aren't used (records
