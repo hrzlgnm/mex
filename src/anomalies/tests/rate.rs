@@ -1427,7 +1427,7 @@ fn unsolicited_copies_are_never_a_burst() {
     // keeps its finding and no responder finding appears.
     let at = base();
     let a = host_a(responder(), "eth0");
-    let events = sends(at, &a, &[0, 7, 14]);
+    let events = sends(at, &a, &[0, 50, 100]);
     let found = analyze_full(
         &[cached(&a)],
         &events,

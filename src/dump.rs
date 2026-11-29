@@ -191,6 +191,19 @@ pub struct DumpAnomaly {
     /// caused itself can be filtered out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_response_to_own: Option<bool>,
+    /// Per-send timings for `multicast-rate-limit` findings (#500);
+    /// omitted for other kinds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<DumpSend>,
+}
+
+/// One multicast send behind a `multicast-rate-limit` finding (#500).
+#[derive(serde::Serialize)]
+pub struct DumpSend {
+    pub received_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_ms: Option<u64>,
+    pub verdict: String,
 }
 
 /// The capture a replayed state came from (`--capture`, #471). Record

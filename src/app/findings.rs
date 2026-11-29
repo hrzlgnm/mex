@@ -250,11 +250,12 @@ impl App {
             claimed_hosts: claimed.clone(),
             device_names,
         };
-        let mut found = anomalies::analyze_observations(
+        let mut found = anomalies::analyze_observations_with_threshold(
             &snap,
             &self.raw_events,
             &self.own_sends,
             &address_queries,
+            self.multicast_rate_dampen_threshold,
         );
         // Opt-in while the check is polished (`--multicast-rate-limit`).
         if !self.multicast_rate_findings {

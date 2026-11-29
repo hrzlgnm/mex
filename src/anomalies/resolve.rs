@@ -299,6 +299,7 @@ pub(super) fn check_unresolved_path(
     ) + unicast_note;
     out.push(Anomaly {
         host: None,
+        sends: Vec::new(),
         kind: AnomalyKind::UnresolvedSrvTarget,
         severity: if explicit_negative {
             Severity::Warning

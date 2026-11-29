@@ -8,6 +8,7 @@ fn visible_scope_disambiguates_only_foreign_rdata() {
     fn finding(service: &str, rdata: &str) -> Anomaly {
         Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::SharedFlush,
             severity: Severity::Error,
             service: service.to_string(),

@@ -182,6 +182,7 @@ fn home_brings_back_every_leading_block() {
     let mut found = app.anomalies();
     found.push(anomalies::Anomaly {
         host: None,
+        sends: Vec::new(),
         kind: anomalies::AnomalyKind::TypeFormat,
         severity: anomalies::Severity::Info,
         service: "Test._http._tcp.local".to_string(),
