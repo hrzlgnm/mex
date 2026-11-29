@@ -586,6 +586,10 @@ pub fn analyze_observations(
     // the host header when a service claims the host, else under
     // `unattributed`. The services' views hold the same rows by
     // reference, so they skip them for the rate check only.
+    //
+    // The rate check judges packets already seen, so it covers every row
+    // still shown (#481): live rows, and goodbye or expired rows until
+    // their entry goes. Every other check reads live rows only.
     let mut host_store_rows: HashSet<*const RawRecord> = HashSet::new();
     for view in &snap.host_rows {
         let owner = if view.claimed {
@@ -595,16 +599,13 @@ pub fn analyze_observations(
         };
         for &rec in &view.records {
             host_store_rows.insert(std::ptr::from_ref(rec));
-            if !is_live(rec, now) {
-                continue;
-            }
+            multicasts.check(owner, rec, &mut out);
             // Reverse-mapping rows (#480) get their per-record checks here
             // too, once, owned by the host they resolve to; the services
             // that show them skip them below.
-            if is_reverse_ptr(&rec.name) {
+            if is_reverse_ptr(&rec.name) && is_live(rec, now) {
                 check_record(owner, rec, &mut out);
             }
-            multicasts.check(owner, rec, &mut out);
         }
         // A reverse name's view holds only its own rows: their TTL bases
         // are judged here, once, like their per-record checks.
@@ -627,16 +628,15 @@ pub fn analyze_observations(
         check_type_format(svc, &service_id, &mut out);
         check_subtypes(svc, &service_id, &mut out);
         for rec in svc.answers {
+            // Host-store rows were checked once per host above; a
+            // reverse-mapping row was too, from its own view.
+            if !host_store_rows.contains(&std::ptr::from_ref(*rec)) && !is_reverse_ptr(&rec.name) {
+                multicasts.check(&service_id, rec, &mut out);
+            }
             if !is_live(rec, now) || is_reverse_ptr(&rec.name) {
                 continue;
             }
             check_record(&service_id, rec, &mut out);
-            // Host-store rows were checked once per host above; a
-            // reverse-mapping name is no host, and its rows reach a
-            // service only through a malformed SRV target.
-            if !host_store_rows.contains(&std::ptr::from_ref(*rec)) && !is_reverse_ptr(&rec.name) {
-                multicasts.check(&service_id, rec, &mut out);
-            }
         }
         let own_rows: Vec<&RawRecord> = svc
             .answers
@@ -655,11 +655,11 @@ pub fn analyze_observations(
     }
 
     for rec in &snap.enum_answers {
+        multicasts.check(ENUMERATION_SERVICE, rec, &mut out);
         if !is_live(rec, now) {
             continue;
         }
         check_record(ENUMERATION_SERVICE, rec, &mut out);
-        multicasts.check(ENUMERATION_SERVICE, rec, &mut out);
         // Enumeration PTR targets name service types (or subtypes): a
         // malformed target means the name itself violates DNS-SD naming,
         // so flag the PTR row itself (with full record identity, so the
