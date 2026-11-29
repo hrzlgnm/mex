@@ -130,7 +130,7 @@ fn querier_repeating_a_question_within_a_second_is_flagged() {
     assert_eq!(a.source.as_deref(), Some("192.168.1.70:5353"));
     assert!(a.message.contains("asked 5 times in 1 s"), "{}", a.message);
     assert!(
-        a.message.contains("as little as 0.25 s apart"),
+        a.message.contains("as little as 250 ms apart"),
         "{}",
         a.message
     );
@@ -196,7 +196,7 @@ fn a_gap_just_under_a_second_never_reads_as_one() {
     let rate = rate_findings(&found);
     assert_eq!(rate.len(), 1, "{found:#?}");
     assert!(
-        rate[0].message.contains("as little as 0.99 s apart"),
+        rate[0].message.contains("as little as 999 ms apart"),
         "{}",
         rate[0].message
     );
@@ -315,7 +315,7 @@ fn an_enumeration_question_is_flagged_under_the_enumeration_row() {
     assert_eq!(rate.len(), 1, "{found:#?}");
     assert_eq!(rate[0].service, ENUMERATION_SERVICE);
     assert!(
-        rate[0].message.contains("asked 2 times in 0.3 s"),
+        rate[0].message.contains("asked 2 times in 300 ms"),
         "{}",
         rate[0].message
     );
@@ -344,16 +344,16 @@ fn repeats_report_count_span_and_closest_gap() {
         })
     );
     assert_eq!(
-        crate::anomalies::rate::fmt_secs(Duration::from_millis(6000)),
-        "6"
+        crate::anomalies::rate::fmt_duration(Duration::from_millis(6000)),
+        "6 s"
     );
     assert_eq!(
-        crate::anomalies::rate::fmt_secs(Duration::from_millis(250)),
-        "0.25"
+        crate::anomalies::rate::fmt_duration(Duration::from_millis(250)),
+        "250 ms"
     );
     assert_eq!(
-        crate::anomalies::rate::fmt_secs(Duration::from_millis(200)),
-        "0.2"
+        crate::anomalies::rate::fmt_duration(Duration::from_millis(200)),
+        "200 ms"
     );
 }
 
@@ -489,7 +489,7 @@ fn record_multicast_twice_within_a_second_is_flagged() {
         f.message
     );
     assert!(
-        f.message.contains("as little as 0.25 s apart"),
+        f.message.contains("as little as 250 ms apart"),
         "{}",
         f.message
     );
@@ -963,7 +963,7 @@ fn a_probe_answer_still_counts_as_the_last_multicast() {
     let flood = multicast_findings(&found);
     assert_eq!(flood.len(), 1, "{found:#?}");
     assert!(
-        flood[0].message.contains("as little as 0.75 s apart"),
+        flood[0].message.contains("as little as 751 ms apart"),
         "{}",
         flood[0].message
     );
@@ -1040,7 +1040,7 @@ fn our_query_right_before_the_repeats_names_mex() {
         .into();
     assert_eq!(
         own_flood_message(&a, &events, &own),
-        "multicast 3 times in 0.5 s, as little as 0.25 s apart, \
+        "multicast 3 times in 500 ms, as little as 250 ms apart, \
          3 of 3 after mex's own queries, answering mex (this host) asking Repeater.local. A"
     );
 }
@@ -1086,7 +1086,7 @@ fn our_query_on_another_link_or_for_another_name_is_ignored() {
     ];
     assert_eq!(
         own_flood_message(&a, &events, &own),
-        "multicast 2 times in 0.25 s, as little as 0.25 s apart"
+        "multicast 2 times in 250 ms, as little as 250 ms apart"
     );
 }
 
@@ -1100,7 +1100,7 @@ fn our_query_on_a_same_named_link_with_another_index_is_ignored() {
     old_eth0.ifindex = 7;
     assert_eq!(
         own_flood_message(&a, &events, &[old_eth0]),
-        "multicast 2 times in 0.25 s, as little as 0.25 s apart"
+        "multicast 2 times in 250 ms, as little as 250 ms apart"
     );
 }
 
@@ -1111,7 +1111,7 @@ fn our_query_more_than_a_second_before_is_ignored() {
     let own = [own_at(at, 0, "Repeater.local", rtype::A, "eth0")];
     assert_eq!(
         own_flood_message(&a, &events, &own),
-        "multicast 2 times in 0.2 s, as little as 0.2 s apart"
+        "multicast 2 times in 200 ms, as little as 200 ms apart"
     );
 }
 
@@ -1181,7 +1181,7 @@ fn probe_answers_are_neither_judged_nor_attributed_to_us() {
     let own = [own_at(at, 1355, "Repeater.local", rtype::A, "eth0")];
     assert_eq!(
         own_flood_message(&a, &events, &own),
-        "multicast 3 times in 1.36 s, as little as 0.3 s apart"
+        "multicast 3 times in 1.36 s, as little as 300 ms apart"
     );
 }
 
@@ -1191,7 +1191,7 @@ fn without_own_sends_the_text_is_unchanged() {
     let (a, events) = eth0_copies(at, &[0, 250, 500, 750, 1000]);
     assert_eq!(
         own_flood_message(&a, &events, &[]),
-        "multicast 5 times in 1 s, as little as 0.25 s apart"
+        "multicast 5 times in 1 s, as little as 250 ms apart"
     );
 }
 
@@ -1401,7 +1401,7 @@ fn bursts_for_two_queries_within_a_second_keep_the_row_finding() {
     assert!(
         flood[0]
             .message
-            .starts_with("multicast 6 times in 0.26 s, as little as 0.25 s apart"),
+            .starts_with("multicast 6 times in 264 ms, as little as 250 ms apart"),
         "{}",
         flood[0].message
     );

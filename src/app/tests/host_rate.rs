@@ -200,7 +200,7 @@ fn a_service_less_host_repeating_its_addresses_is_flagged_under_unattributed() {
     );
     let found = rate_findings(&app);
     assert!(
-        found[0].message.contains("as little as 0.1 s apart"),
+        found[0].message.contains("as little as 100 ms apart"),
         "{found:#?}"
     );
     assert!(

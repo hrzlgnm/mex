@@ -36,10 +36,10 @@ impl Repeats {
     /// `asked 27 times in 6 s, as little as 0.2 s apart`.
     pub fn describe(&self, verb: &str) -> String {
         format!(
-            "{verb} {} times in {} s, as little as {} s apart",
+            "{verb} {} times in {}, as little as {} apart",
             self.count,
-            fmt_secs(self.span),
-            fmt_secs(self.min_gap)
+            fmt_duration(self.span),
+            fmt_duration(self.min_gap)
         )
     }
 }
@@ -68,13 +68,29 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
     })
 }
 
-/// Seconds with at most two decimals, trailing zeros dropped: `1`, `0.25`.
-/// Truncated, never rounded up: a 999 ms gap reads `0.99`, not `1`,
-/// which would look like it kept the one-second floor.
-pub(super) fn fmt_secs(d: Duration) -> String {
-    let centis = d.as_millis() / 10;
-    let s = format!("{}.{:02}", centis / 100, centis % 100);
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+/// A duration rendered in the unit that keeps it readable: nanoseconds
+/// below 1 us, microseconds below 1 ms, milliseconds below 1 s, seconds
+/// otherwise. Truncated, never rounded up: a 999 ms gap reads `999 ms`,
+/// not `1 s`, which would look like it kept the one-second floor.
+pub(super) fn fmt_duration(d: Duration) -> String {
+    // Use the unit that keeps the value readable, down to nanoseconds.
+    let ns = d.as_nanos();
+    if ns < 1000 {
+        format!("{} ns", ns)
+    } else {
+        let us = ns / 1000;
+        if us < 1000 {
+            format!("{} us", us)
+        } else {
+            let ms = us / 1000;
+            if ms < 1000 {
+                format!("{} ms", ms)
+            } else {
+                let s = format!("{}.{:03}", ms / 1000, ms % 1000);
+                format!("{} s", s.trim_end_matches('0').trim_end_matches('.'))
+            }
+        }
+    }
 }
 
 /// Identity of one question as a Questions row knows it: the name folded
