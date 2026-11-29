@@ -558,10 +558,7 @@ impl<'a> MulticastIndex<'a> {
             }
         }
         // Proposes nothing for the name: conflict, as before.
-        if !proposed_any {
-            return true;
-        }
-        false
+        !proposed_any
     }
 
     /// The question a copy most likely answered (mDNS responses carry no
