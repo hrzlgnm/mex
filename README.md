@@ -103,7 +103,9 @@ Every finding kind is reported by default. `--no-<kind>`, named by the
 kind's identifier from the [anomalies table](#anomalies) (`--no-ttl-low`,
 `--no-multicast-rate-limit`, ...), keeps that kind out of every pane and
 dump; repeat it to hide several. Only what is reported changes: queries,
-the cache and diagnostics stay the same.
+the cache and the packet and cache diagnostics stay the same; the
+Diagnostics overlay's Anomalies summary and the dump's anomaly totals
+leave hidden kinds out.
 
 With `-i/--interfaces`, mex joins, queries, and ingests only the named
 links (repeatable and comma-separated: `-i br0,eth0`). Unknown names abort

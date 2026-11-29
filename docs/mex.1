@@ -81,7 +81,9 @@ applies to all active sinks.
 Don't report findings of \fIKIND\fR, the finding's identifier (for example
 \-\-no\-multicast\-rate\-limit, \-\-no\-ttl\-low); one flag per finding
 kind, repeatable. Every kind is reported by default. Only what is reported
-changes: queries, the cache and diagnostics stay the same.
+changes: queries, the cache and the packet and cache diagnostics stay the
+same; the diagnostics overlay's Anomalies summary and the dump's anomaly
+totals leave hidden kinds out.
 .TP
 .B \-h, \-\-help
 Display help message and exit.
