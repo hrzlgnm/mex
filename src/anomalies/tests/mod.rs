@@ -9,6 +9,7 @@ mod analyze;
 mod conflicts;
 mod flush;
 mod header;
+mod kinds;
 mod naming;
 mod placement;
 mod questions;

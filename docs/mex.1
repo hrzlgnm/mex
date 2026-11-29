@@ -77,6 +77,12 @@ debug, trace). When omitted, the file sink records info and above and
 headless stderr records warn and above. When provided, the chosen level
 applies to all active sinks.
 .TP
+.B \-\-no\-\fIKIND\fR
+Don't report findings of \fIKIND\fR, the finding's identifier (for example
+\-\-no\-multicast\-rate\-limit, \-\-no\-ttl\-low); one flag per finding
+kind, repeatable. Every kind is reported by default. Only what is reported
+changes: queries, the cache and diagnostics stay the same.
+.TP
 .B \-h, \-\-help
 Display help message and exit.
 .TP

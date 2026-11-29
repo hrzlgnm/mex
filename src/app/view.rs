@@ -1089,11 +1089,11 @@ impl App {
     }
 
     /// Listen-only mode (`--passive`): never transmit queries.
-    /// Whether `multicast-rate-limit` findings are reported
-    /// (`--multicast-rate-limit`).
+    /// Whether findings of `kind` are reported (not turned off with
+    /// `--no-<kind>`).
     #[cfg(test)]
-    pub fn multicast_rate_findings(&self) -> bool {
-        self.multicast_rate_findings
+    pub fn finding_enabled(&self, kind: crate::anomalies::AnomalyKind) -> bool {
+        !self.disabled_findings.contains(&kind)
     }
 
     pub fn is_passive(&self) -> bool {

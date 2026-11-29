@@ -152,6 +152,33 @@ pub enum AnomalyKind {
 }
 
 impl AnomalyKind {
+    /// Every kind, in declaration order: the `--no-<kind>` flags are
+    /// generated from it (#506).
+    pub const ALL: [AnomalyKind; 22] = [
+        AnomalyKind::UnresolvedSrvTarget,
+        AnomalyKind::UnicastStyleResponse,
+        AnomalyKind::UnsupportedType,
+        AnomalyKind::UnsupportedQuestion,
+        AnomalyKind::NsecInvertedBitmap,
+        AnomalyKind::TtlLow,
+        AnomalyKind::TtlHigh,
+        AnomalyKind::TtlMismatch,
+        AnomalyKind::TtlUnstable,
+        AnomalyKind::NonUtf8,
+        AnomalyKind::SharedFlush,
+        AnomalyKind::NoFlush,
+        AnomalyKind::TxtOversize,
+        AnomalyKind::SrvTarget,
+        AnomalyKind::TypeFormat,
+        AnomalyKind::EnumSubtype,
+        AnomalyKind::ConflictingAnswers,
+        AnomalyKind::QueryRateLimit,
+        AnomalyKind::MulticastRateLimit,
+        AnomalyKind::QueryAaBit,
+        AnomalyKind::MisplacedKnownAnswer,
+        AnomalyKind::KnownAnswerIgnored,
+    ];
+
     pub fn as_str(&self) -> &'static str {
         match self {
             AnomalyKind::UnresolvedSrvTarget => "unresolved-srv-target",

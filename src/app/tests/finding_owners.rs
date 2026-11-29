@@ -571,7 +571,6 @@ fn flooded_host_addresses_are_flagged_in_every_sibling_service() {
     // several times a second (RFC 6762 §6); both services on the host
     // show the finding on those rows.
     let mut app = knulp_app();
-    app.set_multicast_rate_findings(true);
     for _ in 0..3 {
         ingest_packet(&mut app, packet(vec![a_knulp(), aaaa_knulp()]));
     }
@@ -601,7 +600,6 @@ fn unattributed_entry_shows_a_bursting_responder_with_no_host() {
     // per query is filed under `(unattributed)` without any sighting
     // there; the entry still appears once a frame has analyzed it.
     let mut app = App::new().unwrap();
-    app.set_multicast_rate_findings(true);
     let responder: std::net::SocketAddr = "192.168.1.200:5353".parse().unwrap();
     let base = Instant::now() - Duration::from_secs(2);
     let mut query = query_event(
