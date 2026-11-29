@@ -449,14 +449,18 @@ pub(super) fn srv_anomaly(service_id: &str, rec: &RawRecord, message: &str) -> A
     }
 }
 
+/// Mixed TTL bases among `rows`, one `ttl-unstable` finding per name and
+/// type, owned by `owner`: a service's rows (reverse-mapping rows left
+/// out), or one reverse name's rows from its host view (#480), so those
+/// are judged once whatever the number of services showing them.
 pub(super) fn check_ttl_stable(
-    svc: &ServiceView,
-    service_id: &str,
+    rows: &[&RawRecord],
+    owner: &str,
     now: Instant,
     out: &mut Vec<Anomaly>,
 ) {
     let mut bases: HashMap<(String, u16), HashSet<u32>> = HashMap::new();
-    for rec in svc.answers {
+    for rec in rows {
         if !is_live(rec, now) {
             continue;
         }
@@ -481,15 +485,14 @@ pub(super) fn check_ttl_stable(
             sorted.sort_unstable();
             // Type label from a live row of the same type, so the
             // finding carries the same row identity the tables mark.
-            let rtype_str = svc
-                .answers
+            let rtype_str = rows
                 .iter()
                 .find(|r| r.rtype == rtype)
                 .map(|r| r.rtype_str.clone());
             out.push(Anomaly {
                 kind: AnomalyKind::TtlUnstable,
                 severity: Severity::Warning,
-                service: service_id.to_string(),
+                service: owner.to_string(),
                 record_name: Some(name),
                 rtype: Some(rtype),
                 rtype_str,

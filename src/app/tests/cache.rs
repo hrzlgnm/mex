@@ -237,7 +237,7 @@ fn each_kind_has_its_own_store() {
 }
 
 #[test]
-fn out_of_scope_types_and_reverse_ptrs_never_enter() {
+fn out_of_scope_types_never_enter_and_reverse_ptrs_are_no_service_type() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "test.local.",
@@ -432,16 +432,21 @@ fn instance_nsec_with_empty_owner_labels_routes_by_name() {
 }
 
 #[test]
-fn reverse_ptr_is_refused() {
+fn a_reverse_ptr_files_as_a_host_record_under_its_name() {
+    // #480: next to the reverse name's NSEC, never in the PTR store.
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
-        "1.1.168.192.in-addr.arpa.",
+        "1.1.168.192.IN-ADDR.ARPA.",
         rtype::PTR,
         "PTR",
         "host.local.",
         120,
     ));
     assert!(cache.ptrs_of_type("1.1.168.192.in-addr.arpa.").is_empty());
+    let rows = cache.host_rows("1.1.168.192.in-addr.arpa");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].rdata, "host.local.");
+    assert!(cache.host_rows("host.local").is_empty(), "filed by owner");
 }
 
 #[test]

@@ -12,6 +12,8 @@ use crate::browse::rtype;
 /// instance (#461).
 fn is_host_owned(rec: &browse::RawRecord) -> bool {
     matches!(rec.rtype, rtype::A | rtype::AAAA)
+        // A reverse-mapping PTR is a host record too (#480).
+        || (rec.rtype == rtype::PTR && anomalies::is_reverse_ptr(&rec.name))
         || (matches!(
             rec.rtype,
             rtype::NS | rtype::CNAME | rtype::HINFO | rtype::NSEC
@@ -237,8 +239,10 @@ impl App {
         }
 
         // Reverse-mapping PTRs (in-addr.arpa / ip6.arpa) map addresses to
-        // hostnames; they are not service enumeration and must not seed
-        // pending services (which check_type_format would then flag).
+        // hostnames: the cache already filed them as host records under
+        // their reverse name (#480). They are not service enumeration and
+        // must not seed pending services (which check_type_format would
+        // then flag).
         if crate::anomalies::is_reverse_ptr(st) {
             return;
         }

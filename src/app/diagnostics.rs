@@ -546,8 +546,9 @@ impl App {
         // The service views: each service's own rows plus its hosts',
         // so a shared host row counts once per service showing it, as
         // the per-service copies did (#460).
+        let reverse = self.reverse_owners();
         for svc in &self.services {
-            for rec in self.service_answers(svc) {
+            for rec in self.service_answers_with(svc, &reverse) {
                 count(rec);
             }
         }
