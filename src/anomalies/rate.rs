@@ -287,9 +287,14 @@ fn send_key(r: &RawRecord) -> SendKey {
 
 /// A probe query seen on a link (RFC 6762 §8.1): the owner names it asks
 /// about or proposes records for, folded ASCII-only.
-struct Probe {
+struct Probe<'a> {
     at: Instant,
     names: HashSet<String>,
+    /// The records the probe proposes (its authority section), kept so the
+    /// rate check can tell a conflicting probe (real name defense) from
+    /// the responder's own probe or a mirror of its data. Borrowed from
+    /// the retained events to avoid cloning on every analysis.
+    authority: Vec<&'a RawRecord>,
     iface: String,
     ifindex: u32,
 }
@@ -345,7 +350,7 @@ pub(super) struct MulticastIndex<'a> {
     /// Each identity's sends: receive time and packet index, one per
     /// packet (a record in two sections of one response is one send).
     sends: HashMap<SendKey, Vec<(Instant, usize)>>,
-    probes: Vec<Probe>,
+    probes: Vec<Probe<'a>>,
     /// Every non-probe question by name (`name_key`) and link, in arrival
     /// order: finds a copy's trigger with a binary search, not a walk
     /// back through the retained packets for every copy.
@@ -394,7 +399,7 @@ impl<'a> MulticastIndex<'a> {
         // One record per identity, for grouping its copies below.
         let mut records: HashMap<SendKey, &'a RawRecord> = HashMap::new();
         let mut asked: HashMap<AskedKey, Vec<Asked>> = HashMap::new();
-        let mut probes = Vec::new();
+        let mut probes: Vec<Probe<'a>> = Vec::new();
         let mut device_askers: HashMap<DeviceAskingKey, BTreeSet<String>> = HashMap::new();
         for (i, ev) in events.iter().enumerate() {
             if ev.is_probe() {
@@ -408,6 +413,7 @@ impl<'a> MulticastIndex<'a> {
                         .chain(&ev.query_authority)
                         .map(|r| r.name.to_ascii_lowercase())
                         .collect(),
+                    authority: ev.query_authority.iter().collect(),
                     iface: first.iface.clone(),
                     ifindex: first.ifindex,
                 });
@@ -501,11 +507,14 @@ impl<'a> MulticastIndex<'a> {
         index
     }
 
-    /// Whether the copy at `at` answers a probe: one for `rec`'s owner
-    /// name arrived on its link in the second before, and after the
-    /// previous copy (`since`), which would otherwise have answered it.
-    /// Answering a probe is conflict defense, the one exception RFC 6762
-    /// §6 allows.
+    /// Whether the copy at `at` answers a *conflicting* probe: one for
+    /// `rec`'s owner name arrived on its link in the second before, and
+    /// after the previous copy (`since`), which would otherwise have
+    /// answered it, and its proposed records for that name conflict with
+    /// the responder's own data. Answering a probe is conflict defense,
+    /// the one exception RFC 6762 §6 allows; only conflicting probes
+    /// exempt a copy, so a responder's own probe (or a mirror of its
+    /// data) excuses nothing.
     fn probed(&self, rec: &RawRecord, at: Instant, since: Option<Instant>) -> bool {
         let name = rec.name.to_ascii_lowercase();
         self.probes.iter().any(|p| {
@@ -515,7 +524,47 @@ impl<'a> MulticastIndex<'a> {
                 && p.iface == rec.iface
                 && p.ifindex == rec.ifindex
                 && p.names.contains(&name)
+                && self.probe_conflicts(p, rec, at)
         })
+    }
+
+    /// Whether `probe` conflicts with `rec`'s responder data for `rec`'s
+    /// owner name on its link: it proposes at least one record for that
+    /// name whose type and content the responder has not itself multicast
+    /// there. A probe proposing nothing for the name conflicts (today's
+    /// behaviour). Only conflicting probes exempt a copy from the
+    /// one-second floor (RFC 6762 §6, §8.2, §9).
+    fn probe_conflicts(&self, probe: &Probe<'a>, rec: &RawRecord, at: Instant) -> bool {
+        let name = rec.name.to_ascii_lowercase();
+        let link = (rec.iface.clone(), rec.ifindex);
+        // First, see whether the probe proposes anything for this name.
+        let mut proposed_any = false;
+        for pr in probe.authority.iter().copied() {
+            if pr.rtype == rtype::OPT || pr.name.to_ascii_lowercase() != name {
+                continue;
+            }
+            proposed_any = true;
+            let key = (
+                name.clone(),
+                pr.rtype,
+                record_content(pr),
+                rec.source,
+                link.clone(),
+            );
+            // Responder has not multicast this type+content: a real
+            // conflict, so the probe defends the name.
+            // Only sends no later than this copy count; future sends must
+            // not excuse a probe that was a real conflict at this point.
+            let available = self
+                .sends
+                .get(&key)
+                .is_some_and(|times| times.iter().any(|(t, _)| *t <= at));
+            if !available {
+                return true;
+            }
+        }
+        // Proposes nothing for the name: conflict, as before.
+        !proposed_any
     }
 
     /// The question a copy most likely answered (mDNS responses carry no
