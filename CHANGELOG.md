@@ -9,7 +9,6 @@
 
 ### Features
 
-* dampen WiFi-compensation repetitions in multicast-rate-limit findings ([#501](https://github.com/hrzlgnm/mex/issues/501)) ([fad051e](https://github.com/hrzlgnm/mex/commit/fad051e0567ea216c2989cfb0fd3581bc3d70f5c))
 * report multicast-rate-limit by default, add --no-&lt;kind&gt; flags ([#507](https://github.com/hrzlgnm/mex/issues/507)) ([51b49b8](https://github.com/hrzlgnm/mex/commit/51b49b8ee1374a8d7d5fcae281b8175e2e75e76d))
 
 
