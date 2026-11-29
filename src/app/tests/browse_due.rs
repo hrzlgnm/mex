@@ -231,3 +231,32 @@ fn the_due_cell_names_a_partial_browse_s_links() {
     assert!(row("SRV").contains(" browse wlan0 "), "{}", row("SRV"));
     assert!(row("PTR").contains(" browse  "), "{}", row("PTR"));
 }
+
+#[test]
+fn a_link_stream_s_due_names_its_link() {
+    let (mut app, _rx) = srv_on_eth0(&["eth0"], 7200);
+    pin_links(&mut app, &["eth0", "wlan0"]);
+    app.send_queries();
+    assert_eq!(srv_view(&app).browse_links, vec!["wlan0".to_string()]);
+}
+
+#[test]
+fn the_due_cell_shows_long_link_names_in_full() {
+    let mut app = App::new().unwrap();
+    pin_links(&mut app, &["enp12s0", "wlp13s0"]);
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &on_link(srv_record(120), "enp12s0", 2));
+    app.send_queries();
+    every_stream_due(&mut app);
+    app.send_queries();
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    let buf = render_to_buffer(&app, 160, 40);
+    let text = rect_text(&buf, app.layout.questions_rect.get());
+    let row = text
+        .lines()
+        .map(|l| l.trim_matches('│'))
+        .find(|l| l.starts_with("SRV "))
+        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
+    assert!(row.contains(" browse wlp13s0 "), "{row}");
+}

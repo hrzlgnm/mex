@@ -151,12 +151,14 @@ pub(super) fn draw_questions_tab(
         .max()
         .unwrap_or(4)
         .clamp(8, 20) as u16;
+    // DUE may name the links a partial browse asks (#510): room for a
+    // couple of interface names before the cap.
     let due_w = body
         .iter()
-        .map(|(cells, _, _)| cells[2].len())
+        .map(|(cells, _, _)| cells[2].chars().count())
         .max()
         .unwrap_or(3)
-        .clamp(8, 15) as u16;
+        .clamp(8, 40) as u16;
     let widths = [
         Constraint::Length(8),
         Constraint::Length(last_w),
