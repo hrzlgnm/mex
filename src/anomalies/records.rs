@@ -28,6 +28,23 @@ pub(super) fn check_record(service_id: &str, rec: &RawRecord, out: &mut Vec<Anom
     }
 }
 
+/// `check_record` for a host-store row, owned by its `host` (#490). The
+/// host store holds no instance NSECs, so the instance-only inverted-bitmap
+/// observation never applies: a host NSEC checked under its own name would
+/// otherwise match it.
+pub(super) fn check_host_record(host: &str, rec: &RawRecord, out: &mut Vec<Anomaly>) {
+    let first = out.len();
+    check_record(host, rec, out);
+    let mut i = first;
+    while i < out.len() {
+        if out[i].kind == AnomalyKind::NsecInvertedBitmap {
+            out.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut Vec<Anomaly>) {
     let name = rec.name.clone();
     let rdata = rec.rdata.clone();

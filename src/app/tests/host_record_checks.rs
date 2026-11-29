@@ -165,3 +165,35 @@ fn a_denied_address_is_still_checked_once_on_its_host() {
     assert_eq!(high.len(), 1, "{high:#?}");
     assert_eq!(high[0].service, "host.local");
 }
+
+#[test]
+fn a_host_nsec_listing_its_addresses_is_no_inverted_instance_bitmap() {
+    // RFC form: the host's NSEC lists the types it has (A, AAAA). The
+    // inverted-bitmap observation is about instance NSECs only; checked
+    // under its own host, a host NSEC must not trip it.
+    let host_nsec = unique(ResourceRecord::new(
+        Name::new_unchecked("host.local"),
+        CLASS::IN,
+        120,
+        rdata::RData::NSEC(rdata::NSEC {
+            next_name: Name::new_unchecked("host.local"),
+            type_bit_maps: vec![rdata::NsecTypeBitMap {
+                window_block: 0,
+                bitmap: vec![0x40, 0x00, 0x00, 0x08].into(),
+            }],
+        }),
+    ));
+    let app = replay(
+        &[
+            (0, HOST, two_services(120)),
+            (
+                10,
+                HOST,
+                response(vec![a("host.local", HOST, 120), host_nsec]),
+            ),
+        ],
+        false,
+    );
+    let inverted = findings_of(&app, anomalies::AnomalyKind::NsecInvertedBitmap);
+    assert!(inverted.is_empty(), "{inverted:#?}");
+}

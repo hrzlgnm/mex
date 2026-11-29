@@ -614,7 +614,7 @@ pub fn analyze_observations(
             host_store_rows.insert(std::ptr::from_ref(rec));
             multicasts.check(owner, rec, &mut out);
             if is_live(rec, now) {
-                check_record(owner, rec, &mut out);
+                check_host_record(owner, rec, &mut out);
             }
         }
         // A view holds one host's (or one reverse name's) rows: their TTL
