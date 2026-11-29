@@ -250,6 +250,12 @@ pub struct Anomaly {
     /// Responder groups behind a `conflicting-answers` finding (#247):
     /// sources announcing one identical address set. Empty otherwise.
     pub responders: Vec<Responder>,
+    /// The host a host-owned finding is about (host id form). It is set
+    /// by the app after analysis, when it files the finding on that host's
+    /// header (`service`), which for an alternate SRV target is another
+    /// host's (#489). `None` for findings no claimed host owns. Not part
+    /// of the dedup key.
+    pub host: Option<String>,
 }
 
 /// Sources that announce the same address set for a hostname on one
@@ -305,6 +311,10 @@ pub struct Snapshot<'a> {
     /// service claims the host. The rate check reads host-owned records
     /// here, once per host, instead of once per service that shows them.
     pub host_rows: Vec<HostRowsView<'a>>,
+    /// Every host a service claims (live SRV target or last-known
+    /// hostname), host id form: who may own a per-responder finding
+    /// (bursts, known answers) instead of `unattributed` (#489).
+    pub claimed_hosts: HashSet<String>,
     /// Devices behind responder and querier IPs (#246), for finding
     /// messages only: never part of a finding's identity.
     pub device_names: HashMap<std::net::IpAddr, DeviceLabel>,
@@ -482,6 +492,7 @@ fn check_conflicting_answers(
             })
             .collect();
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::ConflictingAnswers,
             severity,
             service: view.host.clone(),
@@ -570,11 +581,13 @@ pub fn analyze_observations(
     // Multicast sends per record identity, indexed once for every row.
     let multicasts = rate::MulticastIndex::new(events, own_sends, &snap.device_names);
     // Responders that send each answer several times per query: one
-    // finding each, on their host header (#442).
+    // finding each, on their host header (#442): any host a service
+    // claims, the last-known hostname included (#489).
     let hosts: HashSet<&str> = snap
         .host_addresses
         .iter()
         .map(|v| v.host.as_str())
+        .chain(snap.claimed_hosts.iter().map(String::as_str))
         .collect();
     multicasts.check_bursts(&hosts, &mut out);
     // Likewise responders that answer what the query already listed (#443).
@@ -678,6 +691,7 @@ pub fn analyze_observations(
                 .unwrap_or_else(|| crate::browse::unescape_name(target));
             if let Some(reason) = type_problem {
                 out.push(Anomaly {
+                    host: None,
                     kind: AnomalyKind::TypeFormat,
                     severity: Severity::Warning,
                     service: ENUMERATION_SERVICE.to_string(),
@@ -697,6 +711,7 @@ pub fn analyze_observations(
                 // (e.g. _T35._sub._matterd._udp.local) is queried
                 // separately and does not belong in the enumeration list.
                 out.push(Anomaly {
+                    host: None,
                     kind: AnomalyKind::EnumSubtype,
                     severity: Severity::Warning,
                     service: ENUMERATION_SERVICE.to_string(),

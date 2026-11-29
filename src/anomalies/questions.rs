@@ -126,6 +126,7 @@ pub(super) fn check_question(q: &QuestionView, out: &mut Vec<Anomaly>) {
         ""
     };
     let finding = |kind, severity, message: String, rfc, requirement| Anomaly {
+        host: None,
         kind,
         severity,
         service: q.service.clone(),

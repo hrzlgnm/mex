@@ -226,6 +226,7 @@ fn question_finding_row_drops_the_querier_and_starts_in_last() {
     // No analyzer kind files on a Questions row today; inject one.
     let mut found = app.anomalies();
     found.push(anomalies::Anomaly {
+        host: None,
         kind: anomalies::AnomalyKind::UnsupportedQuestion,
         severity: anomalies::Severity::Info,
         service: "Test._http._tcp.local".to_string(),

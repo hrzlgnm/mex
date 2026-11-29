@@ -77,6 +77,7 @@ fn aa_findings(rows: Vec<QuestionView<'_>>, events: &[Event]) -> Vec<Anomaly> {
         questions: rows,
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };

@@ -145,6 +145,7 @@ fn snapshot_text(name: &str, app: &App) -> String {
                 field(Some(a.rfc)),
                 field(Some(a.requirement).filter(|r| !r.is_empty())),
                 field(Some(&a.service)),
+                field(a.host.as_deref()),
                 field(a.record_name.as_deref()),
                 type_field(a.rtype_str.as_deref(), a.rtype),
                 field(a.rdata.as_deref()),

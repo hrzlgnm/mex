@@ -21,6 +21,7 @@ mod finding_owners;
 mod finding_targets;
 mod finding_wrap;
 mod hex;
+mod host_headers;
 mod host_rate;
 mod ingest;
 

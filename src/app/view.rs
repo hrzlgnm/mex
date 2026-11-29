@@ -366,16 +366,17 @@ impl App {
     }
 
     /// The cache's host store for the analyzer (#478): every host with
-    /// all its rows, the host header its findings go on, and whether a
-    /// service claims it. A reverse-mapping name is no host of its own
+    /// all its rows, and whether a service claims it (`headers` holds the
+    /// claimed hosts). A reverse-mapping name is no host of its own
     /// (#480): its rows (PTR, NSEC) come as one view each, standing for
-    /// the host they resolve to (`ReverseOwners`), on that host's header,
-    /// claimed only when that host is.
+    /// the host they resolve to (`ReverseOwners`), claimed only when that
+    /// host is. Findings name the host itself; `App::anomalies` moves them
+    /// to its header (#489).
     pub(super) fn host_rows_views(
         &self,
         reverse: &ReverseOwners,
+        headers: &HashMap<String, String>,
     ) -> Vec<anomalies::HostRowsView<'_>> {
-        let headers = self.host_headers();
         let mut owners: Vec<&String> = self.records.host_owners().collect();
         owners.sort();
         owners
@@ -386,10 +387,9 @@ impl App {
                 } else {
                     Some(owner.clone())
                 };
-                let header = host.as_deref().and_then(|h| headers.get(h));
                 anomalies::HostRowsView {
-                    claimed: header.is_some(),
-                    host: header.cloned().or(host).unwrap_or_else(|| owner.clone()),
+                    claimed: host.as_deref().is_some_and(|h| headers.contains_key(h)),
+                    host: host.unwrap_or_else(|| owner.clone()),
                     records: self.records.host_rows(owner),
                 }
             })
@@ -875,39 +875,19 @@ impl App {
         let answers = self.detail_ordered_answers(target);
         let questions = target.ordered_questions();
         let mut placed = vec![false; own.len()];
-        // Findings owned by one of this service's hosts (#478): the host
-        // rows shown here carry them too, so each sibling service marks
-        // the row; the rest stay in the host block below.
-        // The hosts this service shows, and each host finding's place
-        // among them (`pane_host`): a rate finding re-homed onto a header
-        // (an alternate SRV target's, #484) belongs to the host its record
-        // names and shows only where that host is shown; every other host
-        // finding shows where its owner is. A reverse-mapping record's host
-        // is the one its name resolves to (#480).
-        let (host_ids, headers, reverse) = match target {
-            DetailTarget::Service(svc) => (
-                self.service_hosts(svc),
-                self.host_headers(),
-                Some(self.reverse_owners()),
-            ),
-            _ => (Vec::new(), HashMap::new(), None),
+        // Findings about one of the hosts this service shows (#478): the
+        // host rows shown here carry them too, so each sibling service
+        // marks the row; the rest stay in the host block below. A
+        // host-owned finding is placed by the host it is about (`host`,
+        // #489), whichever header counts it, so it shows only where that
+        // host is shown; a finding without one by its owner.
+        let host_ids = match target {
+            DetailTarget::Service(svc) => self.service_hosts(svc),
+            _ => Vec::new(),
         };
         let pane_host = |a: &anomalies::Anomaly| -> Option<String> {
-            let record_host = a.record_name.as_deref().and_then(|name| {
-                if anomalies::is_reverse_ptr(name) {
-                    reverse
-                        .as_ref()
-                        .and_then(|r| r.owner(&anomalies::name_key(name)).cloned())
-                } else {
-                    Some(anomalies::host_id(name))
-                }
-            });
-            match record_host {
-                Some(host) if host != a.service && headers.get(&host) == Some(&a.service) => {
-                    host_ids.contains(&host).then_some(host)
-                }
-                _ => host_ids.contains(&a.service).then(|| a.service.clone()),
-            }
+            let host = a.host.as_ref().unwrap_or(&a.service);
+            host_ids.contains(host).then(|| host.clone())
         };
         // An SRV naming its own instance gives a host id equal to the
         // service id: such findings are the service's, placed above.

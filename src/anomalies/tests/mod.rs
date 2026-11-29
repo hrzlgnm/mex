@@ -118,6 +118,7 @@ fn analyze_service_sub(
         questions: Vec::new(),
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };

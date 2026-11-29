@@ -99,6 +99,7 @@ fn analyze_questions(rows: Vec<QuestionView<'_>>, events: &[Event]) -> Vec<Anoma
         questions: rows,
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -436,6 +437,7 @@ fn analyze_answers_own(answers: &[RawRecord], events: &[Event], own: &[OwnSend])
         questions: Vec::new(),
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -666,6 +668,7 @@ fn analyze_answers_named(
         questions: Vec::new(),
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names,
     };
@@ -829,6 +832,7 @@ fn ptr_targets_fold_case_but_txt_data_does_not() {
         questions: Vec::new(),
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -1252,6 +1256,7 @@ fn analyze_full(
         questions: Vec::new(),
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: hosts
             .iter()
             .map(|h| HostAddressView {

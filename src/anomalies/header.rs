@@ -54,6 +54,7 @@ pub(super) fn check_query_aa_bit(
             "queries"
         };
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::QueryAaBit,
             severity: Severity::Warning,
             service: q.service.clone(),

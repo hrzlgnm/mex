@@ -322,6 +322,7 @@ fn questioned_app(msg: &str) -> (App, Vec<anomalies::Anomaly>) {
     ));
     let mut found = app.anomalies();
     found.push(anomalies::Anomaly {
+        host: None,
         kind: anomalies::AnomalyKind::UnsupportedQuestion,
         severity: anomalies::Severity::Info,
         service: "Test._http._tcp.local".to_string(),

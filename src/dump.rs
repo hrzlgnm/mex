@@ -155,6 +155,10 @@ pub struct DumpAnomaly {
     /// once in the dump; omitted when the finding has a single service.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also_services: Vec<String>,
+    /// The host a host-owned finding is about, when it is counted on a
+    /// header that may be another host's (#489); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     pub record_name: Option<String>,
     pub rtype: Option<u16>,
     pub rtype_str: Option<String>,
