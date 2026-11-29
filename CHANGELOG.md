@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.0](https://github.com/hrzlgnm/mex/compare/v0.28.1...v1.0.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* report multicast-rate-limit by default, add --no-<kind> flags ([#507](https://github.com/hrzlgnm/mex/issues/507))
+
+### Features
+
+* dampen WiFi-compensation repetitions in multicast-rate-limit findings ([#501](https://github.com/hrzlgnm/mex/issues/501)) ([fad051e](https://github.com/hrzlgnm/mex/commit/fad051e0567ea216c2989cfb0fd3581bc3d70f5c))
+* report multicast-rate-limit by default, add --no-&lt;kind&gt; flags ([#507](https://github.com/hrzlgnm/mex/issues/507)) ([51b49b8](https://github.com/hrzlgnm/mex/commit/51b49b8ee1374a8d7d5fcae281b8175e2e75e76d))
+
+
+### Bug Fixes
+
+* only conflicting probes exempt a copy from the multicast rate limit ([#499](https://github.com/hrzlgnm/mex/issues/499)) ([15d6d16](https://github.com/hrzlgnm/mex/commit/15d6d166150b151a9d2fd5afa92c86233c28e219))
+* show microsecond precision in rate finding messages ([#505](https://github.com/hrzlgnm/mex/issues/505)) ([3a07d6c](https://github.com/hrzlgnm/mex/commit/3a07d6cb9af9fe34059b8e001ba5ab92c26757cf))
+
 ## [0.28.1](https://github.com/hrzlgnm/mex/compare/v0.28.0...v0.28.1) (2026-11-29)
 
 
