@@ -535,3 +535,78 @@ fn a_reverse_name_an_srv_targets_draws_no_per_service_rate_finding() {
     );
     assert!(owners(&app).is_empty(), "{:#?}", rate_findings(&app));
 }
+
+#[test]
+fn an_alternate_target_of_a_service_without_a_hostname_goes_under_unattributed() {
+    // The newest SRV names the root (RFC 2782: no service there), so the
+    // service shows no hostname and heads no header; alt.local, named only
+    // by its older SRV, has nowhere else to go.
+    const ALT: [u8; 4] = [192, 168, 1, 8];
+    let app = replay(
+        &[
+            (
+                0,
+                HOST,
+                response(vec![
+                    ptr("A._http._tcp.local"),
+                    srv_to("A._http._tcp.local", "alt.local", 120),
+                ]),
+            ),
+            (
+                10,
+                HOST,
+                response(vec![srv_to("A._http._tcp.local", ".", 120)]),
+            ),
+            (20, ALT, response(vec![a("alt.local", ALT, 120)])),
+            (120, ALT, response(vec![a("alt.local", ALT, 120)])),
+        ],
+        true,
+    );
+    assert_eq!(app.services[0].hostname, ".");
+    assert_eq!(
+        owners(&app),
+        [("unattributed".into(), "alt.local.".into(), "A".into())]
+    );
+}
+
+#[test]
+fn an_alternate_target_of_two_services_goes_on_the_first_header_by_name() {
+    // A (shown on b-host.local, seen first), B (on a-host.local) and C (on
+    // c-host.local) all name alt.local: its finding goes on a-host.local,
+    // which displaces b-host.local and is not displaced by c-host.local.
+    const ALT: [u8; 4] = [192, 168, 1, 8];
+    let announce = |instance: &'static str, host: &'static str| {
+        response(vec![
+            ptr(instance),
+            srv_to(instance, "alt.local", 120),
+            srv_to(instance, host, 120),
+        ])
+    };
+    let app = replay(
+        &[
+            (0, HOST, announce("A._http._tcp.local", "b-host.local")),
+            (10, HOST, announce("B._http._tcp.local", "a-host.local")),
+            (15, HOST, announce("C._http._tcp.local", "c-host.local")),
+            (20, ALT, response(vec![a("alt.local", ALT, 120)])),
+            (120, ALT, response(vec![a("alt.local", ALT, 120)])),
+        ],
+        true,
+    );
+    let shown: Vec<(&str, &str)> = app
+        .services
+        .iter()
+        .map(|s| (s.instance.as_str(), s.hostname.trim_end_matches('.')))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("A", "b-host.local"),
+            ("B", "a-host.local"),
+            ("C", "c-host.local")
+        ]
+    );
+    assert_eq!(
+        owners(&app),
+        [("a-host.local".into(), "alt.local.".into(), "A".into())]
+    );
+}
