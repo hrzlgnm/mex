@@ -150,6 +150,41 @@ fn response_names_the_question_sent_just_before_it() {
 }
 
 #[test]
+fn a_response_to_questions_asked_together_names_one_question_every_time() {
+    // One packet asked the name's A, AAAA and TXT: the three tie on time.
+    // A record of one of those types names its own question; any other
+    // (an SOA a router answers with) the lowest type code, the same way
+    // on every run, whatever order the map holds them in.
+    for _ in 0..32 {
+        let soa = raw_record("router.local.", rtype::SOA, "SOA", "", 120);
+        let sent = soa
+            .received_at
+            .checked_sub(Duration::from_millis(50))
+            .unwrap();
+        let mut s = Scheduler::default();
+        for qtype in [rtype::TXT, rtype::AAAA, rtype::A] {
+            s.note_query(
+                "router.local",
+                qtype,
+                OwnQuery::Transmitted,
+                sent,
+                "eth0".into(),
+            );
+        }
+        assert_eq!(
+            s.response_trigger(&soa).unwrap().question,
+            "router.local. A"
+        );
+        let mut aaaa = soa.clone();
+        aaaa.rtype = rtype::AAAA;
+        assert_eq!(
+            s.response_trigger(&aaaa).unwrap().question,
+            "router.local. AAAA"
+        );
+    }
+}
+
+#[test]
 fn refresh_postpones_the_stream_of_the_same_name_only() {
     // RFC 6762 §16: A-Z fold, other bytes compare exactly. A refresh in
     // another ASCII case postpones the stream of its name...
