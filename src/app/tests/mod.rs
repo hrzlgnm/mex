@@ -33,6 +33,7 @@ fn ingest(app: &mut App, rec: &browse::RawRecord) {
     app.ingest_event(&ev);
 }
 mod input;
+mod link_scope;
 mod manual_refresh;
 mod out_of_scope;
 mod own_sends;

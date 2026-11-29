@@ -32,6 +32,10 @@ pub(super) struct Scheduler {
     /// It ends when the link is covered, or joins the question's stream
     /// once its interval has caught up.
     link_streams: HashMap<((String, u16), String), LinkStream>,
+    /// Per continuous stream, its candidate links at the last poll
+    /// (#511): a link that joins them gets a link stream. Pruned with
+    /// `continuous`.
+    candidates: HashMap<(String, u16), BTreeSet<String>>,
     /// Every service type ever learned (enumeration answers, PTR owners,
     /// confirmed services). Persistent: used for instance/type splitting
     /// and as the desired continuous-query set. Never cleared on a timer.
@@ -101,30 +105,45 @@ impl Scheduler {
     /// RFC 6762 §5.2: a unique answer ends discovery for this interest;
     /// the 80%-TTL refresh takes over.
     /// Note that a fresh unique answer for `key` arrived on `link`
-    /// (#441). Returns whether every usable link is covered now (or none
-    /// is known), so the stream can be dampened everywhere.
+    /// (#441). Returns whether every link the stream asks (`candidates`,
+    /// #511) is covered now (or none is known), so the stream can be
+    /// dampened everywhere.
     pub(super) fn cover(
         &mut self,
         key: &(String, u16),
         link: String,
-        usable: &BTreeSet<String>,
+        candidates: &BTreeSet<String>,
     ) -> bool {
         self.link_streams.remove(&(key.clone(), link.clone()));
         let cover = self.covered.entry(key.clone()).or_default();
         cover.insert(link);
-        usable.is_empty() || usable.is_subset(cover)
+        candidates.is_empty() || candidates.is_subset(cover)
     }
 
-    /// The links the next browse tick of `key`'s stream asks (#509): the
-    /// usable links, minus those a fresh unique answer covers (#441) and
-    /// those still on their own link stream. `Some(empty)` asks every
-    /// usable link (nothing is excluded); `None` sends nothing. The
+    /// Start `key`'s link stream on `link` (#441): the startup schedule
+    /// there alone, first due at `at`.
+    fn start_link_stream(&mut self, key: (String, u16), link: String, at: Instant) {
+        self.link_streams.insert(
+            (key, link),
+            LinkStream {
+                next_due: at,
+                interval: Duration::from_secs(1),
+            },
+        );
+    }
+
+    /// The links the next browse tick of `key`'s stream asks (#509): its
+    /// candidate links (`App::candidate_links`, #511) among the usable
+    /// ones, minus those a fresh unique answer covers (#441) and those
+    /// still on their own link stream. `Some(empty)` asks every usable
+    /// link (all candidates, nothing excluded); `None` sends nothing. The
     /// continuous poll sends on it and the interest view shows it, so
     /// DUE can't drift from what goes out.
     pub(super) fn browse_links(
         &self,
         key: &(String, u16),
         usable: &BTreeSet<String>,
+        candidates: &BTreeSet<String>,
     ) -> Option<Vec<String>> {
         let excluded: BTreeSet<&String> = self
             .covered
@@ -138,12 +157,12 @@ impl Scheduler {
                     .map(|(_, link)| link),
             )
             .collect();
-        if excluded.is_empty() {
+        if excluded.is_empty() && usable.is_subset(candidates) {
             return Some(Vec::new());
         }
         let links: Vec<String> = usable
             .iter()
-            .filter(|l| !excluded.contains(l))
+            .filter(|l| candidates.contains(*l) && !excluded.contains(l))
             .cloned()
             .collect();
         (!links.is_empty()).then_some(links)
@@ -396,6 +415,7 @@ impl Scheduler {
             .retain(|k, _| live.contains(&(k.0.to_ascii_lowercase(), k.1)));
         self.continuous.retain(|k, _| live.contains(k));
         self.covered.retain(|k, _| live.contains(k));
+        self.candidates.retain(|k, _| live.contains(k));
         // Provenance outlives short schedule gaps but not dead
         // interests: keep entries with a live schedule key or a recent
         // event, so a recently expired interest still reports its
@@ -1129,9 +1149,10 @@ impl App {
             .and_then(|(k, e)| {
                 // Every tick that sends, with its links (empty: every
                 // usable link): the stream's, and each link stream's.
+                let candidates = self.candidate_links(k, &usable);
                 let stream = self
                     .scheduler
-                    .browse_links(k, &usable)
+                    .browse_links(k, &usable, &candidates)
                     .map(|links| (e.next_due, links));
                 let ticks: Vec<(Instant, Vec<String>)> = stream
                     .into_iter()
@@ -1289,12 +1310,20 @@ impl App {
             .covered
             .retain(|k, _| continuous.contains_key(k));
         let usable = self.query_links();
+        // Where each question may be asked (#511): SRV/TXT/A/AAAA where
+        // their interest was seen, the rest on every usable link.
+        let candidates: HashMap<(String, u16), BTreeSet<String>> = desired
+            .keys()
+            .map(|k| (k.clone(), self.candidate_links(k, &usable)))
+            .collect();
         // Streams first seen in this pass share one first-query delay, so
         // questions learned together (a host's addresses with its SRV/TXT)
         // stay due on one tick and keep sharing packets as they double.
         let mut first_delay: Option<Duration> = None;
-        self.follow_link_changes(&usable, now, &mut first_delay);
+        self.follow_link_changes(&usable, &candidates, now, &mut first_delay);
+        self.follow_candidate_changes(&usable, &candidates, now, &mut first_delay);
         for (key, qname) in desired {
+            let cands = &candidates[&key];
             let (due, send_name) = match self.scheduler.continuous.get(&key) {
                 Some(entry) => (now >= entry.next_due, entry.qname.clone()),
                 None => {
@@ -1314,7 +1343,7 @@ impl App {
                         cover.extend(usable.iter().cloned());
                     }
                     let all_covered = unknown_link
-                        || (!cover.is_empty() && (usable.is_empty() || usable.is_subset(&cover)));
+                        || (!cover.is_empty() && (cands.is_empty() || cands.is_subset(&cover)));
                     if !cover.is_empty() {
                         self.scheduler.covered.insert(key.clone(), cover);
                     }
@@ -1356,7 +1385,7 @@ impl App {
                     .is_some_and(|e| e.interval == Duration::from_secs(1));
             // Only the links no fresh unique answer covers yet and not on
             // their own link stream (#441); none excluded, every link.
-            let Some(mut links) = self.scheduler.browse_links(&key, &usable) else {
+            let Some(mut links) = self.scheduler.browse_links(&key, &usable, cands) else {
                 // Nothing left to ask on this stream's links this round.
                 self.scheduler.advance_continuous(&key, now);
                 continue;
@@ -1550,6 +1579,7 @@ impl App {
     fn follow_link_changes(
         &mut self,
         usable: &BTreeSet<String>,
+        candidates: &HashMap<(String, u16), BTreeSet<String>>,
         now: Instant,
         first_delay: &mut Option<Duration>,
     ) {
@@ -1557,11 +1587,13 @@ impl App {
             cover.retain(|link| usable.contains(link));
         }
         let previous = std::mem::replace(&mut self.scheduler.last_usable, usable.clone());
-        // Link streams end with their question, link or coverage.
+        // Link streams end with their question, link or coverage, or once
+        // the link is no candidate of the question (#511).
         let (continuous, covered) = (&self.scheduler.continuous, &self.scheduler.covered);
         self.scheduler.link_streams.retain(|(key, link), _| {
             continuous.contains_key(key)
                 && usable.contains(link)
+                && candidates.get(key).is_some_and(|c| c.contains(link))
                 && !covered.get(key).is_some_and(|c| c.contains(link))
         });
         let new_links: Vec<String> = if previous.is_empty() {
@@ -1577,18 +1609,137 @@ impl App {
             new_links.join(", ")
         );
         let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
-        let keys: Vec<(String, u16)> = self.scheduler.continuous.keys().cloned().collect();
-        for key in keys {
-            for link in &new_links {
-                self.scheduler.link_streams.insert(
-                    (key.clone(), link.clone()),
-                    LinkStream {
-                        next_due: now + delay,
-                        interval: Duration::from_secs(1),
-                    },
-                );
+        // Only where the question may be asked (#511): every stream's
+        // question is a desired one, so it has candidates.
+        let starts: Vec<((String, u16), String)> = candidates
+            .iter()
+            .filter(|(key, _)| self.scheduler.continuous.contains_key(*key))
+            .flat_map(|(key, cands)| {
+                new_links
+                    .iter()
+                    .filter(|l| cands.contains(*l))
+                    .map(|l| (key.clone(), l.clone()))
+            })
+            .collect();
+        for (key, link) in starts {
+            self.scheduler.start_link_stream(key, link, now + delay);
+        }
+    }
+
+    /// Follow each stream's candidate links since the last poll (#511):
+    /// a usable link the question's interest has just been seen on gets
+    /// a link stream, the startup schedule there alone, as a link that
+    /// became usable does (#441). A question seen for the first time
+    /// only learns its candidates, recorded before its stream exists so
+    /// the next poll still sees a link it joins in between.
+    fn follow_candidate_changes(
+        &mut self,
+        usable: &BTreeSet<String>,
+        candidates: &HashMap<(String, u16), BTreeSet<String>>,
+        now: Instant,
+        first_delay: &mut Option<Duration>,
+    ) {
+        let previous = std::mem::take(&mut self.scheduler.candidates);
+        for (key, cands) in candidates {
+            self.scheduler.candidates.insert(key.clone(), cands.clone());
+            let Some(before) = previous.get(key) else {
+                continue;
+            };
+            if !self.scheduler.continuous.contains_key(key) {
+                continue;
+            }
+            let covered = self.scheduler.covered.get(key);
+            let joined: Vec<String> = cands
+                .difference(before)
+                .filter(|l| usable.contains(*l) && !covered.is_some_and(|c| c.contains(*l)))
+                .filter(|l| {
+                    !self
+                        .scheduler
+                        .link_streams
+                        .contains_key(&(key.clone(), (*l).clone()))
+                })
+                .cloned()
+                .collect();
+            for link in joined {
+                log::debug!("mex: {} seen on {link}; asking there", key.0);
+                let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
+                self.scheduler
+                    .start_link_stream(key.clone(), link, now + delay);
             }
         }
+    }
+
+    /// The links `key`'s stream may ask (#511), among `usable`. An
+    /// instance's SRV/TXT: the links its PTR rows and its own SRV/TXT
+    /// rows arrived on. A host's A/AAAA: the links the SRV rows naming
+    /// it and its own address rows arrived on. Only live rows place it:
+    /// a goodbye or an expired row doesn't, and a question no live row
+    /// places is asked nowhere. Every usable link for any other
+    /// question, and when a placing row's link is unknown (as an unknown
+    /// link covers every link, #441).
+    pub(super) fn candidate_links(
+        &self,
+        key: &(String, u16),
+        usable: &BTreeSet<String>,
+    ) -> BTreeSet<String> {
+        let rows: Vec<&browse::RawRecord> = match key.1 {
+            rtype::SRV | rtype::TXT => self.instance_interest_rows(&key.0),
+            rtype::A | rtype::AAAA => self.host_interest_rows(&key.0),
+            _ => return usable.clone(),
+        };
+        let mut links = BTreeSet::new();
+        let live = |r: &&browse::RawRecord| r.ttl > 0 && Self::remaining_ttl(r) > 0;
+        for row in rows.into_iter().filter(live) {
+            match self.answer_link(row) {
+                Some(link) => {
+                    links.insert(link);
+                }
+                None => return usable.clone(),
+            }
+        }
+        links.retain(|l| usable.contains(l));
+        links
+    }
+
+    /// The rows placing an instance's SRV/TXT interest (#511): its PTR
+    /// rows and its own SRV/TXT rows, `instance` a full name key.
+    fn instance_interest_rows(&self, instance: &str) -> Vec<&browse::RawRecord> {
+        let mut rows: Vec<&browse::RawRecord> = self
+            .records
+            .instance_rows(instance)
+            .into_iter()
+            .filter(|r| matches!(r.rtype, rtype::SRV | rtype::TXT))
+            .collect();
+        let named = |inst: &str, ty: &str| {
+            anomalies::name_key(&crate::browse::instance_name(inst, ty)) == instance
+        };
+        for (inst, ty) in self
+            .services
+            .iter()
+            .map(|s| (&s.instance, &s.service_type))
+            .chain(
+                self.pending_instances
+                    .iter()
+                    .map(|p| (&p.instance, &p.service_type)),
+            )
+            .filter(|(inst, ty)| named(inst, ty))
+        {
+            rows.extend(self.records.instance_ptrs(inst, ty));
+        }
+        rows
+    }
+
+    /// The rows placing a host's A/AAAA interest (#511): the live SRV
+    /// rows naming it and its own address rows, `host` a name key.
+    fn host_interest_rows(&self, host: &str) -> Vec<&browse::RawRecord> {
+        let mut rows: Vec<&browse::RawRecord> = self
+            .records
+            .host_rows(host)
+            .into_iter()
+            .filter(|r| matches!(r.rtype, rtype::A | rtype::AAAA))
+            .collect();
+        rows.extend(self.records.live_srvs_naming(host));
+        rows
     }
 
     /// Ask the questions whose link streams are due (#441): each on its

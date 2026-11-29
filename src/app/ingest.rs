@@ -611,20 +611,21 @@ impl App {
         if fresh && is_unique_answer(rec) {
             let ckey = Scheduler::continuous_key(rec.name.trim_end_matches('.'), rec.rtype);
             // Per link (#441): the answer covers the link it came in on;
-            // the stream is dampened once every usable link is covered,
-            // or at once when the answer's link is unknown.
-            let usable = self.query_links();
+            // the stream is dampened once every link it asks (its
+            // candidates, #511) is covered, or at once when the answer's
+            // link is unknown.
+            let candidates = self.candidate_links(&ckey, &self.query_links());
             let Some(link) = self.answer_link(rec) else {
                 // An unknown link covers every link usable now (dampening
                 // at once, as before), so a link appearing later is still
                 // noticed and asked.
-                for link in &usable {
-                    self.scheduler.cover(&ckey, link.clone(), &usable);
+                for link in &candidates {
+                    self.scheduler.cover(&ckey, link.clone(), &candidates);
                 }
                 self.scheduler.dampen(&ckey);
                 return;
             };
-            if self.scheduler.cover(&ckey, link, &usable) {
+            if self.scheduler.cover(&ckey, link, &candidates) {
                 self.scheduler.dampen(&ckey);
             }
         }
