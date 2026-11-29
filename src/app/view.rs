@@ -881,13 +881,26 @@ impl App {
         // among them (`pane_host`): a rate finding re-homed onto a header
         // (an alternate SRV target's, #484) belongs to the host its record
         // names and shows only where that host is shown; every other host
-        // finding shows where its owner is.
-        let (host_ids, headers) = match target {
-            DetailTarget::Service(svc) => (self.service_hosts(svc), self.host_headers()),
-            _ => (Vec::new(), HashMap::new()),
+        // finding shows where its owner is. A reverse-mapping record's host
+        // is the one its name resolves to (#480).
+        let (host_ids, headers, reverse) = match target {
+            DetailTarget::Service(svc) => (
+                self.service_hosts(svc),
+                self.host_headers(),
+                Some(self.reverse_owners()),
+            ),
+            _ => (Vec::new(), HashMap::new(), None),
         };
         let pane_host = |a: &anomalies::Anomaly| -> Option<String> {
-            let record_host = a.record_name.as_deref().map(anomalies::host_id);
+            let record_host = a.record_name.as_deref().and_then(|name| {
+                if anomalies::is_reverse_ptr(name) {
+                    reverse
+                        .as_ref()
+                        .and_then(|r| r.owner(&anomalies::name_key(name)).cloned())
+                } else {
+                    Some(anomalies::host_id(name))
+                }
+            });
             match record_host {
                 Some(host) if host != a.service && headers.get(&host) == Some(&a.service) => {
                     host_ids.contains(&host).then_some(host)

@@ -653,3 +653,52 @@ fn a_rehomed_finding_shows_only_where_its_host_is_shown() {
         "A doesn't show alt.local"
     );
 }
+
+#[test]
+fn a_rehomed_reverse_finding_shows_only_where_its_host_is_shown() {
+    // As above, with alt.local's reverse NSEC repeated: it resolves to
+    // alt.local by address, goes on host.local's header, and shows in B's
+    // pane (which shows alt.local) and not in A's.
+    const ALT: [u8; 4] = [192, 168, 1, 8];
+    let name = "8.1.168.192.in-addr.arpa";
+    let mut app = replay(
+        &[
+            (
+                0,
+                HOST,
+                response(vec![
+                    ptr("A._http._tcp.local"),
+                    srv_to("A._http._tcp.local", "host.local", 120),
+                    a("host.local", HOST, 120),
+                ]),
+            ),
+            (
+                5,
+                HOST,
+                response(vec![
+                    ptr("B._http._tcp.local"),
+                    srv_to("B._http._tcp.local", "alt.local", 120),
+                ]),
+            ),
+            (
+                10,
+                HOST,
+                response(vec![srv_to("B._http._tcp.local", "host.local", 120)]),
+            ),
+            (15, ALT, response(vec![a("alt.local", ALT, 120)])),
+            (20, ALT, response(vec![reverse_nsec(name)])),
+            (120, ALT, response(vec![reverse_nsec(name)])),
+        ],
+        true,
+    );
+    assert_eq!(
+        owners(&app),
+        [("host.local".into(), format!("{name}."), "NSEC".into())]
+    );
+    assert_eq!(pane_rate_findings(&mut app, "B"), [Some(rtype::NSEC)]);
+    assert_eq!(
+        pane_rate_findings(&mut app, "A"),
+        [],
+        "A doesn't show alt.local"
+    );
+}
