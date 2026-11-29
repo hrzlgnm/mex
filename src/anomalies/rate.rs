@@ -287,13 +287,14 @@ fn send_key(r: &RawRecord) -> SendKey {
 
 /// A probe query seen on a link (RFC 6762 §8.1): the owner names it asks
 /// about or proposes records for, folded ASCII-only.
-struct Probe {
+struct Probe<'a> {
     at: Instant,
     names: HashSet<String>,
     /// The records the probe proposes (its authority section), kept so the
     /// rate check can tell a conflicting probe (real name defense) from
-    /// the responder's own probe or a mirror of its data.
-    authority: Vec<RawRecord>,
+    /// the responder's own probe or a mirror of its data. Borrowed from
+    /// the retained events to avoid cloning on every analysis.
+    authority: Vec<&'a RawRecord>,
     iface: String,
     ifindex: u32,
 }
@@ -349,7 +350,7 @@ pub(super) struct MulticastIndex<'a> {
     /// Each identity's sends: receive time and packet index, one per
     /// packet (a record in two sections of one response is one send).
     sends: HashMap<SendKey, Vec<(Instant, usize)>>,
-    probes: Vec<Probe>,
+    probes: Vec<Probe<'a>>,
     /// Every non-probe question by name (`name_key`) and link, in arrival
     /// order: finds a copy's trigger with a binary search, not a walk
     /// back through the retained packets for every copy.
@@ -398,7 +399,7 @@ impl<'a> MulticastIndex<'a> {
         // One record per identity, for grouping its copies below.
         let mut records: HashMap<SendKey, &'a RawRecord> = HashMap::new();
         let mut asked: HashMap<AskedKey, Vec<Asked>> = HashMap::new();
-        let mut probes = Vec::new();
+        let mut probes: Vec<Probe<'a>> = Vec::new();
         let mut device_askers: HashMap<DeviceAskingKey, BTreeSet<String>> = HashMap::new();
         for (i, ev) in events.iter().enumerate() {
             if ev.is_probe() {
@@ -412,7 +413,7 @@ impl<'a> MulticastIndex<'a> {
                         .chain(&ev.query_authority)
                         .map(|r| r.name.to_ascii_lowercase())
                         .collect(),
-                    authority: ev.query_authority.clone(),
+                    authority: ev.query_authority.iter().collect(),
                     iface: first.iface.clone(),
                     ifindex: first.ifindex,
                 });
@@ -533,11 +534,12 @@ impl<'a> MulticastIndex<'a> {
     /// there. A probe proposing nothing for the name conflicts (today's
     /// behaviour). Only conflicting probes exempt a copy from the
     /// one-second floor (RFC 6762 §6, §8.2, §9).
-    fn probe_conflicts(&self, probe: &Probe, rec: &RawRecord) -> bool {
+    fn probe_conflicts(&self, probe: &Probe<'a>, rec: &RawRecord) -> bool {
         let name = rec.name.to_ascii_lowercase();
-        let proposed: Vec<&RawRecord> = probe
+        let proposed: Vec<&'a RawRecord> = probe
             .authority
             .iter()
+            .copied()
             .filter(|r| r.rtype != rtype::OPT && r.name.to_ascii_lowercase() == name)
             .collect();
         // Proposes nothing for the name: conflict, as before.
