@@ -193,6 +193,10 @@ them on.
   target, one a service claims before one none does, then the newest; else
   the host whose live A/AAAA holds the address it encodes; else
   `unattributed`), and all its checks run once, from that view.
+  The rate check reads every row still shown (#481): live rows, and
+  goodbye or expired rows until their entry goes (TTL + 120 s), since it
+  judges packets already seen; a gone row carries its rate findings in
+  the Answers pane. Every other check reads live rows only.
 * `src/ui.rs` — ratatui rendering only. It reads focus, selection and
   pane splits through `App::view_state()` (`app::ViewState`, changed only
   by input). The only state draw writes is

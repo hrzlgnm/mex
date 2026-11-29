@@ -43,6 +43,7 @@ mod rusage;
 mod schedule;
 mod scheduler;
 mod service_identity;
+mod shown_rows;
 mod srv_target;
 mod state_dump;
 mod transmit_state;
