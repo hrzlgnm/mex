@@ -48,11 +48,12 @@ impl App {
         // Service views over the cache (#460, #461): each service's
         // instance rows plus its PTR rows plus its hosts' rows,
         // denials applied per service — the same rows the per-service
-        // copies held.
+        // copies held. Reverse names resolve once for every view (#480).
+        let reverse = self.reverse_owners();
         let view_rows: Vec<Vec<&browse::RawRecord>> = self
             .services
             .iter()
-            .map(|s| self.service_answers(s))
+            .map(|s| self.service_answers_with(s, &reverse))
             .collect();
         let mut services: Vec<anomalies::ServiceView<'_>> = self
             .services
@@ -193,7 +194,7 @@ impl App {
             }
         }
         let host_addresses = self.host_address_views();
-        let host_rows = self.host_rows_views();
+        let host_rows = self.host_rows_views(&reverse);
         let book = self.address_book();
         // Responders behind the address records, and every querier in the
         // retained packets (a rate finding names what its repeats answered).

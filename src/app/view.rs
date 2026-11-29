@@ -6,6 +6,38 @@ use std::cmp::Ordering;
 
 use super::*;
 
+/// Reverse-mapping names resolved to their hosts (#480), built once per
+/// pass by `App::reverse_owners`, with the hosts some service claims.
+pub(super) struct ReverseOwners {
+    owner: HashMap<String, String>,
+    claimed: HashSet<String>,
+}
+
+impl ReverseOwners {
+    /// The host a reverse name stands for, when it resolves.
+    pub(super) fn owner(&self, name: &str) -> Option<&String> {
+        self.owner.get(name)
+    }
+
+    /// Whether a service claims `host` (live SRV target or last-known
+    /// hostname), as `App::host_claimed` answers it.
+    pub(super) fn claimed(&self, host: &str) -> bool {
+        self.claimed.contains(host)
+    }
+
+    /// The reverse names resolving to one of `hosts`, sorted.
+    pub(super) fn names_of(&self, hosts: &[String]) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .owner
+            .iter()
+            .filter(|(_, host)| hosts.contains(host))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        names.sort_unstable();
+        names
+    }
+}
+
 /// Row order for the Answers pane: by type string, then source, then
 /// owner name, rdata and link index — a total order over distinct rows,
 /// matching `ordered_answers` before the cache refactor.
@@ -189,6 +221,18 @@ impl App {
     /// the sort key totally orders distinct rows, so no store's rows
     /// can move another's.
     pub fn service_answers<'a>(&'a self, svc: &'a ServiceEntry) -> Vec<&'a browse::RawRecord> {
+        self.service_answers_with(svc, &self.reverse_owners())
+    }
+
+    /// `service_answers` with the reverse names already resolved, for
+    /// callers composing every service at once (findings, dump,
+    /// diagnostics): resolving is one pass over the host store, not one
+    /// per service.
+    pub(super) fn service_answers_with<'a>(
+        &'a self,
+        svc: &'a ServiceEntry,
+        reverse: &ReverseOwners,
+    ) -> Vec<&'a browse::RawRecord> {
         let key = service_key(&svc.instance, &svc.service_type);
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -221,8 +265,8 @@ impl App {
         }
         // Reverse-mapping rows of the service's hosts (#480): denials
         // cover addresses only, so these always show.
-        for name in self.reverse_names_of(&hosts) {
-            for rec in self.records.host_rows(&name) {
+        for name in reverse.names_of(&hosts) {
+            for rec in self.records.host_rows(name) {
                 file(rec, &mut out);
             }
         }
@@ -326,9 +370,12 @@ impl App {
     /// all its rows, the host header its findings go on, and whether a
     /// service claims it. A reverse-mapping name is no host of its own
     /// (#480): its rows (PTR, NSEC) come as one view each, standing for
-    /// the host they resolve to (`reverse_owner`), on that host's header,
+    /// the host they resolve to (`ReverseOwners`), on that host's header,
     /// claimed only when that host is.
-    pub(super) fn host_rows_views(&self) -> Vec<anomalies::HostRowsView<'_>> {
+    pub(super) fn host_rows_views(
+        &self,
+        reverse: &ReverseOwners,
+    ) -> Vec<anomalies::HostRowsView<'_>> {
         let headers = self.host_headers();
         let mut owners: Vec<&String> = self.records.host_owners().collect();
         owners.sort();
@@ -336,7 +383,7 @@ impl App {
             .into_iter()
             .map(|owner| {
                 let host = if anomalies::is_reverse_ptr(owner) {
-                    self.reverse_owner(owner)
+                    reverse.owner(owner).cloned()
                 } else {
                     Some(owner.clone())
                 };
@@ -390,57 +437,64 @@ impl App {
         headers
     }
 
-    /// The host a reverse-mapping name belongs to (#480), resolved now so
-    /// an address moving re-homes its reverse rows: the target of a live
-    /// reverse PTR (what the record claims), else the host whose live
-    /// A/AAAA holds the address the name encodes, else none. A device
+    /// Every reverse-mapping name resolved to its host (#480), in one pass
+    /// over the host store, recomputed per call so an address moving
+    /// re-homes its reverse rows. A name belongs to the target of a live
+    /// reverse PTR (what the record claims), else to the host whose live
+    /// A/AAAA holds the address it encodes, else to none. A device
     /// announcing one reverse PTR per hostname has several live targets:
     /// one a service claims wins over one none does, then the newest, so
     /// the owner doesn't hop with every re-announcement.
-    pub(super) fn reverse_owner(&self, name: &str) -> Option<String> {
-        let rows = self.records.host_rows(name);
-        let target = rows
+    pub(super) fn reverse_owners(&self) -> ReverseOwners {
+        let claimed: HashSet<String> = self
+            .services
             .iter()
-            .filter(|r| r.rtype == rtype::PTR && record_liveness(r) == RecordLiveness::Live)
-            .map(|r| (anomalies::host_id(&r.rdata), r.received_at))
-            .max_by_key(|(host, at)| (self.host_claimed(host), *at))
-            .map(|(host, _)| host);
-        if target.is_some() {
-            return target;
-        }
-        let address = anomalies::reverse_address(name)?;
+            .flat_map(|svc| self.service_hosts(svc))
+            .collect();
         let mut hosts: Vec<&String> = self
             .records
             .host_owners()
             .filter(|h| !anomalies::is_reverse_ptr(h))
             .collect();
         hosts.sort();
-        hosts
-            .into_iter()
-            .find(|host| {
-                self.records.host_rows(host).iter().any(|r| {
-                    matches!(r.rtype, rtype::A | rtype::AAAA)
-                        && record_liveness(r) == RecordLiveness::Live
-                        && r.rdata.trim().parse::<std::net::IpAddr>().ok() == Some(address)
-                })
-            })
-            .cloned()
-    }
-
-    /// The reverse-mapping names resolving to one of `hosts` (#480).
-    fn reverse_names_of(&self, hosts: &[String]) -> Vec<String> {
-        let mut names: Vec<String> = self
+        // Address → host, first host by name when two hold one address.
+        let mut by_address: HashMap<std::net::IpAddr, &String> = HashMap::new();
+        for host in hosts {
+            for r in self.records.host_rows(host) {
+                if !matches!(r.rtype, rtype::A | rtype::AAAA)
+                    || record_liveness(r) != RecordLiveness::Live
+                {
+                    continue;
+                }
+                if let Ok(address) = r.rdata.trim().parse() {
+                    by_address.entry(address).or_insert(host);
+                }
+            }
+        }
+        let mut owner = HashMap::new();
+        for name in self
             .records
             .host_owners()
-            .filter(|owner| anomalies::is_reverse_ptr(owner))
-            .filter(|owner| {
-                self.reverse_owner(owner)
-                    .is_some_and(|host| hosts.contains(&host))
-            })
-            .cloned()
-            .collect();
-        names.sort();
-        names
+            .filter(|h| anomalies::is_reverse_ptr(h))
+        {
+            let target = self
+                .records
+                .host_rows(name)
+                .iter()
+                .filter(|r| r.rtype == rtype::PTR && record_liveness(r) == RecordLiveness::Live)
+                .map(|r| (anomalies::host_id(&r.rdata), r.received_at))
+                .max_by_key(|(host, at)| (claimed.contains(host), *at))
+                .map(|(host, _)| host)
+                .or_else(|| {
+                    anomalies::reverse_address(name)
+                        .and_then(|address| by_address.get(&address))
+                        .map(|host| (*host).clone())
+                });
+            if let Some(host) = target {
+                owner.insert(name.clone(), host);
+            }
+        }
+        ReverseOwners { owner, claimed }
     }
 
     /// Device names for source addresses (#246), from live A/AAAA
