@@ -613,7 +613,10 @@ pub fn analyze_observations(
                 continue;
             }
             check_record(&service_id, rec, &mut out);
-            if !host_store_rows.contains(&std::ptr::from_ref(*rec)) {
+            // Host-store rows were checked once per host above; a
+            // reverse-mapping name is no host, and its rows reach a
+            // service only through a malformed SRV target.
+            if !host_store_rows.contains(&std::ptr::from_ref(*rec)) && !is_reverse_ptr(&rec.name) {
                 multicasts.check(&service_id, rec, &mut out);
             }
         }

@@ -510,3 +510,28 @@ fn a_withdrawn_address_does_not_name_its_next_holder() {
     assert_eq!(bursts.len(), 1, "{bursts:?}");
     assert!(bursts[0].starts_with("192.168.1.30 ("), "{}", bursts[0]);
 }
+
+#[test]
+fn a_reverse_name_an_srv_targets_draws_no_per_service_rate_finding() {
+    // A malformed SRV naming a reverse-mapping name pulls that name's rows
+    // into the service's view; they are no host's rows, so its repeated
+    // NSEC is not rate-checked per service either.
+    let name = "20.1.168.192.in-addr.arpa";
+    let reverse = || response(vec![reverse_nsec(name)]);
+    let app = replay(
+        &[
+            (
+                0,
+                HOST,
+                response(vec![
+                    ptr("A._http._tcp.local"),
+                    srv_to("A._http._tcp.local", name, 120),
+                ]),
+            ),
+            (10, PHONE, reverse()),
+            (110, PHONE, reverse()),
+        ],
+        true,
+    );
+    assert!(owners(&app).is_empty(), "{:#?}", rate_findings(&app));
+}
