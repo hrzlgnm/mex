@@ -92,8 +92,9 @@ interest was seen on (an instance's PTR, an SRV naming the host).
 **Covered link**:
 A link on which a fresh answer to a unique record's question has
 arrived, so that question is no longer asked there. It stays covered
-after that answer expires, until a fresh PTR shows the instance on that
-link with the record gone.
+after that answer expires, until a fresh PTR shows the instance there
+with the record gone (a PTR on an unknown link, only with the record
+gone everywhere).
 _Elsewhere_: both stop continuous querying for a unique record once it
 is answered (RFC 6762 §5.2); avahi and mDNSResponder do it per
 interface as they schedule per interface.
