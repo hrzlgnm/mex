@@ -75,6 +75,15 @@ A link that is up and multicast-capable, within the `-i` selection
 when one is given. Loopback, docker and veth links count only when
 selected.
 
+**Link refresh**:
+The re-read of this host's links and addresses every 10 s: when a link
+appears, goes away or comes back (re-joining its multicast group), and
+which addresses are mex's own. A link change takes effect at the next
+link refresh, not at once.
+_Avoid_: rescan, interface poll
+_Elsewhere_: avahi and mDNSResponder react to the system's interface
+change notifications as they arrive instead of re-reading on a timer.
+
 **Candidate link**:
 A usable link a question may be asked on. For a shared record's
 question, every usable link; for a unique record's, the links its
