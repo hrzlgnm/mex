@@ -72,10 +72,23 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
 /// Truncated, never rounded up: a 999 ms gap reads `0.99`, not `1`,
 /// which would look like it kept the one-second floor.
 pub(super) fn fmt_secs(d: Duration) -> String {
-    // Millisecond precision so a 4 ms gap reads as 0.004 s instead of 0 s.
-    let ms = d.as_millis();
-    let s = format!("{}.{:03}", ms / 1000, ms % 1000);
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    // Sub-millisecond precision so a 4 us gap reads as 0.000004 s instead
+    // of 0 s; sub-second gaps keep millisecond precision; whole seconds
+    // and above keep three decimals.
+    let us = d.as_micros();
+    if us < 1000 {
+        let s = format!("0.{:06}", us);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        let ms = us / 1000;
+        if ms < 1000 {
+            let s = format!("0.{:03}", ms);
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            let s = format!("{}.{:03}", ms / 1000, ms % 1000);
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+    }
 }
 
 /// Identity of one question as a Questions row knows it: the name folded
