@@ -118,3 +118,26 @@ fn the_view_shows_a_browse_exactly_when_the_due_stream_sends() {
         assert_eq!(shows, sends, "links {links:?}");
     }
 }
+
+#[test]
+fn a_link_stream_about_to_send_owns_the_due() {
+    // eth0 answered and dampened the SRV; wlan0 comes up and starts its
+    // own startup stream, due within the 20–120 ms first delay.
+    let (mut app, _rx) = srv_on_eth0(&["eth0"], 7200);
+    pin_links(&mut app, &["eth0", "wlan0"]);
+    app.send_queries();
+    let view = srv_view(&app);
+    assert_eq!(view.timer, TimerKind::Browse);
+    let due = view
+        .next_due
+        .unwrap()
+        .saturating_duration_since(Instant::now());
+    assert!(due <= Duration::from_millis(120), "due in {due:?}");
+}
+
+#[test]
+fn no_browse_due_while_transmission_is_on_hold() {
+    let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    app.query_tx.transmit().pin(false, false);
+    assert_ne!(srv_view(&app).timer, TimerKind::Browse);
+}

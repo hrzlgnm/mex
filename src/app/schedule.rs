@@ -1112,18 +1112,30 @@ impl App {
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
             .map(|(_, (due, count))| (*count, Some(*due)))
             .unwrap_or((0, None));
-        // The browse stream owns DUE only when its next tick sends on
-        // some link (#509): a stream every usable link covers only
-        // advances, and a passive browser sends nothing.
+        // A browse owns DUE only when its next tick sends on some link
+        // (#509): the question's stream, when `browse_links` leaves it a
+        // link (a stream every usable link covers only advances), or one
+        // of its link streams, each asking its own link (#441). Nothing
+        // sends in passive mode or while transmission is on hold.
         let usable = self.query_links();
+        let sends = !self.passive && self.query_tx.transmit().any();
         let browse_due = self
             .scheduler
             .continuous
             .iter()
-            .filter(|_| !self.passive)
+            .filter(|_| sends)
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
-            .filter(|(k, _)| self.scheduler.browse_links(k, &usable).is_some())
-            .map(|(_, e)| e.next_due);
+            .and_then(|(k, e)| {
+                let stream = self.scheduler.browse_links(k, &usable).map(|_| e.next_due);
+                let link = self
+                    .scheduler
+                    .link_streams
+                    .iter()
+                    .filter(|((lk, _), _)| lk == k)
+                    .map(|(_, ls)| ls.next_due)
+                    .min();
+                stream.into_iter().chain(link).min()
+            });
         let (timer, next_due) = match (refresh_due, browse_due) {
             (Some(due), _) => (TimerKind::Refresh, Some(due)),
             (None, Some(due)) => match self.next_refresh_due(&key) {
