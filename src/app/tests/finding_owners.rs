@@ -361,6 +361,43 @@ fn pane_titles_count_shown_findings() {
 }
 
 #[test]
+fn an_ownerless_sighting_whose_findings_are_off_shows_no_unattributed_entry() {
+    // The SOA sighting raises `unsupported-type` and
+    // `unicast-style-response`; with both hidden, the entry would sit
+    // empty.
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "a=1; b=2");
+    app.set_disabled_findings(
+        [
+            anomalies::AnomalyKind::UnsupportedType,
+            anomalies::AnomalyKind::UnicastStyleResponse,
+        ]
+        .into(),
+    );
+    ingest(
+        &mut app,
+        &raw_record(
+            "Late._http._tcp.local.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=22",
+            4500,
+        ),
+    );
+    assert!(
+        !app.anomalies()
+            .iter()
+            .any(|a| a.service == anomalies::UNATTRIBUTED_SERVICE),
+        "nothing left to file there: {:#?}",
+        app.anomalies()
+    );
+    assert!(!app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
+
+#[test]
 fn unattributed_entry_lists_ownerless_findings_until_an_owner_appears() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2");
