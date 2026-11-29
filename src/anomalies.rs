@@ -606,6 +606,17 @@ pub fn analyze_observations(
             }
             multicasts.check(owner, rec, &mut out);
         }
+        // A reverse name's view holds only its own rows: their TTL bases
+        // are judged here, once, like their per-record checks.
+        let reverse: Vec<&RawRecord> = view
+            .records
+            .iter()
+            .copied()
+            .filter(|r| is_reverse_ptr(&r.name))
+            .collect();
+        if !reverse.is_empty() {
+            check_ttl_stable(&reverse, owner, now, &mut out);
+        }
     }
 
     for svc in &snap.services {
@@ -627,7 +638,13 @@ pub fn analyze_observations(
                 multicasts.check(&service_id, rec, &mut out);
             }
         }
-        check_ttl_stable(svc, &service_id, now, &mut out);
+        let own_rows: Vec<&RawRecord> = svc
+            .answers
+            .iter()
+            .copied()
+            .filter(|r| !is_reverse_ptr(&r.name))
+            .collect();
+        check_ttl_stable(&own_rows, &service_id, now, &mut out);
     }
 
     for (service, rec) in &snap.sightings {

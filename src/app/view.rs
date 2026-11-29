@@ -333,8 +333,14 @@ impl App {
                     self.records
                         .instance_rows(&service_key(&svc.instance, &svc.service_type)),
                 );
-                for host in self.service_hosts(svc) {
-                    rows.extend(self.records.host_rows(&host));
+                let hosts = self.service_hosts(svc);
+                for host in &hosts {
+                    rows.extend(self.records.host_rows(host));
+                }
+                // The reverse rows the pane shows for these hosts (#480),
+                // so their responders' packets are searched too.
+                for name in self.reverse_owners().names_of(&hosts) {
+                    rows.extend(self.records.host_rows(name));
                 }
                 rows
             }

@@ -369,3 +369,75 @@ fn reverse_names_decode_to_their_address() {
     let wide = v6_reverse("fe80::20").replacen("0.", "00.", 1);
     assert_eq!(reverse_address(&wide), None, "a label is one nibble");
 }
+
+#[test]
+fn mixed_reverse_ptr_ttls_are_judged_once_on_their_host() {
+    // Two responders announce host.local's reverse PTR with different
+    // TTL bases: one ttl-unstable finding, on the host, not one per
+    // service (A and B both show the rows).
+    let app = replay(
+        &[
+            (0, HOST, two_services()),
+            (
+                10,
+                HOST,
+                response(vec![reverse_ptr(HOST_V4, "host.local", 120)]),
+            ),
+            (
+                20,
+                PHONE,
+                response(vec![reverse_ptr(HOST_V4, "host.local", 240)]),
+            ),
+        ],
+        false,
+    );
+    let unstable = findings_of(&app, anomalies::AnomalyKind::TtlUnstable);
+    assert_eq!(unstable.len(), 1, "{unstable:#?}");
+    assert_eq!(unstable[0].service, "host.local");
+    assert_eq!(unstable[0].message, "mixed TTL bases [120, 240]");
+}
+
+#[test]
+fn mixed_reverse_ptr_ttls_of_a_host_with_no_service_go_under_unattributed() {
+    let app = replay(
+        &[
+            (
+                10,
+                PHONE,
+                response(vec![reverse_ptr(HOST_V4, "phone.local", 120)]),
+            ),
+            (
+                20,
+                HOST,
+                response(vec![reverse_ptr(HOST_V4, "phone.local", 240)]),
+            ),
+        ],
+        false,
+    );
+    let unstable = findings_of(&app, anomalies::AnomalyKind::TtlUnstable);
+    assert_eq!(unstable.len(), 1, "{unstable:#?}");
+    assert_eq!(unstable[0].service, "unattributed");
+}
+
+#[test]
+fn the_packet_fallback_searches_reverse_rows_too() {
+    let mut app = replay(
+        &[
+            (0, HOST, two_services()),
+            (
+                10,
+                PHONE,
+                response(vec![reverse_ptr(HOST_V4, "host.local", 120)]),
+            ),
+        ],
+        false,
+    );
+    select_instance(&mut app, "A");
+    let target = app.display_detail().unwrap();
+    let all = app.detail_all_answers(&target);
+    assert!(
+        all.iter()
+            .any(|r| r.rtype == rtype::PTR && r.name.trim_end_matches('.') == HOST_V4),
+        "the reverse row's responder is searched"
+    );
+}
