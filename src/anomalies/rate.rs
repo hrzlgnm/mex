@@ -38,8 +38,8 @@ impl Repeats {
         format!(
             "{verb} {} times in {}, as little as {} apart",
             self.count,
-            fmt_secs(self.span),
-            fmt_secs(self.min_gap)
+            fmt_duration(self.span),
+            fmt_duration(self.min_gap)
         )
     }
 }
@@ -72,7 +72,7 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
 /// below 1 ms, milliseconds below 1 s, seconds otherwise. Truncated, never
 /// rounded up: a 999 ms gap reads `999 ms`, not `1 s`, which would look
 /// like it kept the one-second floor.
-pub(super) fn fmt_secs(d: Duration) -> String {
+pub(super) fn fmt_duration(d: Duration) -> String {
     // Use the unit that keeps the value readable, down to nanoseconds.
     let ns = d.as_nanos();
     if ns < 1000 {

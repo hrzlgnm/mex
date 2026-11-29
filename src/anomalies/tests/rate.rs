@@ -344,15 +344,15 @@ fn repeats_report_count_span_and_closest_gap() {
         })
     );
     assert_eq!(
-        crate::anomalies::rate::fmt_secs(Duration::from_millis(6000)),
+        crate::anomalies::rate::fmt_duration(Duration::from_millis(6000)),
         "6 s"
     );
     assert_eq!(
-        crate::anomalies::rate::fmt_secs(Duration::from_millis(250)),
+        crate::anomalies::rate::fmt_duration(Duration::from_millis(250)),
         "250 ms"
     );
     assert_eq!(
-        crate::anomalies::rate::fmt_secs(Duration::from_millis(200)),
+        crate::anomalies::rate::fmt_duration(Duration::from_millis(200)),
         "200 ms"
     );
 }
