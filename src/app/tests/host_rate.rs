@@ -610,3 +610,50 @@ fn an_alternate_target_of_two_services_goes_on_the_first_header_by_name() {
         [("a-host.local".into(), "alt.local.".into(), "A".into())]
     );
 }
+
+#[test]
+fn a_rehomed_finding_shows_only_where_its_host_is_shown() {
+    // A and B both show on host.local; only B also names alt.local. The
+    // finding for alt.local's repeated A is owned by host.local's header,
+    // but it is alt.local's: under its row in B's pane, absent from A's.
+    const ALT: [u8; 4] = [192, 168, 1, 8];
+    let mut app = replay(
+        &[
+            (
+                0,
+                HOST,
+                response(vec![
+                    ptr("A._http._tcp.local"),
+                    srv_to("A._http._tcp.local", "host.local", 120),
+                    a("host.local", HOST, 120),
+                ]),
+            ),
+            (
+                5,
+                HOST,
+                response(vec![
+                    ptr("B._http._tcp.local"),
+                    srv_to("B._http._tcp.local", "alt.local", 120),
+                ]),
+            ),
+            (
+                10,
+                HOST,
+                response(vec![srv_to("B._http._tcp.local", "host.local", 120)]),
+            ),
+            (20, ALT, response(vec![a("alt.local", ALT, 120)])),
+            (120, ALT, response(vec![a("alt.local", ALT, 120)])),
+        ],
+        true,
+    );
+    assert_eq!(
+        owners(&app),
+        [("host.local".into(), "alt.local.".into(), "A".into())]
+    );
+    assert_eq!(pane_rate_findings(&mut app, "B"), [Some(rtype::A)]);
+    assert_eq!(
+        pane_rate_findings(&mut app, "A"),
+        [],
+        "A doesn't show alt.local"
+    );
+}

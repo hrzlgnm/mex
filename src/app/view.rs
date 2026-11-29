@@ -758,31 +758,31 @@ impl App {
         // Findings owned by one of this service's hosts (#478): the host
         // rows shown here carry them too, so each sibling service marks
         // the row; the rest stay in the host block below.
-        // The service's hosts, each followed by the header its rate
-        // findings go on when that differs (an alternate SRV target's,
-        // #484); burst and sighting findings stay on the host itself.
-        let host_ids = match target {
-            DetailTarget::Service(svc) => {
-                let headers = self.host_headers();
-                let mut ids: Vec<String> = Vec::new();
-                for host in self.service_hosts(svc) {
-                    let header = headers.get(&host).cloned();
-                    for id in std::iter::once(host).chain(header) {
-                        if !ids.contains(&id) {
-                            ids.push(id);
-                        }
-                    }
+        // The hosts this service shows, and each host finding's place
+        // among them (`pane_host`): a rate finding re-homed onto a header
+        // (an alternate SRV target's, #484) belongs to the host its record
+        // names and shows only where that host is shown; every other host
+        // finding shows where its owner is.
+        let (host_ids, headers) = match target {
+            DetailTarget::Service(svc) => (self.service_hosts(svc), self.host_headers()),
+            _ => (Vec::new(), HashMap::new()),
+        };
+        let pane_host = |a: &anomalies::Anomaly| -> Option<String> {
+            let record_host = a.record_name.as_deref().map(anomalies::host_id);
+            match record_host {
+                Some(host) if host != a.service && headers.get(&host) == Some(&a.service) => {
+                    host_ids.contains(&host).then_some(host)
                 }
-                ids
+                _ => host_ids.contains(&a.service).then(|| a.service.clone()),
             }
-            _ => Vec::new(),
         };
         // An SRV naming its own instance gives a host id equal to the
         // service id: such findings are the service's, placed above.
-        let host_owned: Vec<&anomalies::Anomaly> = found
+        let (host_owned, host_of): (Vec<&anomalies::Anomaly>, Vec<String>) = found
             .iter()
-            .filter(|a| a.service != id && host_ids.contains(&a.service))
-            .collect();
+            .filter(|a| a.service != id)
+            .filter_map(|a| pane_host(a).map(|host| (a, host)))
+            .unzip();
         let mut host_placed = vec![false; host_owned.len()];
         let mut row_findings: Vec<Vec<anomalies::Anomaly>> = vec![Vec::new(); answers.len()];
         for (i, rec) in answers.iter().enumerate() {
@@ -832,9 +832,10 @@ impl App {
         for host in &host_ids {
             let host_findings: Vec<&anomalies::Anomaly> = host_owned
                 .iter()
+                .zip(&host_of)
                 .zip(&host_placed)
-                .filter(|(a, placed)| a.service == *host && !**placed)
-                .map(|(a, _)| *a)
+                .filter(|((_, of), placed)| *of == host && !**placed)
+                .map(|((a, _), _)| *a)
                 .collect();
             if host_findings.is_empty() {
                 continue;
