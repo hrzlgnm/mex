@@ -189,9 +189,10 @@ them on.
   no service claims files them under `unattributed`. Every other check
   still reads host rows through the services, except reverse-mapping rows
   (#480): a reverse name is no host of its own but stands for the host it
-  resolves to (`App::reverse_owner`: its newest live PTR's target, else
-  the host whose live A/AAAA holds the address it encodes, else
-  `unattributed`), and all its checks run once, from that view.
+  resolves to (`App::reverse_owner`: a live PTR's target, one a service
+  claims before one none does, then the newest; else the host whose live
+  A/AAAA holds the address it encodes; else `unattributed`), and all its
+  checks run once, from that view.
 * `src/ui.rs` — ratatui rendering only. It reads focus, selection and
   pane splits through `App::view_state()` (`app::ViewState`, changed only
   by input). The only state draw writes is

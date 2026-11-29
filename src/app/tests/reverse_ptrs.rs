@@ -204,6 +204,31 @@ fn the_ptr_target_wins_over_the_address() {
 }
 
 #[test]
+fn a_claimed_ptr_target_wins_over_a_newer_unclaimed_one() {
+    // One reverse PTR per hostname, as the D-Link plugs announce them:
+    // host.local (claimed by A and B) and phone.local (no service). The
+    // owner stays host.local whichever arrived last.
+    for (first, last) in [("host.local", "phone.local"), ("phone.local", "host.local")] {
+        let both = || {
+            response(vec![
+                reverse_ptr(HOST_V4, first, 120),
+                reverse_ptr(HOST_V4, last, 120),
+            ])
+        };
+        let app = replay(
+            &[
+                (0, HOST, two_services()),
+                (10, HOST, both()),
+                (110, HOST, both()),
+            ],
+            true,
+        );
+        let owned: Vec<String> = owners(&app).into_iter().map(|(owner, ..)| owner).collect();
+        assert_eq!(owned, ["host.local", "host.local"], "{first} then {last}");
+    }
+}
+
+#[test]
 fn a_reverse_name_matching_no_host_goes_under_unattributed() {
     let reverse = || response(vec![reverse_nsec("20.1.168.192.in-addr.arpa")]);
     let app = replay(&[(0, PHONE, reverse()), (100, PHONE, reverse())], true);

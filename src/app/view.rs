@@ -391,18 +391,22 @@ impl App {
     }
 
     /// The host a reverse-mapping name belongs to (#480), resolved now so
-    /// an address moving re-homes its reverse rows: the target of its
-    /// newest live reverse PTR (what the record claims), else the host
-    /// whose live A/AAAA holds the address the name encodes, else none.
+    /// an address moving re-homes its reverse rows: the target of a live
+    /// reverse PTR (what the record claims), else the host whose live
+    /// A/AAAA holds the address the name encodes, else none. A device
+    /// announcing one reverse PTR per hostname has several live targets:
+    /// one a service claims wins over one none does, then the newest, so
+    /// the owner doesn't hop with every re-announcement.
     pub(super) fn reverse_owner(&self, name: &str) -> Option<String> {
         let rows = self.records.host_rows(name);
-        let claimed = rows
+        let target = rows
             .iter()
             .filter(|r| r.rtype == rtype::PTR && record_liveness(r) == RecordLiveness::Live)
-            .max_by_key(|r| r.received_at)
-            .map(|r| anomalies::host_id(&r.rdata));
-        if claimed.is_some() {
-            return claimed;
+            .map(|r| (anomalies::host_id(&r.rdata), r.received_at))
+            .max_by_key(|(host, at)| (self.host_claimed(host), *at))
+            .map(|(host, _)| host);
+        if target.is_some() {
+            return target;
         }
         let address = anomalies::reverse_address(name)?;
         let mut hosts: Vec<&String> = self
