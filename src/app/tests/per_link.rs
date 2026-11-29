@@ -9,7 +9,7 @@ const INSTANCE: &str = "test._http._tcp.local";
 
 /// Pin the usable links to `names` (both families, IPv6 index 2, 3, …),
 /// so tests don't depend on this host's interfaces.
-fn pin_links(app: &mut App, names: &[&str]) {
+pub(super) fn pin_links(app: &mut App, names: &[&str]) {
     app.link_stats = browse::LinkStats {
         v4: names
             .iter()

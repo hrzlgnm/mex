@@ -8,6 +8,7 @@ mod answer_sections;
 mod answers_scroll;
 mod apple_shaped;
 mod batches;
+mod browse_due;
 mod cache;
 mod capture;
 mod capture_snapshots;

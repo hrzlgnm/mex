@@ -115,6 +115,40 @@ impl Scheduler {
         usable.is_empty() || usable.is_subset(cover)
     }
 
+    /// The links the next browse tick of `key`'s stream asks (#509): the
+    /// usable links, minus those a fresh unique answer covers (#441) and
+    /// those still on their own link stream. `Some(empty)` asks every
+    /// usable link (nothing is excluded); `None` sends nothing. The
+    /// continuous poll sends on it and the interest view shows it, so
+    /// DUE can't drift from what goes out.
+    pub(super) fn browse_links(
+        &self,
+        key: &(String, u16),
+        usable: &BTreeSet<String>,
+    ) -> Option<Vec<String>> {
+        let excluded: BTreeSet<&String> = self
+            .covered
+            .get(key)
+            .into_iter()
+            .flatten()
+            .chain(
+                self.link_streams
+                    .keys()
+                    .filter(|(k, _)| k == key)
+                    .map(|(_, link)| link),
+            )
+            .collect();
+        if excluded.is_empty() {
+            return Some(Vec::new());
+        }
+        let links: Vec<String> = usable
+            .iter()
+            .filter(|l| !excluded.contains(l))
+            .cloned()
+            .collect();
+        (!links.is_empty()).then_some(links)
+    }
+
     pub(super) fn dampen(&mut self, key: &(String, u16)) {
         if let Some(entry) = self.continuous.get_mut(key) {
             entry.interval = MAX_CONTINUOUS_INTERVAL;
@@ -1078,11 +1112,17 @@ impl App {
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
             .map(|(_, (due, count))| (*count, Some(*due)))
             .unwrap_or((0, None));
+        // The browse stream owns DUE only when its next tick sends on
+        // some link (#509): a stream every usable link covers only
+        // advances, and a passive browser sends nothing.
+        let usable = self.query_links();
         let browse_due = self
             .scheduler
             .continuous
             .iter()
+            .filter(|_| !self.passive)
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
+            .filter(|(k, _)| self.scheduler.browse_links(k, &usable).is_some())
             .map(|(_, e)| e.next_due);
         let (timer, next_due) = match (refresh_due, browse_due) {
             (Some(due), _) => (TimerKind::Refresh, Some(due)),
@@ -1269,37 +1309,13 @@ impl App {
                     .continuous
                     .get(&key)
                     .is_some_and(|e| e.interval == Duration::from_secs(1));
-            // Only the links no fresh unique answer covers yet (#441); none
-            // recorded, every link.
-            // Links covered, or still on their own link stream, are out.
-            let excluded: BTreeSet<&String> = self
-                .scheduler
-                .covered
-                .get(&key)
-                .into_iter()
-                .flatten()
-                .chain(
-                    self.scheduler
-                        .link_streams
-                        .keys()
-                        .filter(|(k, _)| *k == key)
-                        .map(|(_, link)| link),
-                )
-                .collect();
-            let mut links: Vec<String> = if excluded.is_empty() {
-                Vec::new()
-            } else {
-                usable
-                    .iter()
-                    .filter(|l| !excluded.contains(l))
-                    .cloned()
-                    .collect()
-            };
-            if !excluded.is_empty() && links.is_empty() {
+            // Only the links no fresh unique answer covers yet and not on
+            // their own link stream (#441); none excluded, every link.
+            let Some(mut links) = self.scheduler.browse_links(&key, &usable) else {
                 // Nothing left to ask on this stream's links this round.
                 self.scheduler.advance_continuous(&key, now);
                 continue;
-            }
+            };
             // RFC 6762 §7.3: another querier just asked the same QM
             // question with no KA we wouldn't send — treat ours as sent.
             // QU elicits unicast and is never suppressed. Overheard on one

@@ -641,6 +641,7 @@ fn pihole_cycle_expires_after_four_misses_then_rescues() {
     // 120s SRV records expiring after unanswered refreshes, then
     // renewed when another browse elicits the SRV as additional data.
     let mut app = App::new().unwrap();
+    super::per_link::pin_links(&mut app, &["eth0"]);
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     let age_srv = |app: &mut App, secs: u64| {
@@ -665,12 +666,14 @@ fn pihole_cycle_expires_after_four_misses_then_rescues() {
         .keys()
         .any(|(n, t)| n == "Test._http._tcp.local" && *t == rtype::SRV));
     assert_eq!(app.diagnostics.q_sent_refresh, 4);
-    // Row past TTL with no pending refresh: abandoned, while the
-    // continuous stream stays live for hourly rediscovery (§5.2).
+    // Row past TTL with no pending refresh: abandoned. The SRV (on an
+    // unknown link) covered every link, and expiry doesn't lift that
+    // cover, so the hourly browse tick sends nothing and shows no DUE
+    // (#509).
     age_srv(&mut app, 130);
     let key = ("test._http._tcp.local".to_string(), rtype::SRV);
     let view = app.interest_view(&key);
-    assert_eq!(view.timer, TimerKind::Browse);
+    assert_eq!(view.timer, TimerKind::Expired);
     assert_eq!(view.status, InterestStatus::Abandoned);
     // Another browser's PTR browse rescues the SRV as additional
     // data: fresh row, no false self query, provenance intact.
