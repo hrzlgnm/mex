@@ -204,6 +204,21 @@ impl App {
     }
 
     pub(super) fn handle_ptr(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
+        // A fresh PTR for an instance whose SRV/TXT went away asks for
+        // them again on its link (#516).
+        if let Some((instance, service_type)) = self.file_ptr(rec, ev) {
+            self.rearm_instance_questions(&instance, &service_type, rec);
+        }
+    }
+
+    /// The filing effects of a PTR; returns the (instance, service type)
+    /// it names, if it names one (not an enumeration answer or a
+    /// reverse mapping).
+    fn file_ptr(
+        &mut self,
+        rec: &browse::RawRecord,
+        ev: &browse::Event,
+    ) -> Option<(String, String)> {
         let st = rec.name.trim_end_matches('.');
         let target = rec.rdata.trim_end_matches('.');
 
@@ -235,7 +250,7 @@ impl App {
                     self.scheduler.refresh_answered(&key);
                 }
             }
-            return;
+            return None;
         }
 
         // Reverse-mapping PTRs (in-addr.arpa / ip6.arpa) map addresses to
@@ -244,7 +259,7 @@ impl App {
         // must not seed pending services (which check_type_format would
         // then flag).
         if crate::anomalies::is_reverse_ptr(st) {
-            return;
+            return None;
         }
 
         if let Some((subtype, svc_type)) = subtype_owner_parts(rec) {
@@ -270,8 +285,7 @@ impl App {
                 // The row itself is the cache's already (#462); only its
                 // filing effects remain.
                 self.note_filed_record(idx, rec);
-                self.rearm_instance_questions(instance, &svc_type, rec);
-                return;
+                return Some((instance.clone(), svc_type));
             }
             let pi = self.ensure_pending(instance, &svc_type);
             if !self.pending_instances[pi]
@@ -281,8 +295,7 @@ impl App {
             {
                 self.pending_instances[pi].subtypes.push(subtype);
             }
-            self.rearm_instance_questions(instance, &svc_type, rec);
-            return;
+            return Some((instance.clone(), svc_type));
         }
 
         let (instance, st) = Self::ptr_instance(rec, target, st);
@@ -301,15 +314,12 @@ impl App {
             // The row itself is the cache's already (#462); only its
             // filing effects remain.
             self.note_filed_record(idx, rec);
-            // A fresh PTR for an instance whose SRV/TXT went away asks
-            // for them again on its link (#516).
-            self.rearm_instance_questions(instance, st, rec);
-            return;
+            return Some((instance.to_string(), st.to_string()));
         }
         // No service yet: the row waits in the cache as a pending
         // instance's PTR (PTR seen, SRV not yet, #462).
         self.ensure_pending(instance, st);
-        self.rearm_instance_questions(instance, st, rec);
+        Some((instance.to_string(), st.to_string()))
     }
 
     /// (instance, service type) a PTR target names under the browsed

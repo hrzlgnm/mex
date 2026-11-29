@@ -766,8 +766,14 @@ fn service_with_expired_srv() -> App {
 /// Backdate every SRV row an instance owns in the cache (#461), the
 /// rows the per-service copies held until then.
 fn age_srv_rows(app: &mut App, instance: &str, secs: u64) {
+    age_rows(app, instance, rtype::SRV, "", secs);
+}
+
+/// Age the instance's `rtype` rows to `secs` old: only those received on
+/// `iface`, or all of them when it is empty.
+fn age_rows(app: &mut App, instance: &str, rtype: u16, iface: &str, secs: u64) {
     for rec in app.records.instance_rows_mut(instance) {
-        if rec.rtype == rtype::SRV {
+        if rec.rtype == rtype && (iface.is_empty() || rec.iface == iface) {
             rec.received_at = Instant::now() - Duration::from_secs(secs);
         }
     }

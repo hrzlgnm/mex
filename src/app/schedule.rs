@@ -120,16 +120,20 @@ impl Scheduler {
         candidates.is_empty() || candidates.is_subset(cover)
     }
 
-    /// Drop `link` from `key`'s covered links (#516).
-    fn uncover(&mut self, key: &(String, u16), link: &str) {
-        if let Some(cover) = self.covered.get_mut(key) {
-            cover.remove(link);
+    /// Re-arm `key`'s question on `link` (#516): when the link is still
+    /// covered, the cover goes and the link restarts the startup
+    /// schedule there alone (a link stream), first due at `at`. A link
+    /// left uncovered is untouched, so its backoff stands. Returns
+    /// whether it re-armed.
+    fn rearm(&mut self, key: &(String, u16), link: &str, at: Instant) -> bool {
+        let Some(cover) = self.covered.get_mut(key) else {
+            return false;
+        };
+        if !cover.remove(link) {
+            return false;
         }
-    }
-
-    /// Whether `link` is covered for `key`'s stream.
-    fn is_covered(&self, key: &(String, u16), link: &str) -> bool {
-        self.covered.get(key).is_some_and(|c| c.contains(link))
+        self.start_link_stream(key.clone(), link.to_string(), at);
+        true
     }
 
     /// Start `key`'s link stream on `link` (#441): the startup schedule
@@ -1705,7 +1709,10 @@ impl App {
         let usable = self.query_links();
         let full = crate::browse::instance_name(instance, service_type);
         let on = self.answer_link(ptr);
-        let now = Instant::now();
+        // Links re-armed together share one first delay, so their
+        // startups stay due on one tick (as streams first seen in one
+        // pass do).
+        let first_due = Instant::now() + rand_range(20, 120);
         for rt in [rtype::SRV, rtype::TXT] {
             let key = Scheduler::continuous_key(&full, rt);
             if !self.scheduler.continuous.contains_key(&key) {
@@ -1729,14 +1736,10 @@ impl App {
                 None if !live.is_empty() => continue,
                 None => candidates.iter().cloned().collect(),
             };
-            for link in links {
-                if !candidates.contains(&link) || !self.scheduler.is_covered(&key, &link) {
-                    continue;
+            for link in links.iter().filter(|l| candidates.contains(*l)) {
+                if self.scheduler.rearm(&key, link, first_due) {
+                    log::debug!("mex: {} seen again on {link}; asking there", key.0);
                 }
-                log::debug!("mex: {} seen again on {link}; asking there", key.0);
-                self.scheduler.uncover(&key, &link);
-                self.scheduler
-                    .start_link_stream(key.clone(), link, now + rand_range(20, 120));
             }
         }
     }

@@ -78,16 +78,12 @@ fn a_fresh_ptr_after_the_srv_expired_asks_for_it_again() {
     age_srv_rows(&mut app, WIRE, 130);
     ingest(&mut app, &ptr_on("eth0", 2));
     app.send_queries();
+    // One link: the browse DUE names none, and it goes out there.
+    let view = srv_view(&app);
+    assert_eq!(view.timer, TimerKind::Browse);
+    assert!(view.browse_links.is_empty(), "{:?}", view.browse_links);
     let sent = send_due(&mut app, &rx);
     assert_eq!(sent_on(&sent, rtype::SRV), links(&["eth0"]));
-}
-
-fn age_txt_rows(app: &mut App, secs: u64) {
-    for rec in app.records.instance_rows_mut(WIRE) {
-        if rec.rtype == rtype::TXT {
-            rec.received_at = Instant::now() - Duration::from_secs(secs);
-        }
-    }
 }
 
 fn srv_view(app: &App) -> InterestView {
@@ -101,7 +97,7 @@ fn a_fresh_ptr_after_the_txt_expired_asks_for_it_again() {
     ingest(&mut app, &on_link(srv_record(4500), "eth0", 2));
     ingest(&mut app, &on_link(txt_record("path=/"), "eth0", 2));
     app.send_queries();
-    age_txt_rows(&mut app, 130);
+    age_rows(&mut app, WIRE, rtype::TXT, "", 130);
     ingest(&mut app, &ptr_on("eth0", 2));
     app.send_queries();
     let sent = send_due(&mut app, &rx);
@@ -137,22 +133,30 @@ fn a_fresh_ptr_while_the_srv_is_live_asks_nothing_more() {
 
 #[test]
 fn a_fresh_ptr_while_the_srv_awaits_maintenance_leaves_it_to_maintenance() {
-    let (mut app, _rx) = answered_on(&["eth0"]);
+    let (mut app, rx) = answered_on(&["eth0", "wlan0"]);
     // 100 s of 120: inside the 80–100% window, still live.
     age_srv_rows(&mut app, WIRE, 100);
     ingest(&mut app, &ptr_on("eth0", 2));
-    app.send_queries();
     assert_eq!(srv_view(&app).timer, TimerKind::Refresh);
+    // Only the maintenance query goes out, once, on every link: no
+    // re-armed copy scoped to eth0.
+    let sent = send_due(&mut app, &rx);
+    let srv: Vec<&browse::QueryRequest> = sent
+        .iter()
+        .filter(|q| u16::from(q.record_type) == rtype::SRV)
+        .collect();
+    assert_eq!(srv.len(), 1, "{srv:?}");
+    assert!(srv[0].links.is_empty(), "{:?}", srv[0].links);
+    // A re-armed copy would merge into that send, then keep asking eth0;
+    // maintenance waits for its 85% point.
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(sent_on(&sent, rtype::SRV), None);
 }
 
 #[test]
 fn only_the_link_whose_srv_expired_is_asked_again() {
     let (mut app, rx) = answered_on(&["eth0", "wlan0"]);
-    for rec in app.records.instance_rows_mut(WIRE) {
-        if rec.rtype == rtype::SRV && rec.iface == "eth0" {
-            rec.received_at -= Duration::from_secs(130);
-        }
-    }
+    age_rows(&mut app, WIRE, rtype::SRV, "eth0", 130);
     ingest(&mut app, &ptr_on("eth0", 2));
     app.send_queries();
     let view = srv_view(&app);
@@ -168,6 +172,10 @@ fn a_ptr_on_an_unknown_link_with_no_live_srv_asks_every_candidate_link() {
     age_srv_rows(&mut app, WIRE, 130);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
+    // Every usable link: the browse DUE names none.
+    let view = srv_view(&app);
+    assert_eq!(view.timer, TimerKind::Browse);
+    assert!(view.browse_links.is_empty(), "{:?}", view.browse_links);
     let sent = send_due(&mut app, &rx);
     assert_eq!(sent_on(&sent, rtype::SRV), links(&["eth0", "wlan0"]));
 }
@@ -191,15 +199,20 @@ fn a_device_that_never_answers_srv_keeps_its_backoff() {
     ingest(&mut app, &ptr_on("eth0", 2));
     app.send_queries();
     // Run the re-armed startup schedule out, unanswered, until it has
-    // joined the question's stream.
+    // joined the question's hourly stream.
     for _ in 0..20 {
         send_due(&mut app, &rx);
     }
-    assert!(app.scheduler.link_streams_mut().is_empty());
+    let backed_off = |app: &App| {
+        srv_view(app)
+            .next_due
+            .is_some_and(|d| d.saturating_duration_since(Instant::now()) > Duration::from_secs(60))
+    };
+    assert!(backed_off(&app), "the startup schedule ran out");
     // Hourly PTR answers keep coming: none restarts the schedule.
     ingest(&mut app, &ptr_on("eth0", 2));
     app.send_queries();
-    assert!(app.scheduler.link_streams_mut().is_empty());
+    assert!(backed_off(&app), "a later PTR left the backoff alone");
 }
 
 #[test]
@@ -211,6 +224,17 @@ fn a_passive_browser_sends_nothing_on_a_fresh_ptr() {
     ingest(&mut app, &on_link(srv_record(120), "eth0", 2));
     app.send_queries();
     age_srv_rows(&mut app, WIRE, 130);
+    ingest(&mut app, &ptr_on("eth0", 2));
+    let sent = send_due(&mut app, &rx);
+    assert!(sent.is_empty(), "{sent:?}");
+    assert_ne!(srv_view(&app).timer, TimerKind::Browse);
+}
+
+#[test]
+fn nothing_is_sent_on_a_fresh_ptr_while_transmission_is_on_hold() {
+    let (mut app, rx) = answered_on(&["eth0"]);
+    age_srv_rows(&mut app, WIRE, 130);
+    app.query_tx.transmit().pin(false, false);
     ingest(&mut app, &ptr_on("eth0", 2));
     let sent = send_due(&mut app, &rx);
     assert!(sent.is_empty(), "{sent:?}");
