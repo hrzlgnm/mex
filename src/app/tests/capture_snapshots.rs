@@ -81,41 +81,39 @@ fn type_field(name: Option<&str>, number: Option<u16>) -> String {
     }
 }
 
-/// A finding's response context: the section, and what asked for it
-/// (`answer, after fritz.box. A (remote)`).
+/// A finding's response context as compact JSON (section, and the
+/// question that asked for it): JSON quotes every part, so a name with
+/// `,`, `|` or a line break can't pass for structure, and `field` then
+/// escapes it for the line like any other value.
 fn response_field(response: Option<&anomalies::ResponseContext>) -> String {
     let Some(r) = response else {
         return "-".to_string();
     };
-    match &r.trigger {
-        Some(t) => format!(
-            "{}, after {} ({})",
-            r.section.as_str(),
-            t.question,
-            if t.own { "own" } else { "remote" }
-        ),
-        None => r.section.as_str().to_string(),
-    }
+    let trigger = r
+        .trigger
+        .as_ref()
+        .map(|t| serde_json::json!({ "question": t.question, "own": t.own }));
+    let json = serde_json::json!({ "section": r.section.as_str(), "trigger": trigger });
+    field(Some(&json.to_string()))
 }
 
-/// A finding's responder groups, `;`-separated: name (or `?`), sources,
-/// addresses.
+/// A finding's responder groups as compact JSON (name, sources,
+/// addresses per group), escaped like `response_field`.
 fn responders_field(responders: &[anomalies::Responder]) -> String {
     if responders.is_empty() {
         return "-".to_string();
     }
-    responders
+    let json: Vec<serde_json::Value> = responders
         .iter()
         .map(|r| {
-            format!(
-                "{} [{}] {}",
-                r.name.as_deref().unwrap_or("?"),
-                r.sources.join(", "),
-                r.addresses.join(", ")
-            )
+            serde_json::json!({
+                "name": r.name,
+                "sources": r.sources,
+                "addresses": r.addresses,
+            })
         })
-        .collect::<Vec<_>>()
-        .join("; ")
+        .collect();
+    field(Some(&serde_json::Value::from(json).to_string()))
 }
 
 /// The snapshot text of a replayed capture: the replay summary (counts
@@ -320,14 +318,17 @@ fn response_and_responders_render_every_part() {
         trigger,
     };
     assert_eq!(response_field(None), "-");
-    assert_eq!(response_field(Some(&response(None))), "answer");
+    assert_eq!(
+        response_field(Some(&response(None))),
+        r#"{"section":"answer","trigger":null}"#
+    );
     assert_eq!(
         response_field(Some(&response(Some(trigger(false))))),
-        "answer, after fritz.box. A (remote)"
+        r#"{"section":"answer","trigger":{"own":false,"question":"fritz.box. A"}}"#
     );
     assert_eq!(
         response_field(Some(&response(Some(trigger(true))))),
-        "answer, after fritz.box. A (own)"
+        r#"{"section":"answer","trigger":{"own":true,"question":"fritz.box. A"}}"#
     );
     assert_eq!(responders_field(&[]), "-");
     let responders = [
@@ -344,8 +345,37 @@ fn response_and_responders_render_every_part() {
     ];
     assert_eq!(
         responders_field(&responders),
-        "fritz.box [192.168.1.1:5353@capture] 192.168.1.1, fe80::1; ? [192.168.1.2:5353@capture] 192.168.1.2"
+        concat!(
+            r#"[{"addresses":["192.168.1.1","fe80::1"],"name":"fritz.box","sources":["192.168.1.1:5353@capture"]},"#,
+            r#"{"addresses":["192.168.1.2"],"name":null,"sources":["192.168.1.2:5353@capture"]}]"#
+        )
     );
+}
+
+#[test]
+fn response_and_responder_values_cannot_pass_for_structure() {
+    // A DNS name may hold `|`, line breaks and the old separators.
+    let hostile = "a|b\nc, after x; [y]";
+    let response = anomalies::ResponseContext {
+        section: crate::browse::RecordSection::Answer,
+        trigger: Some(crate::browse::QueryTrigger {
+            question: hostile.to_string(),
+            own: false,
+        }),
+    };
+    let responders = [anomalies::Responder {
+        sources: vec![hostile.to_string()],
+        name: Some(hostile.to_string()),
+        addresses: vec![hostile.to_string()],
+    }];
+    for text in [
+        response_field(Some(&response)),
+        responders_field(&responders),
+    ] {
+        assert!(!text.contains('\n'), "{text}");
+        assert!(!text.contains(" | "), "{text}");
+        assert!(text.contains(r"a\|b\\nc, after x; [y]"), "{text}");
+    }
 }
 
 #[test]
