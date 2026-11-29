@@ -383,6 +383,14 @@ fn host_a(source: SocketAddr, iface: &str) -> RawRecord {
     r
 }
 
+/// The repeater's A record with a *different* address, for a probe that
+/// proposes conflicting data (real name defense).
+fn host_a_conflicting(source: SocketAddr, iface: &str) -> RawRecord {
+    let mut r = host_a(source, iface);
+    r.rdata = "192.168.1.50".to_string();
+    r
+}
+
 /// A response packet carrying `records`, received `ms` after `at`.
 fn response_at(at: Instant, ms: u64, records: Vec<RawRecord>) -> Event {
     let received_at = at + Duration::from_millis(ms);
@@ -564,7 +572,7 @@ fn a_probe_just_before_a_copy_exempts_it() {
     let at = base();
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
     let mut probe = query_at(at, 200, vec![question(HOST, rtype::ANY, "ANY", prober, "")]);
-    probe.query_authority = vec![host_a(prober, "")];
+    probe.query_authority = vec![host_a_conflicting(prober, "")];
     let events = vec![
         response_at(at, 0, vec![a.clone()]),
         probe,
@@ -944,7 +952,7 @@ fn a_probe_answer_still_counts_as_the_last_multicast() {
     let at = base();
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
     let mut probe = query_at(at, 200, vec![question(HOST, rtype::ANY, "ANY", prober, "")]);
-    probe.query_authority = vec![host_a(prober, "")];
+    probe.query_authority = vec![host_a_conflicting(prober, "")];
     let events = vec![
         response_at(at, 0, vec![a.clone()]),
         probe,
@@ -1162,7 +1170,7 @@ fn probe_answers_are_neither_judged_nor_attributed_to_us() {
         1350,
         vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
     );
-    probe.query_authority = vec![host_a(prober, "eth0")];
+    probe.query_authority = vec![host_a_conflicting(prober, "eth0")];
     let events = vec![
         response_at(at, 0, vec![a.clone()]),
         response_at(at, 300, vec![a.clone()]),
@@ -1627,7 +1635,7 @@ fn a_probe_answer_after_a_burst_is_no_re_send() {
         200,
         vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
     );
-    probe.query_authority = vec![host_a(prober, "eth0")];
+    probe.query_authority = vec![host_a_conflicting(prober, "eth0")];
     events.push(probe);
     events.push(response_at(at, 210, vec![a.clone()]));
     let found = analyze_full(
@@ -1704,7 +1712,7 @@ fn a_copy_after_a_probe_answer_waits_a_full_second() {
         0,
         vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
     );
-    probe.query_authority = vec![host_a(prober, "eth0")];
+    probe.query_authority = vec![host_a_conflicting(prober, "eth0")];
     let events = vec![
         probe,
         response_at(at, 10, vec![a.clone()]),
@@ -2030,7 +2038,7 @@ fn probe_answers_unicast_replies_and_goodbyes_stay_quiet() {
         0,
         vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
     );
-    probe.query_authority = vec![host_a(prober, "eth0")];
+    probe.query_authority = vec![host_a_conflicting(prober, "eth0")];
     probe.query_kas = vec![known(&a, 120)];
     let found = analyze_answers(
         &[cached(&a)],

@@ -179,7 +179,8 @@ them on.
   (sends repeated within a second and answers to queries that already
   listed them, `known-answer-ignored`, over the retained packets, and
   `QuestionTally`, the per-question, per-link query count `header` and
-  `placement` share), `header`
+  `placement` share; a probe exempts a copy only when it conflicts with
+  the responder's own data, RFC 6762 §6/§8.2/§9), `header`
   (query header bits, over the retained packets), `placement` (records in
   query sections responders ignore), `scope`
   (finding display scopes). Tests live in `src/anomalies/tests/`, one file

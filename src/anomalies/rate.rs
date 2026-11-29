@@ -290,6 +290,10 @@ fn send_key(r: &RawRecord) -> SendKey {
 struct Probe {
     at: Instant,
     names: HashSet<String>,
+    /// The records the probe proposes (its authority section), kept so the
+    /// rate check can tell a conflicting probe (real name defense) from
+    /// the responder's own probe or a mirror of its data.
+    authority: Vec<RawRecord>,
     iface: String,
     ifindex: u32,
 }
@@ -408,6 +412,7 @@ impl<'a> MulticastIndex<'a> {
                         .chain(&ev.query_authority)
                         .map(|r| r.name.to_ascii_lowercase())
                         .collect(),
+                    authority: ev.query_authority.clone(),
                     iface: first.iface.clone(),
                     ifindex: first.ifindex,
                 });
@@ -501,11 +506,14 @@ impl<'a> MulticastIndex<'a> {
         index
     }
 
-    /// Whether the copy at `at` answers a probe: one for `rec`'s owner
-    /// name arrived on its link in the second before, and after the
-    /// previous copy (`since`), which would otherwise have answered it.
-    /// Answering a probe is conflict defense, the one exception RFC 6762
-    /// §6 allows.
+    /// Whether the copy at `at` answers a *conflicting* probe: one for
+    /// `rec`'s owner name arrived on its link in the second before, and
+    /// after the previous copy (`since`), which would otherwise have
+    /// answered it, and its proposed records for that name conflict with
+    /// the responder's own data. Answering a probe is conflict defense,
+    /// the one exception RFC 6762 §6 allows; only conflicting probes
+    /// exempt a copy, so a responder's own probe (or a mirror of its
+    /// data) excuses nothing.
     fn probed(&self, rec: &RawRecord, at: Instant, since: Option<Instant>) -> bool {
         let name = rec.name.to_ascii_lowercase();
         self.probes.iter().any(|p| {
@@ -515,7 +523,43 @@ impl<'a> MulticastIndex<'a> {
                 && p.iface == rec.iface
                 && p.ifindex == rec.ifindex
                 && p.names.contains(&name)
+                && self.probe_conflicts(p, rec)
         })
+    }
+
+    /// Whether `probe` conflicts with `rec`'s responder data for `rec`'s
+    /// owner name on its link: it proposes at least one record for that
+    /// name whose type and content the responder has not itself multicast
+    /// there. A probe proposing nothing for the name conflicts (today's
+    /// behaviour). Only conflicting probes exempt a copy from the
+    /// one-second floor (RFC 6762 §6, §8.2, §9).
+    fn probe_conflicts(&self, probe: &Probe, rec: &RawRecord) -> bool {
+        let name = rec.name.to_ascii_lowercase();
+        let proposed: Vec<&RawRecord> = probe
+            .authority
+            .iter()
+            .filter(|r| r.rtype != rtype::OPT && r.name.to_ascii_lowercase() == name)
+            .collect();
+        // Proposes nothing for the name: conflict, as before.
+        if proposed.is_empty() {
+            return true;
+        }
+        let link = (rec.iface.clone(), rec.ifindex);
+        for pr in proposed {
+            let key = (
+                name.clone(),
+                pr.rtype,
+                record_content(pr),
+                rec.source,
+                link.clone(),
+            );
+            // Responder has not multicast this type+content: a real
+            // conflict, so the probe defends the name.
+            if !self.sends.contains_key(&key) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The question a copy most likely answered (mDNS responses carry no
