@@ -22,7 +22,7 @@ fn self_question_hex_title_matches_remote() {
             pkt.clone(),
         ));
     }
-    app.route_own_question("_ssh._tcp.local.", 12, false);
+    app.route_own_question("_ssh._tcp.local.", rtype::PTR, false);
     // Seed fallback packet bytes distinct from any question payload:
     // the self row must surface these bytes, marked as fallback.
     let fallback = vec![0xDE, 0xAD, 0xBE, 0xEF];
@@ -86,7 +86,7 @@ fn enum_self_question_hex_title_matches_remote() {
         Instant::now(),
         vec![0xAA, 0xBB],
     ));
-    app.route_own_question("_services._dns-sd._udp.local.", 12, false);
+    app.route_own_question("_services._dns-sd._udp.local.", rtype::PTR, false);
     let (raws, self_pos) = {
         let target = app.display_detail().expect("enum detail target");
         let raws = app.detail_ordered_answers(&target).len();
@@ -109,7 +109,7 @@ fn enum_self_question_hex_title_matches_remote() {
 fn questions_table_marks_hex_source_when_hosts_focused() {
     use ratatui::style::Modifier;
     let mut app = two_group_app();
-    app.route_own_question("_ssh._tcp.local.", 12, false);
+    app.route_own_question("_ssh._tcp.local.", rtype::PTR, false);
     let (raws, self_pos) = {
         let target = app.display_detail().expect("detail target");
         let raws = app.detail_ordered_answers(&target).len();
@@ -186,7 +186,7 @@ fn clicking_record_field_highlights_its_wire_bytes() {
         .records
         .ptrs_of_type_mut("_ssh._tcp.local")
         .iter_mut()
-        .find(|record| record.rtype == 12)
+        .find(|record| record.rtype == rtype::PTR)
         .expect("PTR record");
     record.wire = vec![
         0x04, b'_', b's', b's', b'h', 0x04, b'_', b't', b'c', b'p', 0x05, b'l', b'o', b'c', b'a',
@@ -197,7 +197,7 @@ fn clicking_record_field_highlights_its_wire_bytes() {
     app.records
         .instance_rows_mut("Shell._ssh._tcp.local")
         .iter_mut()
-        .find(|record| record.rtype == 33)
+        .find(|record| record.rtype == rtype::SRV)
         .expect("SRV record")
         .wire = srv_wire();
     app.view_state.detail_selected = 0;
@@ -281,7 +281,7 @@ fn clicking_record_field_highlights_its_wire_bytes() {
         .records
         .instance_rows_mut("Shell._ssh._tcp.local")
         .iter_mut()
-        .find(|record| record.rtype == 33)
+        .find(|record| record.rtype == rtype::SRV)
         .expect("SRV record");
     srv.wire = srv_wire();
     app.view_state.focus = Focus::Answers;
@@ -552,7 +552,7 @@ fn clicking_own_question_field_highlights_its_query_bytes() {
         .as_mut()
         .expect("latest event")
         .raw_bytes = fallback;
-    app.route_own_question("Shell._ssh._tcp.local.", 12, false);
+    app.route_own_question("Shell._ssh._tcp.local.", rtype::PTR, false);
     let raw_count = app
         .display_detail()
         .map(|d| app.detail_ordered_answers(&d).len())
@@ -617,7 +617,7 @@ fn clicking_srv_port_highlights_only_the_port_bytes() {
         .records
         .instance_rows_mut("Shell._ssh._tcp.local")
         .iter_mut()
-        .find(|record| record.rtype == 33)
+        .find(|record| record.rtype == rtype::SRV)
         .expect("SRV record");
     record.wire = srv_wire();
     app.view_state.detail_selected = app
@@ -625,7 +625,7 @@ fn clicking_srv_port_highlights_only_the_port_bytes() {
         .and_then(|detail| {
             app.detail_ordered_answers(&detail)
                 .iter()
-                .position(|record| record.rtype == 33)
+                .position(|record| record.rtype == rtype::SRV)
         })
         .expect("SRV record position");
 
@@ -669,7 +669,7 @@ fn clicking_ipv4_address_highlights_its_four_bytes() {
     wire.extend(120u32.to_be_bytes());
     wire.extend(4u16.to_be_bytes());
     wire.extend([192, 0, 2, 1]);
-    let mut record = raw_record("shell.local.", 1, "A", "192.0.2.1", 120);
+    let mut record = raw_record("shell.local.", rtype::A, "A", "192.0.2.1", 120);
     record.wire = wire;
     // Planted on the service's own host, so its pane shows the row:
     // the cache holds it once and the host rule lists it (#460).
@@ -679,7 +679,7 @@ fn clicking_ipv4_address_highlights_its_four_bytes() {
         .and_then(|detail| {
             app.detail_ordered_answers(&detail)
                 .iter()
-                .position(|record| record.rtype == 1)
+                .position(|record| record.rtype == rtype::A)
         })
         .expect("A record position");
 
@@ -756,7 +756,7 @@ fn clicking_txt_string_highlights_its_length_and_data() {
     use ratatui::style::{Color, Modifier};
 
     let mut app = two_group_app();
-    let mut record = raw_record("Shell._ssh._tcp.local.", 16, "TXT", "a=1; b=2", 120);
+    let mut record = raw_record("Shell._ssh._tcp.local.", rtype::TXT, "TXT", "a=1; b=2", 120);
     let mut wire = Vec::new();
     append_wire_name(&mut wire, "Shell._ssh._tcp.local.");
     wire.extend(16u16.to_be_bytes());
@@ -771,7 +771,7 @@ fn clicking_txt_string_highlights_its_length_and_data() {
         .and_then(|detail| {
             app.detail_ordered_answers(&detail)
                 .iter()
-                .position(|record| record.rtype == 16)
+                .position(|record| record.rtype == rtype::TXT)
         })
         .expect("TXT record position");
 

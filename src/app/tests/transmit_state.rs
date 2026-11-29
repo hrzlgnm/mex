@@ -61,7 +61,7 @@ fn refresh_attempts_are_kept_while_held() {
     app.query_tx.transmit().pin(false, false);
     for _ in 0..8 {
         app.send_queries();
-        make_refresh_due(&mut app, "_services._dns-sd._udp.local", 12);
+        make_refresh_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
     }
     assert_eq!(
         app.diagnostics.q_sent_refresh, 0,
@@ -129,7 +129,7 @@ fn transmit_state_shows_in_diagnostics_and_dump() {
 #[test]
 fn hold_drops_expired_refresh_summaries_and_keeps_live_attempts() {
     let mut app = app_with_stale_enum_row();
-    let key = ("_services._dns-sd._udp.local".to_string(), 12);
+    let key = ("_services._dns-sd._udp.local".to_string(), rtype::PTR);
     app.requery_expiring();
     assert!(
         app.scheduler.requeries().contains_key(&key),
@@ -145,7 +145,7 @@ fn hold_drops_expired_refresh_summaries_and_keeps_live_attempts() {
     assert_eq!(attempts(&app), 1);
     // Held: the live row keeps its attempt; nothing is sent.
     app.query_tx.transmit().pin(false, false);
-    make_refresh_due(&mut app, "_services._dns-sd._udp.local", 12);
+    make_refresh_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
     app.send_queries();
     assert_eq!(attempts(&app), 1, "no attempt used while held");
     assert_eq!(app.diagnostics.q_sent_refresh, 1);
@@ -184,7 +184,7 @@ fn due_http_stream(app: &mut App) -> (String, u16) {
     app.scheduler
         .known_types_mut()
         .insert("_http._tcp.local".to_string());
-    let key = ("_http._tcp.local".to_string(), 12);
+    let key = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         key.clone(),
         ContinuousQuery {

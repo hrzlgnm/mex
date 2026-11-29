@@ -18,7 +18,7 @@ fn ordered_answers_sorts_sources_numerically() {
     let sources: Vec<_> = app
         .service_answers(&app.services[0])
         .into_iter()
-        .filter(|r| r.rtype == 16)
+        .filter(|r| r.rtype == rtype::TXT)
         .map(|r| r.source.to_string())
         .collect();
     assert_eq!(sources, ["10.0.0.2:5353", "10.0.0.10:5353"]);
@@ -59,7 +59,7 @@ fn enum_answers_file_on_selectable_row() {
         &mut app,
         &raw_record(
             "_services._dns-sd._udp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "_http._tcp.local.",
             120,
@@ -166,17 +166,20 @@ fn host_addresses_ipv4_first_live_only() {
     // A + AAAA for the same host, plus a duplicate and an expired row.
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 28, "AAAA", "fe80::1", 120),
+        &raw_record("test.local.", rtype::AAAA, "AAAA", "fe80::1", 120),
     );
-    ingest(&mut app, &raw_record("test.local.", 1, "A", "10.0.0.9", 0));
+    ingest(
+        &mut app,
+        &raw_record("test.local.", rtype::A, "A", "10.0.0.9", 0),
+    );
     let addrs = app.host_addresses("test.local");
     assert_eq!(
         addrs,
@@ -540,11 +543,11 @@ fn duplicate_answers_show_once_latest_wins() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record(ENUM_SERVICE, 12, "PTR", enum_target, 120),
+        &raw_record(ENUM_SERVICE, rtype::PTR, "PTR", enum_target, 120),
     );
     ingest(
         &mut app,
-        &raw_record(ENUM_SERVICE, 12, "PTR", enum_target, 4500),
+        &raw_record(ENUM_SERVICE, rtype::PTR, "PTR", enum_target, 4500),
     );
     let rows = app.enum_ordered_answers(&app.enum_entries[0]);
     assert_eq!(rows.len(), 1);
@@ -580,7 +583,7 @@ fn app_with_host_named(host: &str) -> App {
         &mut app,
         &raw_record(
             "Test._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             &format!("0 0 80 {host}"),
             120,
@@ -640,7 +643,7 @@ fn a_host_named_like_the_unattributed_group_is_its_own_group() {
     // A finding with no owner brings the real (unattributed) group.
     ingest(
         &mut app,
-        &raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 10),
+        &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 10),
     );
     app.evict_expired();
     let key = host_header_of(&app, "(unattributed).");
@@ -661,7 +664,7 @@ fn builtin_groups_show_their_names() {
     assert_eq!(app.host_display_name(UNATTRIBUTED_HOST), "(unattributed)");
     ingest(
         &mut app,
-        &raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 10),
+        &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 10),
     );
     app.evict_expired();
     let pos = app

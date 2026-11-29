@@ -43,6 +43,7 @@ pub(crate) use wire::presentation_labels;
 pub use wire::question_fields;
 pub use wire::record_fields;
 pub use wire::record_type_from_u16;
+pub use wire::rtype;
 pub(crate) use wire::rtype_from_str;
 pub(crate) use wire::rtype_label;
 pub(crate) use wire::rtype_name;
@@ -263,9 +264,7 @@ impl Event {
     /// pseudo-record (its place is the additional section): it proposes
     /// nothing.
     pub fn is_probe(&self) -> bool {
-        self.query_authority
-            .iter()
-            .any(|r| r.rtype != wire::OPT_TYPE)
+        self.query_authority.iter().any(|r| r.rtype != rtype::OPT)
     }
 
     /// Whether this is a query with the Authoritative Answer bit set,

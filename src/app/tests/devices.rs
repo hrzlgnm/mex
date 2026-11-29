@@ -42,7 +42,7 @@ fn own_announcement_beats_a_proxy_and_dump_lists_every_name() {
     ingest(
         &mut app,
         &from(
-            raw_record("Proxied.local.", 1, "A", "192.168.178.109", 120),
+            raw_record("Proxied.local.", rtype::A, "A", "192.168.178.109", 120),
             BOX_V4,
         ),
     );
@@ -69,7 +69,7 @@ fn several_own_names_prefer_local_then_alphabetical() {
     ingest(
         &mut app,
         &from(
-            raw_record("Repeater.local.", 1, "A", "192.168.178.109", 120),
+            raw_record("Repeater.local.", rtype::A, "A", "192.168.178.109", 120),
             REPEATER,
         ),
     );
@@ -98,7 +98,13 @@ fn expiry_and_goodbye_remove_the_name() {
             ingest(
                 &mut app,
                 &from(
-                    raw_record("FritzBoxRepeater.fritz.box.", 1, "A", "192.168.178.109", 0),
+                    raw_record(
+                        "FritzBoxRepeater.fritz.box.",
+                        rtype::A,
+                        "A",
+                        "192.168.178.109",
+                        0,
+                    ),
                     REPEATER,
                 ),
             );
@@ -108,7 +114,7 @@ fn expiry_and_goodbye_remove_the_name() {
             let mut aged = from(
                 raw_record(
                     "FritzBoxRepeater.fritz.box.",
-                    1,
+                    rtype::A,
                     "A",
                     "192.168.178.109",
                     120,
@@ -133,7 +139,7 @@ fn questions_pane_names_queriers_and_keeps_one_shot() {
     for source in [REPEATER, "192.168.178.109:45678"] {
         app.ingest_event(&query_event(
             "Fritzel._fbox._tcp.local.",
-            16,
+            rtype::TXT,
             "TXT",
             false,
             Vec::new(),
@@ -159,7 +165,13 @@ fn answers_name_foreign_responders_only() {
     ingest(
         &mut app,
         &from(
-            raw_record("fritz.box.", 28, "AAAA", "fd00::ca0e:14ff:feff:416", 120),
+            raw_record(
+                "fritz.box.",
+                rtype::AAAA,
+                "AAAA",
+                "fd00::ca0e:14ff:feff:416",
+                120,
+            ),
             REPEATER,
         ),
     );
@@ -168,7 +180,7 @@ fn answers_name_foreign_responders_only() {
     ingest(
         &mut app,
         &from(
-            raw_record("Fritzel._fbox._tcp.local.", 16, "TXT", "a=1", 4500),
+            raw_record("Fritzel._fbox._tcp.local.", rtype::TXT, "TXT", "a=1", 4500),
             BOX_LL,
         ),
     );
@@ -196,7 +208,7 @@ fn unattributed_findings_name_their_source() {
     ingest(
         &mut app,
         &from(
-            raw_record("other.example.", 6, "TYPE6", "rdlength=30", 4500),
+            raw_record("other.example.", rtype::SOA, "TYPE6", "rdlength=30", 4500),
             REPEATER,
         ),
     );
@@ -241,7 +253,13 @@ fn dump_adds_name_fields_only_when_named() {
     ingest(
         &mut app,
         &from(
-            raw_record("fritz.box.", 28, "AAAA", "fd00::ca0e:14ff:feff:416", 120),
+            raw_record(
+                "fritz.box.",
+                rtype::AAAA,
+                "AAAA",
+                "fd00::ca0e:14ff:feff:416",
+                120,
+            ),
             REPEATER,
         ),
     );
@@ -271,7 +289,7 @@ fn withheld_host_address_still_names_its_device() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
     ingest(&mut app, &legacy_aaaa_denial());
@@ -279,12 +297,12 @@ fn withheld_host_address_still_names_its_device() {
     aaaa.source = "[fd00::1]:5353".parse().unwrap();
     ingest(&mut app, &aaaa);
     assert!(
-        !live_rows(&app, DACP).contains(&28),
+        !live_rows(&app, DACP).contains(&rtype::AAAA),
         "denied on the service"
     );
     app.ingest_event(&query_event(
         DACP,
-        16,
+        rtype::TXT,
         "TXT",
         false,
         Vec::new(),
@@ -305,7 +323,7 @@ fn soa_from(app: &mut App, source: &str) {
     ingest(
         app,
         &from(
-            raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 4500),
+            raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 4500),
             source,
         ),
     );
@@ -334,7 +352,7 @@ fn rate_finding_names_the_querier_device() {
     let mut srv = from(
         raw_record(
             "Fritzel._fbox._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 49000 fritz.box.",
             120,
@@ -351,7 +369,7 @@ fn rate_finding_names_the_querier_device() {
         let asked = base + Duration::from_millis(300) * round;
         let mut query = query_event(
             "Fritzel._fbox._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             false,
             Vec::new(),
@@ -367,7 +385,7 @@ fn rate_finding_names_the_querier_device() {
     let flood = findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit);
     let srv_flood = flood
         .iter()
-        .find(|f| f.rtype == Some(33))
+        .find(|f| f.rtype == Some(rtype::SRV))
         .unwrap_or_else(|| panic!("{flood:#?}"));
     assert!(
         srv_flood.message.contains(&format!(

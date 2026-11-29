@@ -69,7 +69,7 @@ fn worst_finding_picks_the_row_marker() {
     let txt = app
         .detail_ordered_answers(&target)
         .into_iter()
-        .position(|r| r.rtype == 16)
+        .position(|r| r.rtype == rtype::TXT)
         .unwrap();
     // Add an info finding on the same TXT row: the warning still wins.
     let mut extra = found
@@ -153,17 +153,17 @@ fn cursor_skips_finding_rows() {
     // step each way.
     app.handle_key(&key(KeyCode::Char('k')));
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV),
         _ => panic!("cursor on a record"),
     }
     app.handle_key(&key(KeyCode::Char('k')));
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 12),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::PTR),
         _ => panic!("cursor on a record"),
     }
     app.handle_key(&key(KeyCode::Char('j')));
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV),
         _ => panic!("cursor on a record"),
     }
     // The highlighted (REVERSED) row is the SRV row, not a child.
@@ -195,7 +195,7 @@ fn gone_row_carries_no_marker_or_findings() {
         .records
         .instance_rows("Test._http._tcp.local")
         .into_iter()
-        .find(|r| r.rtype == 16)
+        .find(|r| r.rtype == rtype::TXT)
         .unwrap()
         .clone();
     gone.source = "192.168.1.3:5353".parse().unwrap();
@@ -235,7 +235,13 @@ fn service_block_holds_rowless_findings_only_when_present() {
     );
     ingest(
         &mut app,
-        &raw_record("Test._http._tcp.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record(
+            "Test._http._tcp.local.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=22",
+            4500,
+        ),
     );
     let lines = answers_text(&app);
     let block = lines
@@ -259,7 +265,7 @@ fn host_block_shows_host_findings_on_every_sibling() {
         &mut app,
         &raw_record(
             "_ipp._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Other._ipp._tcp.local.",
             4500,
@@ -269,7 +275,7 @@ fn host_block_shows_host_findings_on_every_sibling() {
         &mut app,
         &raw_record(
             "Other._ipp._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 631 test.local.",
             120,
@@ -277,7 +283,7 @@ fn host_block_shows_host_findings_on_every_sibling() {
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     app.evict_expired();
     for instance in ["Test", "Other"] {
@@ -309,7 +315,7 @@ fn badges_count_info_and_enumeration_findings() {
     let stub: SocketAddr = "192.168.1.9:45678".parse().unwrap();
     app.ingest_event(&query_event(
         "_services._dns-sd._udp.local.",
-        6,
+        rtype::SOA,
         "TYPE6",
         false,
         Vec::new(),
@@ -364,7 +370,13 @@ fn unattributed_entry_lists_ownerless_findings_until_an_owner_appears() {
         .any(|it| matches!(it, DisplayItem::Unattributed)));
     ingest(
         &mut app,
-        &raw_record("Late._http._tcp.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record(
+            "Late._http._tcp.local.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=22",
+            4500,
+        ),
     );
     let items = app.display_items();
     let pos = items
@@ -415,7 +427,7 @@ fn unattributed_entry_lists_ownerless_findings_until_an_owner_appears() {
         &mut app,
         &raw_record(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Late._http._tcp.local.",
             4500,
@@ -525,7 +537,7 @@ fn answers_click_hits_the_row_as_drawn() {
     // child row at table row 2; the click must follow the frame.
     app.click_answers(area.y + 2 + 2);
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV),
         _ => panic!("cursor on a record"),
     }
 }
@@ -537,7 +549,13 @@ fn app_with_unattributed() -> (App, usize) {
     service_with_txt(&mut app, "a=1; b=2");
     ingest(
         &mut app,
-        &raw_record("router.fritz.box.", 6, "TYPE6", "rdlength=30", 4500),
+        &raw_record(
+            "router.fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=30",
+            4500,
+        ),
     );
     let pos = app
         .display_items()
@@ -567,11 +585,11 @@ fn flooded_host_addresses_are_flagged_in_every_sibling_service() {
             .filter_map(|(_, row)| row.map(|r| rows[r].rtype))
             .collect();
         assert!(
-            flagged.contains(&1),
+            flagged.contains(&rtype::A),
             "{instance}: A row flagged: {flagged:?}"
         );
         assert!(
-            flagged.contains(&28),
+            flagged.contains(&rtype::AAAA),
             "{instance}: AAAA row flagged: {flagged:?}"
         );
     }
@@ -586,11 +604,18 @@ fn unattributed_entry_shows_a_bursting_responder_with_no_host() {
     app.set_multicast_rate_findings(true);
     let responder: std::net::SocketAddr = "192.168.1.200:5353".parse().unwrap();
     let base = Instant::now() - Duration::from_secs(2);
-    let mut query = query_event("ghost.local.", 1, "A", false, Vec::new(), remote_source());
+    let mut query = query_event(
+        "ghost.local.",
+        rtype::A,
+        "A",
+        false,
+        Vec::new(),
+        remote_source(),
+    );
     query.received_at = base;
     ingest_packet(&mut app, query);
     for ms in [5, 12] {
-        let mut a = raw_record("ghost.local.", 1, "A", "192.168.1.200", 120);
+        let mut a = raw_record("ghost.local.", rtype::A, "A", "192.168.1.200", 120);
         a.source = responder;
         a.dst_is_multicast = true;
         let mut ev = event_for(&a);

@@ -40,8 +40,14 @@ fn srv_and_txt_without_the_flush_bit_dampen_their_streams() {
     let mut txt = txt_record("a=1");
     txt.flush_bit = false;
     ingest(&mut app, &txt);
-    assert_eq!(stream_interval(&app, INSTANCE, 33), MAX_CONTINUOUS_INTERVAL);
-    assert_eq!(stream_interval(&app, INSTANCE, 16), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(
+        stream_interval(&app, INSTANCE, rtype::SRV),
+        MAX_CONTINUOUS_INTERVAL
+    );
+    assert_eq!(
+        stream_interval(&app, INSTANCE, rtype::TXT),
+        MAX_CONTINUOUS_INTERVAL
+    );
 }
 
 #[test]
@@ -49,7 +55,7 @@ fn a_ptr_answer_keeps_its_discovery_stream() {
     // PTR is shared (RFC 6762 §7.1): more instances may answer, so its
     // stream keeps doubling and lists known answers instead.
     let app = pending_app();
-    assert!(stream_interval(&app, "_http._tcp.local", 12) < MAX_CONTINUOUS_INTERVAL);
+    assert!(stream_interval(&app, "_http._tcp.local", rtype::PTR) < MAX_CONTINUOUS_INTERVAL);
 }
 
 #[test]
@@ -58,7 +64,7 @@ fn a_goodbye_never_dampens() {
     let mut bye = srv_record(0);
     bye.flush_bit = false;
     ingest(&mut app, &bye);
-    assert!(stream_interval(&app, INSTANCE, 33) < MAX_CONTINUOUS_INTERVAL);
+    assert!(stream_interval(&app, INSTANCE, rtype::SRV) < MAX_CONTINUOUS_INTERVAL);
 }
 
 #[test]
@@ -70,8 +76,11 @@ fn a_txt_arriving_before_its_srv_dampens_its_stream() {
     txt.flush_bit = false;
     ingest(&mut app, &txt);
     assert!(app.services.is_empty(), "still pending");
-    assert_eq!(stream_interval(&app, INSTANCE, 16), MAX_CONTINUOUS_INTERVAL);
-    assert!(stream_interval(&app, INSTANCE, 33) < MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(
+        stream_interval(&app, INSTANCE, rtype::TXT),
+        MAX_CONTINUOUS_INTERVAL
+    );
+    assert!(stream_interval(&app, INSTANCE, rtype::SRV) < MAX_CONTINUOUS_INTERVAL);
 }
 
 #[test]
@@ -85,8 +94,14 @@ fn srv_and_txt_cached_before_their_streams_start_dampened() {
     txt.flush_bit = false;
     ingest(&mut app, &txt);
     app.send_queries(); // the streams are created now
-    assert_eq!(stream_interval(&app, INSTANCE, 33), MAX_CONTINUOUS_INTERVAL);
-    assert_eq!(stream_interval(&app, INSTANCE, 16), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(
+        stream_interval(&app, INSTANCE, rtype::SRV),
+        MAX_CONTINUOUS_INTERVAL
+    );
+    assert_eq!(
+        stream_interval(&app, INSTANCE, rtype::TXT),
+        MAX_CONTINUOUS_INTERVAL
+    );
 }
 
 #[test]
@@ -104,7 +119,7 @@ fn a_dampened_question_comes_back_only_through_the_refresh() {
         }
     }
     app.send_queries();
-    let srv_key = (INSTANCE.to_string(), 33);
+    let srv_key = (INSTANCE.to_string(), rtype::SRV);
     assert!(!asked(&rx).contains(&srv_key));
     // Aged into its 80% window, the refresh asks it.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
@@ -127,6 +142,9 @@ fn a_txt_that_expired_while_pending_does_not_dampen_on_promotion() {
     srv.flush_bit = false;
     ingest(&mut app, &srv); // promotes the pending instance
     assert!(!app.services.is_empty(), "promoted");
-    assert!(stream_interval(&app, INSTANCE, 16) < MAX_CONTINUOUS_INTERVAL);
-    assert_eq!(stream_interval(&app, INSTANCE, 33), MAX_CONTINUOUS_INTERVAL);
+    assert!(stream_interval(&app, INSTANCE, rtype::TXT) < MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(
+        stream_interval(&app, INSTANCE, rtype::SRV),
+        MAX_CONTINUOUS_INTERVAL
+    );
 }

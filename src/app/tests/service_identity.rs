@@ -15,7 +15,13 @@ const DOTTED: &str = "a\\.b._x._tcp.local.";
 const PLAIN: &str = "a.b._x._tcp.local.";
 
 fn srv(owner: &str, port: u16) -> browse::RawRecord {
-    let mut srv = raw_record(owner, 33, "SRV", &format!("0 0 {port} h.local."), 120);
+    let mut srv = raw_record(
+        owner,
+        rtype::SRV,
+        "SRV",
+        &format!("0 0 {port} h.local."),
+        120,
+    );
     srv.flush_bit = true;
     srv
 }
@@ -25,11 +31,11 @@ fn colliding_app() -> App {
     let mut app = App::new().unwrap();
     for (owner, port, txt) in [(DOTTED, 80, "who=dotted"), (PLAIN, 81, "who=plain")] {
         ingest(&mut app, &srv(owner, port));
-        ingest(&mut app, &raw_record(owner, 16, "TXT", txt, 120));
+        ingest(&mut app, &raw_record(owner, rtype::TXT, "TXT", txt, 120));
     }
     ingest(
         &mut app,
-        &raw_record("h.local.", 28, "AAAA", "fd00::1", 120),
+        &raw_record("h.local.", rtype::AAAA, "AAAA", "fd00::1", 120),
     );
     app
 }
@@ -65,10 +71,10 @@ fn colliding_instances_are_two_services_with_their_own_rows() {
         (plain(&app), 81, "who=plain"),
     ] {
         assert_eq!(svc.port, port);
-        let txts = rows_of(&app, svc, 16);
+        let txts = rows_of(&app, svc, rtype::TXT);
         assert_eq!(txts.len(), 1, "{}: {txts:?}", svc.instance);
         assert_eq!(txts[0].rdata, txt);
-        assert_eq!(rows_of(&app, svc, 33).len(), 1);
+        assert_eq!(rows_of(&app, svc, rtype::SRV).len(), 1);
     }
 }
 
@@ -77,16 +83,23 @@ fn legacy_denial_keeps_addresses_off_only_its_own_instance() {
     let mut app = colliding_app();
     ingest(
         &mut app,
-        &raw_record(DOTTED, 47, "NSEC", &format!("{DOTTED} AAAA"), 120),
+        &raw_record(DOTTED, rtype::NSEC, "NSEC", &format!("{DOTTED} AAAA"), 120),
     );
-    assert!(rows_of(&app, dotted(&app), 28).is_empty(), "denied on a.b");
-    assert_eq!(rows_of(&app, plain(&app), 28).len(), 1, "kept on a");
+    assert!(
+        rows_of(&app, dotted(&app), rtype::AAAA).is_empty(),
+        "denied on a.b"
+    );
+    assert_eq!(
+        rows_of(&app, plain(&app), rtype::AAAA).len(),
+        1,
+        "kept on a"
+    );
 }
 
 #[test]
 fn own_question_is_filed_on_its_instance_only() {
     let mut app = colliding_app();
-    app.route_own_question(DOTTED, 33, false);
+    app.route_own_question(DOTTED, rtype::SRV, false);
     assert_eq!(dotted(&app).questions.len(), 1);
     assert!(plain(&app).questions.is_empty());
 }
@@ -96,7 +109,7 @@ fn observed_question_is_filed_on_its_instance_only() {
     let mut app = colliding_app();
     app.ingest_event(&query_event(
         PLAIN,
-        16,
+        rtype::TXT,
         "TXT",
         false,
         Vec::new(),
@@ -136,8 +149,8 @@ fn type_format_finding_lands_on_the_malformed_instance_only() {
 fn refresh_state_is_kept_per_instance() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &srv(DOTTED, 80));
-    let dotted_key = ("a\\.b._x._tcp.local".to_string(), 33);
-    let plain_key = ("a.b._x._tcp.local".to_string(), 33);
+    let dotted_key = ("a\\.b._x._tcp.local".to_string(), rtype::SRV);
+    let plain_key = ("a.b._x._tcp.local".to_string(), rtype::SRV);
     assert!(app.has_live_answer(&dotted_key));
     assert!(
         !app.has_live_answer(&plain_key),
@@ -151,7 +164,7 @@ fn refresh_state_is_kept_per_instance() {
 fn query_interests_are_kept_per_instance() {
     let app = colliding_app();
     let desired = app.desired_continuous();
-    for rtype in [33, 16] {
+    for rtype in [rtype::SRV, rtype::TXT] {
         assert_eq!(
             desired.get(&("a\\.b._x._tcp.local".to_string(), rtype)),
             Some(&"a\\.b._x._tcp.local".to_string())
@@ -171,7 +184,7 @@ fn expiry_keeps_each_instance_on_its_own_records() {
         .records
         .instance_rows_mut("a.b._x._tcp.local")
         .iter_mut()
-        .filter(|r| r.rtype == 16)
+        .filter(|r| r.rtype == rtype::TXT)
     {
         rec.received_at = Instant::now() - Duration::from_secs(121);
     }
@@ -179,16 +192,16 @@ fn expiry_keeps_each_instance_on_its_own_records() {
     let live: Vec<_> = app
         .desired_continuous()
         .into_keys()
-        .filter(|(_, rtype)| *rtype == 16)
+        .filter(|(_, rtype)| *rtype == rtype::TXT)
         .collect();
-    assert!(live.contains(&("a\\.b._x._tcp.local".to_string(), 16)));
+    assert!(live.contains(&("a\\.b._x._tcp.local".to_string(), rtype::TXT)));
     assert_eq!(app.services.len(), 2, "both still within their SRV");
 }
 
 #[test]
 fn state_dump_lists_colliding_instances_apart() {
     let mut app = colliding_app();
-    app.route_own_question(DOTTED, 33, false);
+    app.route_own_question(DOTTED, rtype::SRV, false);
     let dump = app.state_dump();
     assert_eq!(dump.services.len(), 2);
     let find = |instance: &str| {
@@ -208,11 +221,11 @@ fn late_ptr_for_dotted_instance_finds_its_service() {
     let mut app = colliding_app();
     ingest(
         &mut app,
-        &raw_record("_x._tcp.local.", 12, "PTR", DOTTED, 4500),
+        &raw_record("_x._tcp.local.", rtype::PTR, "PTR", DOTTED, 4500),
     );
     assert!(app.pending_instances.is_empty());
-    assert_eq!(rows_of(&app, dotted(&app), 12).len(), 1);
-    assert!(rows_of(&app, plain(&app), 12).is_empty());
+    assert_eq!(rows_of(&app, dotted(&app), rtype::PTR).len(), 1);
+    assert!(rows_of(&app, plain(&app), rtype::PTR).is_empty());
 }
 
 #[test]
@@ -220,16 +233,16 @@ fn views_show_names_without_escapes() {
     let mut app = colliding_app();
     ingest(
         &mut app,
-        &raw_record("_x._tcp.local.", 12, "PTR", DOTTED, 4500),
+        &raw_record("_x._tcp.local.", rtype::PTR, "PTR", DOTTED, 4500),
     );
     // The PTR row's target reads as the instance name, unescaped.
-    let ptr = rows_of(&app, dotted(&app), 12)[0].clone();
+    let ptr = rows_of(&app, dotted(&app), rtype::PTR)[0].clone();
     assert_eq!(
         browse::display_rdata(ptr.rtype, &ptr.rdata),
         "a.b._x._tcp.local."
     );
     // TXT text keeps its backslashes.
-    assert_eq!(browse::display_rdata(16, "k=a\\.b"), "k=a\\.b");
+    assert_eq!(browse::display_rdata(rtype::TXT, "k=a\\.b"), "k=a\\.b");
 }
 
 #[test]
@@ -237,7 +250,7 @@ fn pending_dotted_instance_is_dumped_under_its_own_name() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_x._tcp.local.", 12, "PTR", DOTTED, 4500),
+        &raw_record("_x._tcp.local.", rtype::PTR, "PTR", DOTTED, 4500),
     );
     let dump = app.state_dump();
     let names: Vec<_> = dump.pending.iter().map(|p| p.name.as_str()).collect();
@@ -267,11 +280,14 @@ fn ptr_to_a_deeper_target_files_on_the_instance_its_labels_name() {
     let mut app = colliding_app();
     ingest(
         &mut app,
-        &raw_record("_x._tcp.local.", 12, "PTR", PLAIN, 4500),
+        &raw_record("_x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500),
     );
     assert!(app.pending_instances.is_empty());
-    assert!(rows_of(&app, dotted(&app), 12).is_empty(), "not a.b's PTR");
-    assert_eq!(rows_of(&app, plain(&app), 12).len(), 1);
+    assert!(
+        rows_of(&app, dotted(&app), rtype::PTR).is_empty(),
+        "not a.b's PTR"
+    );
+    assert_eq!(rows_of(&app, plain(&app), rtype::PTR).len(), 1);
 }
 
 #[test]
@@ -279,7 +295,7 @@ fn ptr_to_a_deeper_target_parks_under_its_own_type() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_x._tcp.local.", 12, "PTR", PLAIN, 4500),
+        &raw_record("_x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500),
     );
     let pending: Vec<_> = app
         .pending_instances
@@ -294,7 +310,7 @@ fn subtype_ptr_to_a_deeper_target_files_on_the_instance_its_labels_name() {
     let mut app = colliding_app();
     ingest(
         &mut app,
-        &raw_record("_s._sub._x._tcp.local.", 12, "PTR", PLAIN, 4500),
+        &raw_record("_s._sub._x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500),
     );
     assert!(app.pending_instances.is_empty());
     assert!(dotted(&app).subtypes.is_empty(), "not a.b's subtype");
@@ -306,7 +322,13 @@ fn ptr_target_outside_its_type_stays_the_instance_of_that_type() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_x._tcp.local.", 12, "PTR", "foo._y._tcp.local.", 4500),
+        &raw_record(
+            "_x._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "foo._y._tcp.local.",
+            4500,
+        ),
     );
     let pending: Vec<_> = app
         .pending_instances
@@ -318,7 +340,7 @@ fn ptr_target_outside_its_type_stays_the_instance_of_that_type() {
 
 #[test]
 fn deeper_ptr_target_without_wire_labels_splits_its_name() {
-    let mut ptr = raw_record("_x._tcp.local.", 12, "PTR", PLAIN, 4500);
+    let mut ptr = raw_record("_x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500);
     ptr.ptr_target_labels = None;
     assert_eq!(
         App::ptr_instance(&ptr, PLAIN.trim_end_matches('.'), "_x._tcp.local"),
@@ -329,7 +351,7 @@ fn deeper_ptr_target_without_wire_labels_splits_its_name() {
 #[test]
 fn ptr_target_with_disagreeing_wire_labels_stays_whole() {
     // Never from the parser: one wire label for a three-label prefix.
-    let mut ptr = raw_record("_x._tcp.local.", 12, "PTR", PLAIN, 4500);
+    let mut ptr = raw_record("_x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500);
     ptr.ptr_target_labels = Some(vec![b"a".to_vec()]);
     assert_eq!(
         App::ptr_instance(&ptr, PLAIN.trim_end_matches('.'), "_x._tcp.local"),
@@ -354,12 +376,18 @@ fn srv_target_checks_measure_wire_labels_not_escapes() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record(DOTTED, 33, "SRV", &format!("0 0 80 {label}.local."), 120),
+        &raw_record(
+            DOTTED,
+            rtype::SRV,
+            "SRV",
+            &format!("0 0 80 {label}.local."),
+            120,
+        ),
     );
     // One label `foo.local`, not a name under `.local`.
     ingest(
         &mut app,
-        &raw_record(PLAIN, 33, "SRV", "0 0 81 foo\\.local.", 120),
+        &raw_record(PLAIN, rtype::SRV, "SRV", "0 0 81 foo\\.local.", 120),
     );
     let found = findings_of(&app, anomalies::AnomalyKind::SrvTarget);
     let messages: Vec<_> = found

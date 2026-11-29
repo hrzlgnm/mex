@@ -22,7 +22,7 @@ fn from_source(mut rec: browse::RawRecord, ip: &str) -> browse::RawRecord {
 }
 
 fn ptr_for(owner: &str, target: &str, ttl: u32) -> browse::RawRecord {
-    raw_record(owner, 12, "PTR", target, ttl)
+    raw_record(owner, rtype::PTR, "PTR", target, ttl)
 }
 
 #[test]
@@ -83,7 +83,10 @@ fn goodbye_replaces_the_announcement() {
 #[test]
 fn expired_rows_stay_until_their_entry_lapses() {
     let mut cache = RecordCache::default();
-    let stale = backdated(raw_record("gone.local.", 1, "A", "192.168.1.9", 10), 50);
+    let stale = backdated(
+        raw_record("gone.local.", rtype::A, "A", "192.168.1.9", 10),
+        50,
+    );
     cache.insert(&stale);
     cache.expire();
     assert_eq!(
@@ -92,7 +95,10 @@ fn expired_rows_stay_until_their_entry_lapses() {
         "expired but inside ttl + 120: still readable"
     );
 
-    let ancient = backdated(raw_record("older.local.", 1, "A", "192.168.1.9", 10), 200);
+    let ancient = backdated(
+        raw_record("older.local.", rtype::A, "A", "192.168.1.9", 10),
+        200,
+    );
     cache.insert(&ancient);
     cache.expire();
     assert!(
@@ -101,9 +107,15 @@ fn expired_rows_stay_until_their_entry_lapses() {
     );
 
     // A live sibling row keeps the entry, stale rows and all.
-    cache.insert(&raw_record("mixed.local.", 1, "A", "192.168.1.9", 10));
+    cache.insert(&raw_record(
+        "mixed.local.",
+        rtype::A,
+        "A",
+        "192.168.1.9",
+        10,
+    ));
     cache.insert(&backdated(
-        raw_record("mixed.local.", 28, "AAAA", "fe80::9", 10),
+        raw_record("mixed.local.", rtype::AAAA, "AAAA", "fe80::9", 10),
         200,
     ));
     cache.expire();
@@ -153,14 +165,14 @@ fn each_kind_has_its_own_store() {
     ));
     cache.insert(&raw_record(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 test.local.",
         120,
     ));
     cache.insert(&raw_record(
         "Test._http._tcp.local.",
-        16,
+        rtype::TXT,
         "TXT",
         "note=1",
         4500,
@@ -168,18 +180,36 @@ fn each_kind_has_its_own_store() {
     // Legacy-form denial: an instance-owned NSEC.
     cache.insert(&raw_record(
         "Test._http._tcp.local.",
-        47,
+        rtype::NSEC,
         "NSEC",
         "Test._http._tcp.local. TXT",
         120,
     ));
     // RFC form: a hostname-owned NSEC, plus a plain host record.
-    cache.insert(&raw_record("test.local.", 47, "NSEC", "test.local. A", 120));
-    cache.insert(&raw_record("test.local.", 13, "HINFO", "PC Unix", 120));
-    cache.insert(&raw_record("test.local.", 1, "A", "192.168.1.9", 120));
+    cache.insert(&raw_record(
+        "test.local.",
+        rtype::NSEC,
+        "NSEC",
+        "test.local. A",
+        120,
+    ));
+    cache.insert(&raw_record(
+        "test.local.",
+        rtype::HINFO,
+        "HINFO",
+        "PC Unix",
+        120,
+    ));
+    cache.insert(&raw_record(
+        "test.local.",
+        rtype::A,
+        "A",
+        "192.168.1.9",
+        120,
+    ));
     cache.insert(&raw_record(
         ENUM_SERVICE,
-        12,
+        rtype::PTR,
         "PTR",
         "_http._tcp.local.",
         4500,
@@ -188,7 +218,7 @@ fn each_kind_has_its_own_store() {
     let instance = cache.instance_rows("Test._http._tcp.local");
     assert_eq!(instance.len(), 3, "SRV, TXT and the instance NSEC");
     assert_eq!(
-        instance.iter().filter(|r| r.rtype == 47).count(),
+        instance.iter().filter(|r| r.rtype == rtype::NSEC).count(),
         1,
         "the instance NSEC is instance-owned"
     );
@@ -198,7 +228,7 @@ fn each_kind_has_its_own_store() {
     let host = cache.host_rows("Test.local");
     assert_eq!(host.len(), 3, "host NSEC, HINFO and A/AAAA");
     assert_eq!(
-        host.iter().filter(|r| r.rtype == 47).count(),
+        host.iter().filter(|r| r.rtype == rtype::NSEC).count(),
         1,
         "the host NSEC is host-owned"
     );
@@ -211,7 +241,7 @@ fn out_of_scope_types_and_reverse_ptrs_never_enter() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "test.local.",
-        255,
+        rtype::ANY,
         "TYPE255",
         "rdlength=2",
         120,
@@ -242,8 +272,20 @@ fn name_keys_fold_ascii_only() {
     );
 
     // Non-ASCII case is distinct: É and é are two names.
-    cache.insert(&raw_record("É.local.", 13, "HINFO", "PC Unix", 120));
-    cache.insert(&raw_record("é.local.", 13, "HINFO", "PC Unix", 120));
+    cache.insert(&raw_record(
+        "É.local.",
+        rtype::HINFO,
+        "HINFO",
+        "PC Unix",
+        120,
+    ));
+    cache.insert(&raw_record(
+        "é.local.",
+        rtype::HINFO,
+        "HINFO",
+        "PC Unix",
+        120,
+    ));
     assert_eq!(cache.host_rows("É.local").len(), 1);
     assert_eq!(cache.host_rows("é.local").len(), 1);
     assert_eq!(
@@ -258,7 +300,7 @@ fn live_hosts_follow_the_srv_targets_both_ways() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "A._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 Test.local.",
         120,
@@ -266,14 +308,14 @@ fn live_hosts_follow_the_srv_targets_both_ways() {
     // An alternate target: a second live SRV of the same instance.
     cache.insert(&raw_record(
         "A._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 8080 Alt.local.",
         120,
     ));
     cache.insert(&raw_record(
         "B._ipp._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 631 test.local.",
         120,
@@ -303,13 +345,19 @@ fn a_lapsed_srv_drops_its_host() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "A._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 test.local.",
         120,
     ));
     cache.insert(&backdated(
-        raw_record("A._http._tcp.local.", 33, "SRV", "0 0 8080 alt.local.", 120),
+        raw_record(
+            "A._http._tcp.local.",
+            rtype::SRV,
+            "SRV",
+            "0 0 8080 alt.local.",
+            120,
+        ),
         200,
     ));
     assert_eq!(
@@ -327,7 +375,7 @@ fn a_root_target_names_no_host() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "A._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 .",
         120,
@@ -344,7 +392,7 @@ fn duplicate_host_targets_are_not_repeated() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "A._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 Test.local.",
         120,
@@ -352,7 +400,7 @@ fn duplicate_host_targets_are_not_repeated() {
     // Same host, different port — alternate target, same host identity.
     cache.insert(&raw_record(
         "A._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 8080 test.local.",
         120,
@@ -372,7 +420,7 @@ fn instance_nsec_with_empty_owner_labels_routes_by_name() {
     let mut cache = RecordCache::default();
     let mut rec = raw_record(
         "A._http._tcp.local.",
-        47,
+        rtype::NSEC,
         "NSEC",
         "A._http._tcp.local. SRV TXT",
         120,
@@ -388,7 +436,7 @@ fn reverse_ptr_is_refused() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "1.1.168.192.in-addr.arpa.",
-        12,
+        rtype::PTR,
         "PTR",
         "host.local.",
         120,
@@ -401,7 +449,7 @@ fn observation_identity_matches_across_root_dot_variants() {
     let mut cache = RecordCache::default();
     cache.insert(&raw_record(
         "A._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 host.local.",
         120,
@@ -409,7 +457,7 @@ fn observation_identity_matches_across_root_dot_variants() {
     // Same observation, owner written without the root dot: replaces.
     cache.insert(&raw_record(
         "A._http._tcp.local",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 host.local.",
         4500,
@@ -421,7 +469,7 @@ fn observation_identity_matches_across_root_dot_variants() {
     // A goodbye with the opposite root-dot form files over the row.
     cache.insert(&raw_record(
         "A._http._tcp.local",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 host.local.",
         0,

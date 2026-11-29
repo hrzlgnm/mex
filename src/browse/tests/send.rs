@@ -42,7 +42,7 @@ fn instance_names_with_spaces_and_punctuation_reach_the_wire() {
     });
     assert_eq!(ev.questions.len(), 1);
     assert_eq!(ev.questions[0].name, format!("{name}."));
-    assert_eq!(ev.questions[0].rtype, 33);
+    assert_eq!(ev.questions[0].rtype, rtype::SRV);
 }
 
 #[test]
@@ -694,7 +694,7 @@ fn own_queries_keep_the_aa_bit_clear() {
         iface: String::new(),
     }];
     assert!(!roundtrip_query(&req).is_authoritative_query());
-    let inferred = inferred_question_packet("_http._tcp.local", 12, false).unwrap();
+    let inferred = inferred_question_packet("_http._tcp.local", rtype::PTR, false).unwrap();
     assert_eq!(inferred[2] & 0x04, 0);
 }
 
@@ -710,7 +710,7 @@ fn own_queries_keep_opcode_zero() {
         iface: String::new(),
     }];
     assert_eq!(roundtrip_query(&req).opcode(), 0);
-    let inferred = inferred_question_packet("_http._tcp.local", 12, false).unwrap();
+    let inferred = inferred_question_packet("_http._tcp.local", rtype::PTR, false).unwrap();
     assert_eq!(inferred[2] & 0x78, 0);
 }
 
@@ -734,7 +734,7 @@ fn each_sent_copy_is_reported_with_its_link_family_and_question() {
         .iter()
         .map(|s| (s.iface.as_str(), s.ifindex, s.v6, s.questions.clone()))
         .collect();
-    let question = vec![("_http._tcp.local".to_string(), 12)];
+    let question = vec![("_http._tcp.local".to_string(), rtype::PTR)];
     assert_eq!(
         reported,
         [
@@ -851,10 +851,10 @@ fn questions_due_together_leave_in_one_packet() {
     assert_eq!(
         questions,
         [
-            ("Inst._http._tcp.local.".to_string(), 33),
-            ("Inst._http._tcp.local.".to_string(), 16),
-            ("Host.local.".to_string(), 1),
-            ("Host.local.".to_string(), 28),
+            ("Inst._http._tcp.local.".to_string(), rtype::SRV),
+            ("Inst._http._tcp.local.".to_string(), rtype::TXT),
+            ("Host.local.".to_string(), rtype::A),
+            ("Host.local.".to_string(), rtype::AAAA),
         ],
         "wire case kept"
     );

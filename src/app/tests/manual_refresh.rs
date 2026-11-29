@@ -51,7 +51,7 @@ fn backdate_transmit(app: &mut App, by: Duration) {
     let state = app
         .scheduler
         .query_history_mut()
-        .get_mut(&("_http._tcp.local".to_string(), 12))
+        .get_mut(&("_http._tcp.local".to_string(), rtype::PTR))
         .expect("PTR interest has a transmit");
     state.transmitted = state.transmitted.map(|t| t - by);
 }
@@ -72,7 +72,7 @@ fn self_row_line(app: &App, name: &str) -> String {
 }
 
 fn last_transmitted(app: &App) -> Option<Instant> {
-    app.interest_summary("_http._tcp.local", 12)
+    app.interest_summary("_http._tcp.local", rtype::PTR)
         .last_transmitted_at
 }
 
@@ -100,7 +100,7 @@ fn r_on_foreign_row_sends_nothing() {
     let mut app = app_with_self_ptr_row();
     app.ingest_event(&query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -146,7 +146,7 @@ fn r_in_passive_mode_sends_nothing() {
     ingest(&mut app, &srv_record(120));
     app.ingest_event(&query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -182,7 +182,7 @@ fn r_right_after_a_scheduled_send_is_held_back() {
     let state = app
         .scheduler
         .query_history_mut()
-        .get_mut(&("_http._tcp.local".to_string(), 12))
+        .get_mut(&("_http._tcp.local".to_string(), rtype::PTR))
         .unwrap();
     state.transmitted = Some(Instant::now());
     press(&mut app, KeyCode::Char('r'));
@@ -195,17 +195,19 @@ fn r_postpones_a_due_browse_query_and_keeps_the_refresh_timer() {
     cursor_to_self_ptr(&mut app);
     // The discovery stream for the same question is due right now.
     app.scheduler.continuous_mut().insert(
-        ("_http._tcp.local".to_string(), 12),
+        ("_http._tcp.local".to_string(), rtype::PTR),
         ContinuousQuery {
             next_due: Instant::now() - Duration::from_millis(1),
             interval: Duration::from_secs(8),
             qname: "_http._tcp.local".to_string(),
         },
     );
-    let refresh_before = app.interest_summary("_http._tcp.local", 12);
+    let refresh_before = app.interest_summary("_http._tcp.local", rtype::PTR);
     press(&mut app, KeyCode::Char('r'));
     assert_eq!(app.diagnostics.q_sent_manual, 1);
-    let manual_at = app.interest_summary("_http._tcp.local", 12).last_manual_at;
+    let manual_at = app
+        .interest_summary("_http._tcp.local", rtype::PTR)
+        .last_manual_at;
     // Other streams (enumeration, SRV, ...) may fire here on a slow
     // runner; only this question's own sends matter.
     app.send_queries();
@@ -214,11 +216,11 @@ fn r_postpones_a_due_browse_query_and_keeps_the_refresh_timer() {
         manual_at,
         "no back-to-back duplicate of the manual query"
     );
-    let entry = &app.scheduler.continuous()[&("_http._tcp.local".to_string(), 12)];
+    let entry = &app.scheduler.continuous()[&("_http._tcp.local".to_string(), rtype::PTR)];
     assert_eq!(entry.interval, Duration::from_secs(8), "backoff unchanged");
-    let refresh_after = app.interest_summary("_http._tcp.local", 12);
+    let refresh_after = app.interest_summary("_http._tcp.local", rtype::PTR);
     assert_eq!(
-        app.scheduler.requeries()[&("_http._tcp.local".to_string(), 12)].1,
+        app.scheduler.requeries()[&("_http._tcp.local".to_string(), rtype::PTR)].1,
         1,
         "the manual send used no refresh attempt"
     );
@@ -229,7 +231,7 @@ fn r_postpones_a_due_browse_query_and_keeps_the_refresh_timer() {
 fn r_starts_no_browse_stream_for_an_interest_without_one() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
-    let key = ("_http._tcp.local".to_string(), 12);
+    let key = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().remove(&key);
     press(&mut app, KeyCode::Char('r'));
     assert_eq!(app.diagnostics.q_sent_manual, 1);
@@ -241,7 +243,7 @@ fn r_is_not_suppressed_by_an_overheard_identical_question() {
     let mut app = app_with_self_ptr_row();
     app.ingest_event(&query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -305,7 +307,7 @@ fn r_on_the_enumeration_self_row_sends_the_enumeration_query() {
     );
     // The enumeration stream is due: its send files the self row.
     app.scheduler.continuous_mut().insert(
-        ("_services._dns-sd._udp.local".to_string(), 12),
+        ("_services._dns-sd._udp.local".to_string(), rtype::PTR),
         ContinuousQuery {
             next_due: Instant::now() - Duration::from_millis(1),
             interval: Duration::from_secs(2),
@@ -320,7 +322,7 @@ fn r_on_the_enumeration_self_row_sends_the_enumeration_query() {
         .expect("enum row");
     app.view_state.selected_display = enum_pos;
     app.clamp_selection();
-    let key = ("_services._dns-sd._udp.local".to_string(), 12);
+    let key = ("_services._dns-sd._udp.local".to_string(), rtype::PTR);
     if let Some(state) = app.scheduler.query_history_mut().get_mut(&key) {
         state.transmitted = state.transmitted.map(|t| t - Duration::from_secs(2));
     }
@@ -353,7 +355,7 @@ fn manual_sends_show_in_diagnostics_and_the_state_dump() {
     let interest = dump
         .interests
         .iter()
-        .find(|i| i.name == "_http._tcp.local" && i.rtype == 12)
+        .find(|i| i.name == "_http._tcp.local" && i.rtype == rtype::PTR)
         .expect("PTR interest dumped");
     assert_eq!(interest.last_origin.as_deref(), Some("manual"));
 }
@@ -367,7 +369,7 @@ fn header_hints_r_only_while_a_self_question_is_selected() {
     let mut app = app_with_self_ptr_row();
     app.ingest_event(&query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -389,7 +391,7 @@ fn a_later_scheduled_send_shows_transmitted_again() {
     cursor_to_self_ptr(&mut app);
     press(&mut app, KeyCode::Char('r'));
     let later = Instant::now() + Duration::from_millis(5);
-    app.note_query("_http._tcp.local", 12, OwnQuery::Transmitted, later);
+    app.note_query("_http._tcp.local", rtype::PTR, OwnQuery::Transmitted, later);
     let row = self_row_line(&app, "_http._tcp.local.");
     assert!(row.contains("transmitted"), "{row}");
     assert!(!row.contains("manual"), "{row}");
@@ -426,7 +428,7 @@ fn a_due_refresh_waits_out_the_spacing_after_r() {
     let state = app
         .scheduler
         .query_history_mut()
-        .get_mut(&("_http._tcp.local".to_string(), 12))
+        .get_mut(&("_http._tcp.local".to_string(), rtype::PTR))
         .unwrap();
     state.transmitted = state.transmitted.map(|t| t - Duration::from_millis(1100));
     state.manual = state.manual.map(|t| t - Duration::from_millis(1100));
@@ -439,7 +441,7 @@ fn r_consumes_an_overheard_question_so_the_next_send_is_not_suppressed() {
     let mut app = app_with_self_ptr_row();
     app.ingest_event(&query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -449,7 +451,7 @@ fn r_consumes_an_overheard_question_so_the_next_send_is_not_suppressed() {
     press(&mut app, KeyCode::Char('r'));
     // The discovery stream comes due while the overheard question is
     // still inside its window.
-    let key = ("_http._tcp.local".to_string(), 12);
+    let key = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         key.clone(),
         ContinuousQuery {
@@ -458,9 +460,11 @@ fn r_consumes_an_overheard_question_so_the_next_send_is_not_suppressed() {
             qname: key.0.clone(),
         },
     );
-    let manual_at = app.interest_summary("_http._tcp.local", 12).last_manual_at;
+    let manual_at = app
+        .interest_summary("_http._tcp.local", rtype::PTR)
+        .last_manual_at;
     app.send_queries();
-    let s = app.interest_summary("_http._tcp.local", 12);
+    let s = app.interest_summary("_http._tcp.local", rtype::PTR);
     assert_eq!(
         s.last_suppressed_at, None,
         "not suppressed by the stale question"
@@ -474,7 +478,7 @@ fn r_consumes_an_overheard_question_so_the_next_send_is_not_suppressed() {
 #[test]
 fn r_on_an_nsec_denied_address_type_sends_nothing() {
     let mut app = knulp_app();
-    app.route_own_question("knulp.local", 28, false);
+    app.route_own_question("knulp.local", rtype::AAAA, false);
     ingest(&mut app, &legacy_aaaa_denial());
     select_instance(&mut app, "iTunes_Ctrl");
     render_to_buffer(&app, 120, 40);
@@ -494,7 +498,7 @@ fn a_denial_for_the_old_host_does_not_block_the_new_target() {
     // RFC form: _dacp says knulp.local has only A, so no AAAA.
     app.ingest_event(&packet(vec![
         srv_on_knulp(DACP),
-        raw_record("knulp.local.", 47, "NSEC", "knulp.local. A", 120),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
     ]));
     assert_eq!(
         app.address_denials
@@ -502,7 +506,7 @@ fn a_denial_for_the_old_host_does_not_block_the_new_target() {
         vec![(28, Some("knulp.local".to_string()))]
     );
     // _dacp moves to another host, which does have an AAAA interest.
-    let mut srv = raw_record(DACP, 33, "SRV", "0 0 3689 other.local.", 120);
+    let mut srv = raw_record(DACP, rtype::SRV, "SRV", "0 0 3689 other.local.", 120);
     srv.flush_bit = true;
     ingest(&mut app, &srv);
     // The host-scoped denial outlives the retarget (TTL only).
@@ -510,7 +514,7 @@ fn a_denial_for_the_old_host_does_not_block_the_new_target() {
         .address_denials
         .denied_types(&service_key("iTunes_Ctrl", "_dacp._tcp.local"))
         .is_empty());
-    app.route_own_question("other.local", 28, false);
+    app.route_own_question("other.local", rtype::AAAA, false);
     select_instance(&mut app, "iTunes_Ctrl");
     render_to_buffer(&app, 120, 40);
     press(&mut app, KeyCode::Tab);
@@ -553,7 +557,7 @@ fn r_on_an_empty_questions_pane_sends_nothing() {
 fn r_leaves_a_browse_stream_that_is_already_due_later_alone() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
-    let key = ("_http._tcp.local".to_string(), 12);
+    let key = ("_http._tcp.local".to_string(), rtype::PTR);
     let later = Instant::now() + Duration::from_secs(600);
     app.scheduler.continuous_mut().insert(
         key.clone(),

@@ -11,7 +11,7 @@ fn visible_scope_disambiguates_only_foreign_rdata() {
             severity: Severity::Error,
             service: service.to_string(),
             record_name: Some("_http._tcp.local.".to_string()),
-            rtype: Some(12),
+            rtype: Some(rtype::PTR),
             rtype_str: Some("PTR".to_string()),
             rdata: Some(rdata.to_string()),
             source: Some("192.168.1.2:5353".to_string()),

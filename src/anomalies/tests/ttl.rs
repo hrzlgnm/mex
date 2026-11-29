@@ -8,7 +8,7 @@ fn ptr_with_short_base_ttl_is_flagged() {
     for ttl in [60, 120] {
         let answers = vec![rec(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "X._http._tcp.local.",
             ttl,
@@ -27,7 +27,7 @@ fn ptr_with_short_base_ttl_is_flagged() {
 fn enumeration_ttl_mismatch_names_type_and_source() {
     let enum_rec = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_http._tcp.local.",
         120,
@@ -65,7 +65,7 @@ fn enumeration_ttl_mismatch_names_type_and_source() {
 fn ptr_with_4500_base_is_quiet() {
     let answers = vec![rec(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "X._http._tcp.local.",
         4500,
@@ -83,7 +83,7 @@ fn reverse_ptr_with_120_base_is_quiet() {
         "1.0.0.127.in-addr.arpa.",
         "2.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.",
     ] {
-        let answers = vec![rec(name, 12, "PTR", "myhost.local.", 120, true)];
+        let answers = vec![rec(name, rtype::PTR, "PTR", "myhost.local.", 120, true)];
         let found = analyze_service("X", "_http._tcp.local", "", &answers);
         assert!(
             !found.iter().any(|a| a.kind == AnomalyKind::TtlMismatch),
@@ -97,7 +97,7 @@ fn srv_with_120_base_is_quiet() {
     // 120s is the normal SRV base; the 4500 expectation is PTR-only.
     let answers = vec![rec(
         "X._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 myhost.local.",
         120,
@@ -110,16 +110,16 @@ fn srv_with_120_base_is_quiet() {
 #[test]
 fn ttl_band_keeps_120_and_4500_quiet() {
     let answers = vec![
-        rec("a.local.", 1, "A", "192.168.1.1", 120, true),
+        rec("a.local.", rtype::A, "A", "192.168.1.1", 120, true),
         rec(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "X._http._tcp.local.",
             4500,
             false,
         ),
-        rec("X._http._tcp.local.", 16, "TXT", "k=v", 4500, true),
+        rec("X._http._tcp.local.", rtype::TXT, "TXT", "k=v", 4500, true),
     ];
     let found = analyze_service("X", "_http._tcp.local", "a.local.", &answers);
     assert!(!found
@@ -130,8 +130,8 @@ fn ttl_band_keeps_120_and_4500_quiet() {
 #[test]
 fn ttl_extremes_flagged() {
     let answers = vec![
-        rec("a.local.", 1, "A", "192.168.1.1", 5, true),
-        rec("b.local.", 28, "AAAA", "fe80::1", 20000, true),
+        rec("a.local.", rtype::A, "A", "192.168.1.1", 5, true),
+        rec("b.local.", rtype::AAAA, "AAAA", "fe80::1", 20000, true),
     ];
     let found = analyze_service("X", "_http._tcp.local", "a.local.", &answers);
     assert!(found.iter().any(|a| a.kind == AnomalyKind::TtlLow));
@@ -140,8 +140,8 @@ fn ttl_extremes_flagged() {
 
 #[test]
 fn ttl_unstable_flags_mixed_bases() {
-    let mut r1 = rec("a.local.", 1, "A", "192.168.1.1", 120, true);
-    let mut r2 = rec("a.local.", 1, "A", "192.168.1.2", 4500, true);
+    let mut r1 = rec("a.local.", rtype::A, "A", "192.168.1.1", 120, true);
+    let mut r2 = rec("a.local.", rtype::A, "A", "192.168.1.2", 4500, true);
     // Distinct rdata keeps both live; distinct TTL bases are the signal.
     let _ = (&mut r1, &mut r2);
     let answers = vec![r1, r2];
@@ -155,7 +155,7 @@ fn reverse_ptr_ttl_wants_host_name_base() {
     // so their recommended TTL is 120 s, not 4500 s.
     let answers = vec![rec(
         "10.1.168.192.in-addr.arpa.",
-        12,
+        rtype::PTR,
         "PTR",
         "host.local.",
         7300,

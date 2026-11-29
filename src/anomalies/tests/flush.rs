@@ -7,7 +7,7 @@ use super::*;
 fn shared_ptr_flush_is_error() {
     let answers = vec![rec(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "My._http._tcp.local.",
         120,
@@ -25,7 +25,7 @@ fn enumeration_shared_flush_names_target() {
     // target: both renderers show the message verbatim there.
     let flushed = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_fog._tcp.local.",
         4500,
@@ -57,7 +57,7 @@ fn enumeration_shared_flush_names_target() {
         "",
         &[rec(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "X._http._tcp.local.",
             4500,
@@ -79,7 +79,7 @@ fn reverse_ptr_flush_is_not_an_error() {
         "Android.local.37.178.168.192.in-addr.arpa.",
         "Android.local.8.A.8.E.A.F.E.F.F.F.0.A.D.B.8.3.0.0.0.0.0.0.0.0.0.0.0.0.0.0.D.F.ip6.arpa.",
     ] {
-        let answers = vec![rec(name, 12, "PTR", "Android.local.", 120, true)];
+        let answers = vec![rec(name, rtype::PTR, "PTR", "Android.local.", 120, true)];
         let found = analyze_service("X", "_http._tcp.local", "", &answers);
         assert!(
             !found.iter().any(|a| a.kind == AnomalyKind::SharedFlush),
@@ -93,7 +93,7 @@ fn unique_missing_flush_warns_when_confirmed() {
     // Multicast answer without the bit: cache-coherency risk (Warning).
     let answers = vec![rec(
         "My._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 myhost.local.",
         120,
@@ -110,7 +110,7 @@ fn unique_missing_flush_warns_when_confirmed() {
     // a non-legacy response and the MUST still applies (§6.7, §10.2).
     let answers = vec![rec_with(
         "My._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 myhost.local.",
         120,
@@ -138,7 +138,7 @@ fn missing_flush_by_section() {
     let verdict = |section| {
         let answers = vec![rec_with(
             "My._http._tcp.local.",
-            16,
+            rtype::TXT,
             "TXT",
             "k=v",
             4500,
@@ -171,14 +171,14 @@ fn addr_records_without_flush_are_quiet() {
     let answers = vec![
         rec(
             "My._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 myhost.local.",
             120,
             true,
         ),
-        rec("myhost.local.", 1, "A", "192.168.1.10", 120, false),
-        rec("myhost.local.", 28, "AAAA", "fe80::1", 120, false),
+        rec("myhost.local.", rtype::A, "A", "192.168.1.10", 120, false),
+        rec("myhost.local.", rtype::AAAA, "AAAA", "fe80::1", 120, false),
     ];
     let found = analyze_service("My", "_http._tcp.local", "myhost.local.", &answers);
     assert!(!found.iter().any(|a| a.kind == AnomalyKind::NoFlush));

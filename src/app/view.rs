@@ -1,6 +1,7 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
+use crate::browse::rtype;
 use std::cmp::Ordering;
 
 use super::*;
@@ -22,7 +23,7 @@ fn cmp_record_rows(a: &browse::RawRecord, b: &browse::RawRecord) -> Ordering {
 /// folded as names are (ASCII case), so a case-variant copy never slips
 /// through the cross-store merge.
 fn record_view_key(rec: &browse::RawRecord) -> (String, u16, String, std::net::SocketAddr, u32) {
-    let rdata = if rec.rtype == 12 {
+    let rdata = if rec.rtype == rtype::PTR {
         rec.rdata.to_ascii_lowercase()
     } else {
         rec.rdata.clone()
@@ -209,7 +210,7 @@ impl App {
             for rec in self.records.host_rows(&host) {
                 // A denied address type stays off this service (#245);
                 // the host header still lists the row.
-                if matches!(rec.rtype, 1 | 28)
+                if matches!(rec.rtype, rtype::A | rtype::AAAA)
                     && self.address_denials.covers(&key, rec.rtype, &host)
                 {
                     continue;
@@ -304,7 +305,8 @@ impl App {
                     .host_rows(&host)
                     .into_iter()
                     .filter(|r| {
-                        matches!(r.rtype, 1 | 28) && record_liveness(r) == RecordLiveness::Live
+                        matches!(r.rtype, rtype::A | rtype::AAAA)
+                            && record_liveness(r) == RecordLiveness::Live
                     })
                     .collect();
                 anomalies::HostAddressView { host, records }
@@ -407,7 +409,7 @@ impl App {
         }
         for target in &all_targets {
             for rec in self.records.host_rows(target) {
-                if !matches!(rec.rtype, 1 | 28) {
+                if !matches!(rec.rtype, rtype::A | rtype::AAAA) {
                     continue;
                 }
                 if rec.ttl <= rec.received_at.elapsed().as_secs() as u32 {
@@ -423,7 +425,7 @@ impl App {
                     } else {
                         v6.push(ip);
                     }
-                } else if rec.rtype == 1 {
+                } else if rec.rtype == rtype::A {
                     v4.push(ip);
                 } else {
                     v6.push(ip);
@@ -474,7 +476,7 @@ impl App {
 
     /// Whether a record renders with collapsible TXT child rows (multi-pair TXT).
     pub fn is_expandable_txt(rec: &browse::RawRecord) -> bool {
-        rec.rtype == 16 && Self::txt_pair_count(&rec.rdata) > 1
+        rec.rtype == rtype::TXT && Self::txt_pair_count(&rec.rdata) > 1
     }
 
     pub(super) fn txt_key(rec: &browse::RawRecord) -> TxtKey {

@@ -1,6 +1,7 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
+use crate::browse::rtype;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -44,7 +45,17 @@ pub const UNATTRIBUTED_SERVICE: &str = "unattributed";
 /// publish it (`publish-hinfo=yes`). `browse::RTYPE_NAMES` names exactly
 /// these plus NSEC and ANY (a test keeps them in step).
 fn is_mdns_common_type(rtype: u16) -> bool {
-    matches!(rtype, 1 | 2 | 5 | 12 | 13 | 16 | 28 | 33)
+    matches!(
+        rtype,
+        rtype::A
+            | rtype::NS
+            | rtype::CNAME
+            | rtype::PTR
+            | rtype::HINFO
+            | rtype::TXT
+            | rtype::AAAA
+            | rtype::SRV
+    )
 }
 
 /// Record types mex accepts as mDNS answers: the common types plus
@@ -53,7 +64,7 @@ fn is_mdns_common_type(rtype: u16) -> bool {
 /// a finding. Single source of truth for ingest routing, parsing and
 /// verdicts.
 pub(crate) fn is_mdns_answer_type(rtype: u16) -> bool {
-    is_mdns_common_type(rtype) || rtype == 47
+    is_mdns_common_type(rtype) || rtype == rtype::NSEC
 }
 
 /// Question types mex accepts: the common types plus ANY (255); NSEC
@@ -61,7 +72,7 @@ pub(crate) fn is_mdns_answer_type(rtype: u16) -> bool {
 /// out of scope: never a Questions row, only a sighting behind a
 /// finding.
 pub(crate) fn is_mdns_question_type(rtype: u16) -> bool {
-    is_mdns_common_type(rtype) || rtype == 255
+    is_mdns_common_type(rtype) || rtype == rtype::ANY
 }
 
 /// Service identity for a confirmed or pending instance: its
@@ -372,7 +383,7 @@ fn check_conflicting_answers(
     // (link) -> every address the hostname announces there, both families.
     let mut host_ips: BTreeMap<(String, u32), BTreeSet<std::net::IpAddr>> = BTreeMap::new();
     for rec in &view.records {
-        if !matches!(rec.rtype, 1 | 28) || !is_live(rec, now) {
+        if !matches!(rec.rtype, rtype::A | rtype::AAAA) || !is_live(rec, now) {
             continue;
         }
         let ip = rec.rdata.trim().parse::<std::net::IpAddr>();
@@ -432,7 +443,7 @@ fn check_conflicting_answers(
                 addresses: addrs.into_iter().collect(),
             })
             .collect();
-        let family = if rtype == 1 { "A" } else { "AAAA" };
+        let family = if rtype == rtype::A { "A" } else { "AAAA" };
         let severity = if flush || is_mdns_domain(&view.host) {
             Severity::Warning
         } else {
@@ -515,7 +526,7 @@ pub fn analyze_observations(
     let mut host_addr_latest: HashMap<(String, u16), Instant> = HashMap::new();
     for svc in &snap.services {
         for rec in svc.answers {
-            if matches!(rec.rtype, 1 | 28) {
+            if matches!(rec.rtype, rtype::A | rtype::AAAA) {
                 let key = rec.name.trim_end_matches('.').to_ascii_lowercase();
                 if rec.ttl > 0 {
                     host_addr_latest
@@ -586,7 +597,7 @@ pub fn analyze_observations(
         // malformed target means the name itself violates DNS-SD naming,
         // so flag the PTR row itself (with full record identity, so the
         // Answers table marks it).
-        if rec.rtype == 12 {
+        if rec.rtype == rtype::PTR {
             let target = rec.rdata.trim_end_matches('.');
             let target_labels = rec.ptr_target_labels.as_deref();
             let type_problem = target_labels
@@ -679,7 +690,7 @@ fn dedup(mut items: Vec<Anomaly>) -> Vec<Anomaly> {
         // identity ignores it.
         let rdata_key = match (a.kind, a.rtype) {
             (AnomalyKind::UnicastStyleResponse | AnomalyKind::UnsupportedType, _) => String::new(),
-            (AnomalyKind::EnumSubtype | AnomalyKind::TypeFormat, Some(12))
+            (AnomalyKind::EnumSubtype | AnomalyKind::TypeFormat, Some(rtype::PTR))
                 if a.service == ENUMERATION_SERVICE =>
             {
                 a.message.clone()

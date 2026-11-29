@@ -8,8 +8,8 @@ use super::*;
 #[test]
 fn host_answering_a_per_nic_is_not_a_conflict() {
     let mut app = local_host();
-    ingest(&mut app, &addr(1, NIC1_V4, &v4_source(NIC1_V4)));
-    ingest(&mut app, &addr(1, NIC2_V4, &v4_source(NIC2_V4)));
+    ingest(&mut app, &addr(rtype::A, NIC1_V4, &v4_source(NIC1_V4)));
+    ingest(&mut app, &addr(rtype::A, NIC2_V4, &v4_source(NIC2_V4)));
     let found = conflicts(&app);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -18,9 +18,9 @@ fn host_answering_a_per_nic_is_not_a_conflict() {
 fn host_answering_aaaa_per_nic_over_both_families_is_not_a_conflict() {
     let mut app = local_host();
     for (v4_ip, ll) in [(NIC1_V4, NIC1_LL), (NIC2_V4, NIC2_LL)] {
-        ingest(&mut app, &addr(1, v4_ip, &v4_source(v4_ip)));
+        ingest(&mut app, &addr(rtype::A, v4_ip, &v4_source(v4_ip)));
         for source in [v4_source(v4_ip), v6_source(ll)] {
-            ingest(&mut app, &addr(28, ll, &source));
+            ingest(&mut app, &addr(rtype::AAAA, ll, &source));
         }
     }
     let found = conflicts(&app);
@@ -33,8 +33,8 @@ fn aaaa_over_v4_only_is_the_host_when_the_v4_source_is_announced() {
     // host, still marks the group as the host's own.
     let mut app = local_host();
     for (v4_ip, ll) in [(NIC1_V4, NIC1_LL), (NIC2_V4, NIC2_LL)] {
-        ingest(&mut app, &addr(1, v4_ip, &v4_source(v4_ip)));
-        ingest(&mut app, &addr(28, ll, &v4_source(v4_ip)));
+        ingest(&mut app, &addr(rtype::A, v4_ip, &v4_source(v4_ip)));
+        ingest(&mut app, &addr(rtype::AAAA, ll, &v4_source(v4_ip)));
     }
     let found = conflicts(&app);
     assert!(found.is_empty(), "{found:?}");
@@ -82,7 +82,7 @@ fn foreign_responder_gone_leaves_only_the_host() {
     let mut app = host_and_foreign_responder();
     assert_eq!(conflicts(&app).len(), 1);
     ingest(&mut app, &{
-        let mut bye = addr(1, "192.168.42.7", &v4_source("192.168.42.9"));
+        let mut bye = addr(rtype::A, "192.168.42.7", &v4_source("192.168.42.9"));
         bye.ttl = 0;
         bye
     });
@@ -95,10 +95,10 @@ fn proxy_agreeing_with_the_merged_host_is_not_a_conflict() {
     // A proxy announcing both NICs' addresses agrees with the host
     // as a whole, though with neither NIC alone.
     let mut app = local_host();
-    ingest(&mut app, &addr(1, NIC1_V4, &v4_source(NIC1_V4)));
-    ingest(&mut app, &addr(1, NIC2_V4, &v4_source(NIC2_V4)));
+    ingest(&mut app, &addr(rtype::A, NIC1_V4, &v4_source(NIC1_V4)));
+    ingest(&mut app, &addr(rtype::A, NIC2_V4, &v4_source(NIC2_V4)));
     for ip in [NIC1_V4, NIC2_V4] {
-        ingest(&mut app, &addr(1, ip, &v4_source("192.168.42.9")));
+        ingest(&mut app, &addr(rtype::A, ip, &v4_source("192.168.42.9")));
     }
     let found = conflicts(&app);
     assert!(found.is_empty(), "{found:?}");
@@ -108,7 +108,7 @@ fn proxy_agreeing_with_the_merged_host_is_not_a_conflict() {
 fn foreign_responder_expiry_leaves_only_the_host() {
     let mut app = host_and_foreign_responder();
     assert_eq!(conflicts(&app).len(), 1);
-    let mut aged = addr(1, "192.168.42.7", "192.168.42.9:5353");
+    let mut aged = addr(rtype::A, "192.168.42.7", "192.168.42.9:5353");
     aged.received_at = Instant::now()
         .checked_sub(Duration::from_secs(500))
         .unwrap_or_else(Instant::now);
@@ -124,7 +124,13 @@ fn cursor_and_txt_expansion_stay_on_their_link() {
     ingest(&mut app, &srv_record(120));
     let txt = |iface: &str, ifindex| {
         on_link(
-            raw_record("Test._http._tcp.local.", 16, "TXT", "a=1; b=2", 4500),
+            raw_record(
+                "Test._http._tcp.local.",
+                rtype::TXT,
+                "TXT",
+                "a=1; b=2",
+                4500,
+            ),
             iface,
             ifindex,
         )
@@ -138,7 +144,7 @@ fn cursor_and_txt_expansion_stay_on_their_link() {
         .map(|d| app.detail_ordered_answers(&d))
         .unwrap()
         .iter()
-        .position(|r| r.rtype == 16 && r.ifindex == 3)
+        .position(|r| r.rtype == rtype::TXT && r.ifindex == 3)
         .unwrap();
     app.view_state.detail_selected = wlan_idx;
     app.detail_anchor = app
@@ -158,7 +164,7 @@ fn cursor_and_txt_expansion_stay_on_their_link() {
         .unwrap();
     let expanded: Vec<u32> = rows
         .iter()
-        .filter(|r| r.rtype == 16 && app.is_txt_expanded(r))
+        .filter(|r| r.rtype == rtype::TXT && app.is_txt_expanded(r))
         .map(|r| r.ifindex)
         .collect();
     assert_eq!(expanded, vec![3], "expansion is per row");
@@ -211,7 +217,7 @@ fn question_finding_row_drops_the_querier_and_starts_in_last() {
     let querier: SocketAddr = "192.168.1.77:5353".parse().unwrap();
     app.ingest_event(&query_event(
         "Test._http._tcp.local.",
-        16,
+        rtype::TXT,
         "TXT",
         false,
         Vec::new(),
@@ -224,7 +230,7 @@ fn question_finding_row_drops_the_querier_and_starts_in_last() {
         severity: anomalies::Severity::Info,
         service: "Test._http._tcp.local".to_string(),
         record_name: Some("Test._http._tcp.local.".to_string()),
-        rtype: Some(16),
+        rtype: Some(rtype::TXT),
         rtype_str: Some("TXT".to_string()),
         rdata: None,
         source: Some(querier.to_string()),
@@ -284,11 +290,11 @@ fn v6_source(ip: &str) -> String {
 /// from an address the host does not announce) with its own claim.
 fn host_and_foreign_responder() -> App {
     let mut app = local_host();
-    ingest(&mut app, &addr(1, NIC1_V4, &v4_source(NIC1_V4)));
-    ingest(&mut app, &addr(1, NIC2_V4, &v4_source(NIC2_V4)));
+    ingest(&mut app, &addr(rtype::A, NIC1_V4, &v4_source(NIC1_V4)));
+    ingest(&mut app, &addr(rtype::A, NIC2_V4, &v4_source(NIC2_V4)));
     ingest(
         &mut app,
-        &addr(1, "192.168.42.7", &v4_source("192.168.42.9")),
+        &addr(rtype::A, "192.168.42.7", &v4_source("192.168.42.9")),
     );
     app
 }

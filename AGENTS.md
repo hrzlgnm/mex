@@ -275,6 +275,9 @@ them on.
 * Prefer editing existing files; no new deps without need
   (`simple-dns` exposes the mDNS QU bit and cache-flush bit natively).
 * Random jitter uses the std-only `rand_u32` helper in `app.rs`.
+* DNS type codes are `browse::rtype` constants (`rtype::SRV`), never bare
+  numbers; use them qualified, since an unqualified uppercase name not in
+  scope is a catch-all binding in a pattern.
 * Names fold ASCII only: keys and comparisons use `to_ascii_lowercase` /
   `eq_ignore_ascii_case` (RFC 6762 §16: `A`-`Z` match `a`-`z`, every other
   byte compares exactly, so `É` and `é` are two names). `to_lowercase` is for

@@ -48,7 +48,7 @@ fn carried(name: &str, rtype: u16, rtype_str: &str, section: RecordSection) -> R
 
 /// The SRV record the querier knows, misplaced.
 fn misplaced_srv() -> RawRecord {
-    carried(NAME, 33, "SRV", RecordSection::Additional)
+    carried(NAME, rtype::SRV, "SRV", RecordSection::Additional)
 }
 
 /// A query carrying `questions` and `additional`.
@@ -98,7 +98,7 @@ fn findings(rows: Vec<QuestionView<'_>>, events: &[Event]) -> Vec<Anomaly> {
 
 #[test]
 fn a_record_in_the_additional_section_is_flagged() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let events: Vec<_> = (0..3)
         .map(|_| packet(vec![q.clone()], vec![misplaced_srv()]))
         .collect();
@@ -110,7 +110,7 @@ fn a_record_in_the_additional_section_is_flagged() {
     assert_eq!(f.requirement, "");
     assert_eq!(f.service, SERVICE);
     assert_eq!(f.record_name.as_deref(), Some(NAME));
-    assert_eq!(f.rtype, Some(33));
+    assert_eq!(f.rtype, Some(rtype::SRV));
     assert_eq!(f.source.as_deref(), Some("192.168.1.70:5353"));
     assert_eq!(
         f.message,
@@ -125,7 +125,7 @@ fn a_record_in_the_additional_section_is_flagged() {
 
 #[test]
 fn only_queries_carrying_such_records_are_counted() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let events = vec![
         packet(vec![q.clone()], vec![misplaced_srv()]),
         packet(vec![q.clone()], Vec::new()),
@@ -141,25 +141,30 @@ fn only_queries_carrying_such_records_are_counted() {
 
 #[test]
 fn known_answers_in_the_answer_section_stay_quiet() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let mut ev = packet(vec![q.clone()], Vec::new());
-    ev.query_kas = vec![carried(NAME, 33, "SRV", RecordSection::KnownAnswer)];
+    ev.query_kas = vec![carried(NAME, rtype::SRV, "SRV", RecordSection::KnownAnswer)];
     let found = findings(vec![row(SERVICE, &q)], &[ev]);
     assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]
 fn probes_stay_quiet() {
-    let q = question(NAME, 255, "ANY", querier());
+    let q = question(NAME, rtype::ANY, "ANY", querier());
     let mut ev = packet(vec![q.clone()], vec![misplaced_srv()]);
-    ev.query_authority = vec![carried(NAME, 33, "SRV", RecordSection::Authority)];
+    ev.query_authority = vec![carried(NAME, rtype::SRV, "SRV", RecordSection::Authority)];
     let found = findings(vec![row(SERVICE, &q)], &[ev]);
     assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]
 fn one_shot_queriers_are_flagged() {
-    let q = question(NAME, 33, "SRV", "192.168.1.70:49152".parse().unwrap());
+    let q = question(
+        NAME,
+        rtype::SRV,
+        "SRV",
+        "192.168.1.70:49152".parse().unwrap(),
+    );
     let found = findings(
         vec![row(SERVICE, &q)],
         &[packet(vec![q.clone()], vec![misplaced_srv()])],
@@ -170,13 +175,13 @@ fn one_shot_queriers_are_flagged() {
 
 #[test]
 fn every_question_a_misplaced_record_answers_is_marked() {
-    let srv = question(NAME, 33, "SRV", querier());
-    let txt = question(NAME, 16, "TXT", querier());
+    let srv = question(NAME, rtype::SRV, "SRV", querier());
+    let txt = question(NAME, rtype::TXT, "TXT", querier());
     let ev = packet(
         vec![srv.clone(), txt.clone()],
         vec![
             misplaced_srv(),
-            carried(NAME, 16, "TXT", RecordSection::Additional),
+            carried(NAME, rtype::TXT, "TXT", RecordSection::Additional),
         ],
     );
     let found = findings(vec![row(SERVICE, &srv), row(SERVICE, &txt)], &[ev]);
@@ -189,8 +194,8 @@ fn every_question_a_misplaced_record_answers_is_marked() {
 /// query asking SRV and TXT with only the SRV misplaced marks the SRV row.
 #[test]
 fn a_question_nothing_answers_stays_quiet() {
-    let srv = question(NAME, 33, "SRV", querier());
-    let txt = question(NAME, 16, "TXT", querier());
+    let srv = question(NAME, rtype::SRV, "SRV", querier());
+    let txt = question(NAME, rtype::TXT, "TXT", querier());
     let ev = packet(vec![srv.clone(), txt.clone()], vec![misplaced_srv()]);
     let found = findings(vec![row(SERVICE, &srv), row(SERVICE, &txt)], &[ev]);
     let types: Vec<_> = found.iter().map(|a| a.rtype).collect();
@@ -199,8 +204,13 @@ fn a_question_nothing_answers_stays_quiet() {
 
 #[test]
 fn records_answering_no_question_stay_quiet() {
-    let q = question(NAME, 33, "SRV", querier());
-    let host = carried("fritz-box.fritz.box.", 1, "A", RecordSection::Additional);
+    let q = question(NAME, rtype::SRV, "SRV", querier());
+    let host = carried(
+        "fritz-box.fritz.box.",
+        rtype::A,
+        "A",
+        RecordSection::Additional,
+    );
     let found = findings(
         vec![row(SERVICE, &q)],
         &[packet(vec![q.clone()], vec![host])],
@@ -210,12 +220,12 @@ fn records_answering_no_question_stay_quiet() {
 
 #[test]
 fn an_any_question_is_answered_by_every_type_of_its_name() {
-    let q = question(NAME, 255, "ANY", querier());
+    let q = question(NAME, rtype::ANY, "ANY", querier());
     let ev = packet(
         vec![q.clone()],
         vec![
             misplaced_srv(),
-            carried(NAME, 16, "TXT", RecordSection::Additional),
+            carried(NAME, rtype::TXT, "TXT", RecordSection::Additional),
         ],
     );
     let found = findings(vec![row(SERVICE, &q)], &[ev]);
@@ -230,10 +240,10 @@ fn an_any_question_is_answered_by_every_type_of_its_name() {
 /// owner names or SRV targets differing only in ASCII case are one.
 #[test]
 fn several_records_are_summed_up_and_case_folded() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let mut upper = carried(
         "FRITZ-BOX._igd2._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         RecordSection::Additional,
     );
@@ -256,8 +266,13 @@ fn several_records_are_summed_up_and_case_folded() {
 
 #[test]
 fn other_queriers_are_not_blamed() {
-    let q = question(NAME, 33, "SRV", querier());
-    let other = question(NAME, 33, "SRV", "192.168.1.71:5353".parse().unwrap());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
+    let other = question(
+        NAME,
+        rtype::SRV,
+        "SRV",
+        "192.168.1.71:5353".parse().unwrap(),
+    );
     let found = findings(
         vec![row(SERVICE, &q)],
         &[packet(vec![other], vec![misplaced_srv()])],
@@ -267,8 +282,8 @@ fn other_queriers_are_not_blamed() {
 
 #[test]
 fn an_enumeration_question_is_flagged_there() {
-    let q = question(ENUM_SERVICE, 12, "PTR", querier());
-    let ka = carried(ENUM_SERVICE, 12, "PTR", RecordSection::Additional);
+    let q = question(ENUM_SERVICE, rtype::PTR, "PTR", querier());
+    let ka = carried(ENUM_SERVICE, rtype::PTR, "PTR", RecordSection::Additional);
     let found = findings(
         vec![row(ENUMERATION_SERVICE, &q)],
         &[packet(vec![q.clone()], vec![ka])],
@@ -280,7 +295,7 @@ fn an_enumeration_question_is_flagged_there() {
 /// A sighting row names its link: it counts that link's queries only.
 #[test]
 fn a_link_labelled_row_counts_its_own_link() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let on_link = |iface: &str, ifindex| {
         let mut q = q.clone();
         q.iface = iface.to_string();

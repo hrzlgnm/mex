@@ -15,7 +15,7 @@ fn finding_row_omits_self_referential_rdata() {
     ingest(&mut app, &first);
     let mut second = raw_record(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "Other._http._tcp.local.",
         4500,
@@ -42,7 +42,7 @@ fn enum_question_finding_keeps_qry_scope() {
     let stub: SocketAddr = "192.168.1.9:45678".parse().unwrap();
     app.ingest_event(&query_event(
         "_services._dns-sd._udp.local.",
-        6,
+        rtype::SOA,
         "TYPE6",
         false,
         Vec::new(),
@@ -74,7 +74,7 @@ fn out_of_scope_enumeration_question_is_attributed_to_enumeration() {
     let stub: SocketAddr = "192.168.1.9:45678".parse().unwrap();
     app.ingest_event(&query_event(
         "_services._dns-sd._udp.local.",
-        6,
+        rtype::SOA,
         "TYPE6",
         false,
         Vec::new(),
@@ -124,7 +124,7 @@ fn out_of_scope_questions_are_findings_not_rows() {
     for src in [src_a, src_b] {
         app.ingest_event(&query_event(
             "test.local.",
-            6,
+            rtype::SOA,
             "TYPE6",
             false,
             Vec::new(),
@@ -134,7 +134,7 @@ fn out_of_scope_questions_are_findings_not_rows() {
     // NS and HINFO are in scope: plain rows, no finding.
     app.ingest_event(&query_event(
         "test.local.",
-        2,
+        rtype::NS,
         "NS",
         false,
         Vec::new(),
@@ -142,7 +142,7 @@ fn out_of_scope_questions_are_findings_not_rows() {
     ));
     app.ingest_event(&query_event(
         "test.local.",
-        13,
+        rtype::HINFO,
         "HINFO",
         false,
         Vec::new(),
@@ -156,7 +156,7 @@ fn out_of_scope_questions_are_findings_not_rows() {
         .filter(|a| a.kind == anomalies::AnomalyKind::UnsupportedQuestion)
         .collect();
     assert_eq!(found.len(), 2, "one info finding per querier: {found:?}");
-    assert!(found.iter().all(|a| a.rtype == Some(6)
+    assert!(found.iter().all(|a| a.rtype == Some(rtype::SOA)
         && a.service == "test.local"
         && a.severity == anomalies::Severity::Info));
     let detail = app.display_detail().expect("service displayed");
@@ -187,7 +187,13 @@ fn omitted_additional_addresses_do_not_report_an_anomaly() {
     mark_address_queries(&mut app, "test.local", Duration::from_secs(2));
     ingest_packet(
         &mut app,
-        event_for(&raw_record("test.local.", 1, "A", "192.168.1.10", 120)),
+        event_for(&raw_record(
+            "test.local.",
+            rtype::A,
+            "A",
+            "192.168.1.10",
+            120,
+        )),
     );
     assert!(app.anomalies().is_empty());
 }
@@ -263,7 +269,13 @@ fn explicit_nsec_negative_answers_are_distinguished_from_silence() {
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
     mark_address_queries(&mut app, "test.local", Duration::from_secs(2));
-    let mut nsec = raw_record("test.local.", 47, "NSEC", "test.local. PTR SRV", 120);
+    let mut nsec = raw_record(
+        "test.local.",
+        rtype::NSEC,
+        "NSEC",
+        "test.local. PTR SRV",
+        120,
+    );
     nsec.iface = "br0".to_string();
     ingest_packet(
         &mut app,
@@ -301,7 +313,13 @@ fn one_nodata_family_does_not_prove_the_srv_target_unresolvable() {
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
     mark_address_queries(&mut app, "test.local", Duration::from_secs(2));
-    let nsec = raw_record("test.local.", 47, "NSEC", "test.local. AAAA PTR SRV", 120);
+    let nsec = raw_record(
+        "test.local.",
+        rtype::NSEC,
+        "NSEC",
+        "test.local. AAAA PTR SRV",
+        120,
+    );
     ingest_packet(
         &mut app,
         browse::Event {
@@ -336,7 +354,7 @@ fn one_observed_address_family_resolves_the_srv_target() {
     mark_address_queries(&mut app, "test.local", Duration::from_secs(2));
     ingest(
         &mut app,
-        &raw_record("test.local.", 28, "AAAA", "fe80::1", 120),
+        &raw_record("test.local.", rtype::AAAA, "AAAA", "fe80::1", 120),
     );
 
     assert!(!app
@@ -359,7 +377,7 @@ fn expired_selected_target_does_not_report_against_a_live_alternate() {
         .records
         .instance_rows_mut("Test._http._tcp.local")
         .iter_mut()
-        .filter(|r| r.rtype == 33 && r.rdata.ends_with("backup.local."))
+        .filter(|r| r.rtype == rtype::SRV && r.rdata.ends_with("backup.local."))
     {
         rec.ttl = 1;
         rec.received_at = expired_at;
@@ -382,7 +400,7 @@ fn unicast_style_response_names_its_triggering_question() {
             &mut app,
             &raw_record(
                 "_fbox._tcp.local.",
-                12,
+                rtype::PTR,
                 "PTR",
                 "Fritzel._fbox._tcp.local.",
                 4500,
@@ -392,7 +410,7 @@ fn unicast_style_response_names_its_triggering_question() {
             &mut app,
             &raw_record(
                 "Fritzel._fbox._tcp.local.",
-                33,
+                rtype::SRV,
                 "SRV",
                 "0 0 49000 fritz.box.",
                 120,
@@ -403,7 +421,7 @@ fn unicast_style_response_names_its_triggering_question() {
     fn soa_trigger(app: &mut App) -> Option<browse::QueryTrigger> {
         ingest(
             app,
-            &raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 10),
+            &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 10),
         );
         let found = app.anomalies();
         let item = found
@@ -437,7 +455,7 @@ fn unicast_style_response_names_its_triggering_question() {
     let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
     app.ingest_event(&query_event(
         "fritz.box.",
-        1,
+        rtype::A,
         "A",
         false,
         Vec::new(),
@@ -460,16 +478,19 @@ fn shared_target_question_is_listed_once_in_global_views() {
     let mut app = App::new().unwrap();
     for svc in ["_fbox._tcp.local.", "_tr064._tcp.local."] {
         let instance = format!("Fritzel.{svc}");
-        ingest(&mut app, &raw_record(svc, 12, "PTR", &instance, 4500));
         ingest(
             &mut app,
-            &raw_record(&instance, 33, "SRV", "0 0 49000 fritz.box.", 120),
+            &raw_record(svc, rtype::PTR, "PTR", &instance, 4500),
+        );
+        ingest(
+            &mut app,
+            &raw_record(&instance, rtype::SRV, "SRV", "0 0 49000 fritz.box.", 120),
         );
     }
     let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
     app.ingest_event(&query_event(
         "fritz.box.",
-        6,
+        rtype::SOA,
         "TYPE6",
         false,
         Vec::new(),
@@ -516,7 +537,7 @@ fn global_srv_target_question_is_not_flagged() {
         &mut app,
         &raw_record(
             "_avmnexus._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Fritzel._avmnexus._tcp.local.",
             4500,
@@ -526,7 +547,7 @@ fn global_srv_target_question_is_not_flagged() {
         &mut app,
         &raw_record(
             "Fritzel._avmnexus._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 fritz.box.",
             120,
@@ -535,7 +556,7 @@ fn global_srv_target_question_is_not_flagged() {
     let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
     app.ingest_event(&query_event(
         "fritz.box.",
-        1,
+        rtype::A,
         "A",
         false,
         Vec::new(),
@@ -565,7 +586,7 @@ fn non_local_srv_target_is_scoped_to_mdns_observation() {
         &mut app,
         &raw_record(
             "_avmnexus._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Fritzel._avmnexus._tcp.local.",
             4500,
@@ -575,7 +596,7 @@ fn non_local_srv_target_is_scoped_to_mdns_observation() {
         &mut app,
         &raw_record(
             "Fritzel._avmnexus._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 fritz.box.",
             120,
@@ -602,7 +623,7 @@ fn nonzero_rcode_responses_are_ignored_for_srv_target() {
     // silently ignored, so an RCODE 3 reply (bare, or carrying a CNAME
     // for the target in any section) is no evidence: the lookup
     // stays an inconclusive "no response".
-    let mut cname_answer = raw_record("test.local.", 5, "CNAME", "missing.local.", 120);
+    let mut cname_answer = raw_record("test.local.", rtype::CNAME, "CNAME", "missing.local.", 120);
     cname_answer.section = browse::RecordSection::Answer;
     let mut cname_additional = cname_answer.clone();
     cname_additional.section = browse::RecordSection::Additional;
@@ -645,7 +666,7 @@ fn expired_address_preserves_response_evidence_without_resolving_target() {
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
     mark_address_queries(&mut app, "test.local", Duration::from_secs(10));
-    let mut addr = raw_record("test.local.", 1, "A", "192.168.1.10", 1);
+    let mut addr = raw_record("test.local.", rtype::A, "A", "192.168.1.10", 1);
     addr.received_at = Instant::now() - Duration::from_secs(5);
     ingest(&mut app, &addr);
     let found = app.anomalies();
@@ -669,7 +690,7 @@ fn negative_families_on_different_interfaces_do_not_combine() {
     for (iface, bitmap) in [("br0", "AAAA"), ("eth0", "A")] {
         let mut nsec = raw_record(
             "test.local.",
-            47,
+            rtype::NSEC,
             "NSEC",
             &format!("test.local. {bitmap}"),
             120,
@@ -698,7 +719,13 @@ fn unrelated_response_does_not_turn_silence_into_inconclusive_response() {
     mark_address_queries(&mut app, "test.local", Duration::from_secs(2));
     ingest_packet(
         &mut app,
-        event_for(&raw_record("other.local.", 1, "A", "192.168.1.10", 120)),
+        event_for(&raw_record(
+            "other.local.",
+            rtype::A,
+            "A",
+            "192.168.1.10",
+            120,
+        )),
     );
     let finding = app
         .anomalies()

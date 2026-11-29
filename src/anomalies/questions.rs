@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 /// Verdict for a unicast-style record (SOA or ANY) in an mDNS response,
 /// by type, section and owner domain: `(severity, reason, rfc,
@@ -28,18 +29,18 @@ pub(crate) fn unicast_style_verdict(
 ) -> Option<(Severity, &'static str, &'static str, &'static str)> {
     use crate::browse::RecordSection;
     let (severity, reason, rfc) = match rtype {
-        255 => (
+        rtype::ANY => (
             Severity::Error,
             "a query type, never a record type",
             "RFC 1035 §3.2.3",
         ),
-        6 if section == RecordSection::Authority => (
+        rtype::SOA if section == RecordSection::Authority => (
             Severity::Warning,
             "mDNS uses NSEC for negative answers",
             "RFC 6762 §6.1",
         ),
-        6 if mdns_name => (Severity::Warning, "mDNS zones have no SOA", "RFC 6762 §12"),
-        6 => (Severity::Info, "unicast zone data", "RFC 6762 §3"),
+        rtype::SOA if mdns_name => (Severity::Warning, "mDNS zones have no SOA", "RFC 6762 §12"),
+        rtype::SOA => (Severity::Info, "unicast zone data", "RFC 6762 §3"),
         _ => return None,
     };
     let severity = if section == RecordSection::KnownAnswer {
@@ -60,7 +61,7 @@ pub(crate) fn unsupported_type_verdict(
     rtype: u16,
     section: crate::browse::RecordSection,
 ) -> Option<Severity> {
-    if is_mdns_answer_type(rtype) || matches!(rtype, 6 | 255) {
+    if is_mdns_answer_type(rtype) || matches!(rtype, rtype::SOA | rtype::ANY) {
         return None;
     }
     Some(if section == crate::browse::RecordSection::KnownAnswer {
@@ -90,7 +91,7 @@ pub(super) fn section_title(section: crate::browse::RecordSection) -> &'static s
 pub(crate) fn unsupported_question_verdict(rtype: u16) -> Option<(&'static str, &'static str)> {
     match rtype {
         _ if is_mdns_question_type(rtype) => None,
-        6 => Some((
+        rtype::SOA => Some((
             "asks for a type that does not exist in mDNS",
             "RFC 6762 §12",
         )),

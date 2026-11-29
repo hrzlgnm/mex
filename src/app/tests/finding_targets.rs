@@ -17,9 +17,9 @@ fn record_findings_sit_under_their_own_row_only() {
     ingest(&mut app, &srv_record(120));
     app.evict_expired();
     select_instance(&mut app, "Test");
-    assert_eq!(row_kinds(&app, 12, PTR_RDATA), ["shared-flush"]);
+    assert_eq!(row_kinds(&app, rtype::PTR, PTR_RDATA), ["shared-flush"]);
     assert!(
-        !row_kinds(&app, 33, SRV_RDATA).contains(&"shared-flush"),
+        !row_kinds(&app, rtype::SRV, SRV_RDATA).contains(&"shared-flush"),
         "the healthy SRV row doesn't inherit the PTR's finding"
     );
 }
@@ -58,7 +58,7 @@ fn info_ttl_base_mismatch_shows_inline() {
         .find(|a| a.kind == anomalies::AnomalyKind::TtlMismatch)
         .expect("base mismatch analyzed");
     assert_eq!(base.severity, anomalies::Severity::Info);
-    assert_eq!(row_kinds(&app, 12, PTR_RDATA), ["ttl-mismatch"]);
+    assert_eq!(row_kinds(&app, rtype::PTR, PTR_RDATA), ["ttl-mismatch"]);
 }
 
 #[test]
@@ -69,17 +69,17 @@ fn spanning_ttl_unstable_sits_under_every_row() {
     // Same name and type, different TTL bases: one spanning finding.
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.11", 4500),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.11", 4500),
     );
     app.evict_expired();
     select_instance(&mut app, "Test");
     for rdata in ["192.168.1.10", "192.168.1.11"] {
         assert!(
-            row_kinds(&app, 1, rdata).contains(&"ttl-unstable"),
+            row_kinds(&app, rtype::A, rdata).contains(&"ttl-unstable"),
             "A {rdata} must carry the spanning finding"
         );
     }
@@ -122,7 +122,7 @@ fn enum_type_format_sits_under_its_ptr_row() {
         &mut app,
         &raw_record(
             "_services._dns-sd._udp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "badtype.local.",
             4500,
@@ -136,7 +136,7 @@ fn enum_type_format_sits_under_its_ptr_row() {
         .expect("enum row");
     app.view_state.selected_display = enum_pos;
     app.clamp_selection();
-    assert!(row_kinds(&app, 12, "badtype.local.").contains(&"type-format"));
+    assert!(row_kinds(&app, rtype::PTR, "badtype.local.").contains(&"type-format"));
     // The collapsed enumeration header keeps showing it.
     select_host_header(&mut app, ENUM_HOST);
     assert!(shown_kinds(&app).contains(&"type-format"));
@@ -151,10 +151,10 @@ fn gone_rows_lose_their_findings() {
     ingest(&mut app, &srv_record(120));
     app.evict_expired();
     select_instance(&mut app, "Test");
-    assert_eq!(row_kinds(&app, 12, PTR_RDATA), ["shared-flush"]);
+    assert_eq!(row_kinds(&app, rtype::PTR, PTR_RDATA), ["shared-flush"]);
     // Expired: the row goes quiet instead of keeping its finding.
-    expire_rtype(&mut app, 12, 5000);
-    assert!(row_kinds(&app, 12, PTR_RDATA).is_empty());
+    expire_rtype(&mut app, rtype::PTR, 5000);
+    assert!(row_kinds(&app, rtype::PTR, PTR_RDATA).is_empty());
     // Goodbye: same.
     let mut app = App::new().unwrap();
     let mut ptr = ptr_record(4500);
@@ -163,7 +163,7 @@ fn gone_rows_lose_their_findings() {
     ingest(&mut app, &srv_record(120));
     ingest(&mut app, &ptr_record(0));
     select_instance(&mut app, "Test");
-    assert!(row_kinds(&app, 12, PTR_RDATA).is_empty());
+    assert!(row_kinds(&app, rtype::PTR, PTR_RDATA).is_empty());
 }
 
 #[test]
@@ -227,16 +227,16 @@ fn shared_identity_findings_name_their_rdata() {
     // their row identity.
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.10", 5),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.10", 5),
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.11", 5),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.11", 5),
     );
     app.evict_expired();
     select_instance(&mut app, "Test");
-    assert_eq!(row_kinds(&app, 1, "192.168.1.10"), ["ttl-low"]);
-    assert_eq!(row_kinds(&app, 1, "192.168.1.11"), ["ttl-low"]);
+    assert_eq!(row_kinds(&app, rtype::A, "192.168.1.10"), ["ttl-low"]);
+    assert_eq!(row_kinds(&app, rtype::A, "192.168.1.11"), ["ttl-low"]);
     let buf = render_to_buffer(&app, 200, 40);
     let text = rect_text(&buf, app.layout.answers_rect.get());
     for rdata in ["192.168.1.10", "192.168.1.11"] {
@@ -256,19 +256,19 @@ fn findings_never_leak_between_rows() {
     ingest(&mut app, &srv_record(120));
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 1, "A", "192.168.1.11", 4500),
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.11", 4500),
     );
     app.evict_expired();
     select_instance(&mut app, "Test");
-    assert!(row_kinds(&app, 12, PTR_RDATA).contains(&"shared-flush"));
-    assert!(!row_kinds(&app, 33, SRV_RDATA).contains(&"shared-flush"));
-    assert!(!row_kinds(&app, 33, SRV_RDATA).contains(&"ttl-unstable"));
+    assert!(row_kinds(&app, rtype::PTR, PTR_RDATA).contains(&"shared-flush"));
+    assert!(!row_kinds(&app, rtype::SRV, SRV_RDATA).contains(&"shared-flush"));
+    assert!(!row_kinds(&app, rtype::SRV, SRV_RDATA).contains(&"ttl-unstable"));
     for rdata in ["192.168.1.10", "192.168.1.11"] {
-        let kinds = row_kinds(&app, 1, rdata);
+        let kinds = row_kinds(&app, rtype::A, rdata);
         assert!(kinds.contains(&"ttl-unstable"), "{rdata}: {kinds:?}");
         assert!(!kinds.contains(&"shared-flush"), "{rdata}: {kinds:?}");
     }
@@ -286,8 +286,8 @@ fn gone_rows_name_goodbye_and_expiry_in_the_ttl_cell() {
     // both rows are the instance's in the cache (#461).
     for rec in app.records.instance_rows_mut("Test._http._tcp.local") {
         match rec.rtype {
-            33 => rec.ttl = 0,
-            16 => {
+            rtype::SRV => rec.ttl = 0,
+            rtype::TXT => {
                 rec.received_at = Instant::now()
                     .checked_sub(Duration::from_secs(5000))
                     .unwrap_or_else(Instant::now)
@@ -428,7 +428,7 @@ fn assert_enum_subtype_per_copy(copies: &[(&str, &str, u32)]) {
     for (source, iface, ifindex) in copies {
         let mut rec = raw_record(
             "_services._dns-sd._udp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "_T35._sub._matterd._udp.local.",
             120,

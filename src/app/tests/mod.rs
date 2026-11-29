@@ -64,7 +64,7 @@ fn raw_record(name: &str, rtype: u16, rtype_str: &str, rdata: &str, ttl: u32) ->
     browse::RawRecord {
         name: name.to_string(),
         owner_labels: wire_labels(name),
-        ptr_target_labels: (rtype == 12).then(|| wire_labels(rdata)),
+        ptr_target_labels: (rtype == rtype::PTR).then(|| wire_labels(rdata)),
         rtype,
         rtype_str: rtype_str.to_string(),
         flush_bit: false,
@@ -87,7 +87,7 @@ fn raw_record(name: &str, rtype: u16, rtype_str: &str, rdata: &str, ttl: u32) ->
 fn ptr_record(ttl: u32) -> browse::RawRecord {
     raw_record(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "Test._http._tcp.local.",
         ttl,
@@ -97,7 +97,7 @@ fn ptr_record(ttl: u32) -> browse::RawRecord {
 fn srv_record(ttl: u32) -> browse::RawRecord {
     let mut r = raw_record(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 test.local.",
         ttl,
@@ -148,7 +148,7 @@ fn ingest_packet(app: &mut App, event: browse::Event) {
 
 fn mark_address_queries(app: &mut App, hostname: &str, age: Duration) {
     let sent_at = Instant::now() - age;
-    for rtype in [1, 28] {
+    for rtype in [rtype::A, rtype::AAAA] {
         app.scheduler.query_history_mut().insert(
             Scheduler::provenance_key(hostname, rtype),
             InterestQueryState {
@@ -160,7 +160,7 @@ fn mark_address_queries(app: &mut App, hostname: &str, age: Duration) {
 }
 
 fn txt_record(rdata: &str) -> browse::RawRecord {
-    raw_record("Test._http._tcp.local.", 16, "TXT", rdata, 120)
+    raw_record("Test._http._tcp.local.", rtype::TXT, "TXT", rdata, 120)
 }
 
 fn service_with_txt(app: &mut App, rdata: &str) {
@@ -177,7 +177,7 @@ fn service_with_txt(app: &mut App, rdata: &str) {
         let svc = app.display_service().expect("service displayed");
         app.service_answers(svc)
             .iter()
-            .position(|r| r.rtype == 16)
+            .position(|r| r.rtype == rtype::TXT)
             .expect("TXT record merged into service")
     };
     // Park the Tab cursor on the TXT row without going through
@@ -252,13 +252,19 @@ fn two_group_app() -> App {
     ingest(&mut app, &srv_record(120));
     ingest(
         &mut app,
-        &raw_record("_ssh._tcp.local.", 12, "PTR", "Shell._ssh._tcp.local.", 120),
+        &raw_record(
+            "_ssh._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Shell._ssh._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "Shell._ssh._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 22 shell.local.",
             120,
@@ -290,7 +296,7 @@ fn app_with_stale_enum_row() -> App {
     let mut app = App::new().unwrap();
     let mut fresh = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_http._tcp.local.",
         60,
@@ -298,7 +304,7 @@ fn app_with_stale_enum_row() -> App {
     fresh.source = "192.168.1.3:5353".parse().unwrap();
     let mut stale = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_ipp._tcp.local.",
         4500,
@@ -311,7 +317,13 @@ fn app_with_stale_enum_row() -> App {
 }
 
 fn enum_row(target: &str, ttl: u32, source: &str, age_secs: u64) -> browse::RawRecord {
-    let mut rec = raw_record("_services._dns-sd._udp.local.", 12, "PTR", target, ttl);
+    let mut rec = raw_record(
+        "_services._dns-sd._udp.local.",
+        rtype::PTR,
+        "PTR",
+        target,
+        ttl,
+    );
     rec.source = source.parse().unwrap();
     rec.received_at = Instant::now() - Duration::from_secs(age_secs);
     rec
@@ -360,7 +372,7 @@ fn query_event(
 }
 
 fn ka_record(owner: &str, target: &str) -> browse::RawRecord {
-    raw_record(owner, 12, "PTR", target, 120)
+    raw_record(owner, rtype::PTR, "PTR", target, 120)
 }
 
 fn remote_source() -> std::net::SocketAddr {
@@ -374,12 +386,12 @@ fn due_query_setup() -> App {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
-        if rec.rtype == 12 {
+        if rec.rtype == rtype::PTR {
             rec.received_at = Instant::now() - Duration::from_secs(100);
         }
     }
     app.scheduler.continuous_mut().insert(
-        ("_http._tcp.local".to_string(), 12),
+        ("_http._tcp.local".to_string(), rtype::PTR),
         ContinuousQuery {
             next_due: Instant::now() - Duration::from_millis(1),
             interval: Duration::from_secs(2),
@@ -437,24 +449,24 @@ fn packet(records: Vec<browse::RawRecord>) -> browse::Event {
 }
 
 fn srv_on_knulp(instance: &str) -> browse::RawRecord {
-    let mut srv = raw_record(instance, 33, "SRV", "0 0 3689 knulp.local.", 120);
+    let mut srv = raw_record(instance, rtype::SRV, "SRV", "0 0 3689 knulp.local.", 120);
     srv.flush_bit = true;
     srv
 }
 
 fn aaaa_knulp() -> browse::RawRecord {
-    raw_record("knulp.local.", 28, "AAAA", "fd00::1", 120)
+    raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::1", 120)
 }
 
 fn a_knulp() -> browse::RawRecord {
-    raw_record("knulp.local.", 1, "A", "192.168.178.27", 120)
+    raw_record("knulp.local.", rtype::A, "A", "192.168.178.27", 120)
 }
 
 /// `_dacp` and `_smb` both on knulp.local; avahi's AAAA already filed.
 fn knulp_app() -> App {
     let mut app = App::new().unwrap();
     for (ty, inst) in [("_dacp._tcp.local.", DACP), ("_smb._tcp.local.", SMB)] {
-        ingest(&mut app, &raw_record(ty, 12, "PTR", inst, 4500));
+        ingest(&mut app, &raw_record(ty, rtype::PTR, "PTR", inst, 4500));
         ingest(&mut app, &srv_on_knulp(inst));
     }
     ingest(&mut app, &aaaa_knulp());
@@ -497,7 +509,13 @@ fn all_rows(app: &App, instance: &str) -> Vec<u16> {
 }
 
 fn legacy_aaaa_denial() -> browse::RawRecord {
-    raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 120)
+    raw_record(
+        DACP,
+        rtype::NSEC,
+        "NSEC",
+        "iTunes_Ctrl._dacp._tcp.local. AAAA",
+        120,
+    )
 }
 
 /// Text of `area` in `buf`, one line per screen line (borders included).
@@ -582,7 +600,7 @@ fn fritz_mesh() -> App {
         &from(
             raw_record(
                 "_fbox._tcp.local.",
-                12,
+                rtype::PTR,
                 "PTR",
                 "Fritzel._fbox._tcp.local.",
                 4500,
@@ -592,7 +610,7 @@ fn fritz_mesh() -> App {
     );
     let mut srv = raw_record(
         "Fritzel._fbox._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 49000 fritz.box.",
         120,
@@ -602,7 +620,13 @@ fn fritz_mesh() -> App {
     ingest(
         &mut app,
         &from(
-            raw_record("fritz.box.", 28, "AAAA", "fd00::7eff:4dff:fe15:7f88", 120),
+            raw_record(
+                "fritz.box.",
+                rtype::AAAA,
+                "AAAA",
+                "fd00::7eff:4dff:fe15:7f88",
+                120,
+            ),
             BOX_V4,
         ),
     );
@@ -611,7 +635,7 @@ fn fritz_mesh() -> App {
         &from(
             raw_record(
                 "FritzBoxRepeater.fritz.box.",
-                1,
+                rtype::A,
                 "A",
                 "192.168.178.109",
                 120,
@@ -628,7 +652,7 @@ const BOX_ULA: &str = "fd00::7eff:4dff:fe15:7f88";
 const REP_ULA: &str = "fd00::ca0e:14ff:feff:416";
 
 fn aaaa(host: &str, addr: &str, source: &str) -> browse::RawRecord {
-    from(raw_record(host, 28, "AAAA", addr, 120), source)
+    from(raw_record(host, rtype::AAAA, "AAAA", addr, 120), source)
 }
 
 fn conflicts(app: &App) -> Vec<anomalies::Anomaly> {
@@ -650,7 +674,7 @@ fn rows_with(app: &App, needle: &str) -> Vec<String> {
 }
 
 fn addr(rtype: u16, ip: &str, source: &str) -> browse::RawRecord {
-    let family = if rtype == 1 { "A" } else { "AAAA" };
+    let family = if rtype == rtype::A { "A" } else { "AAAA" };
     let mut rec = from(raw_record("test.local.", rtype, family, ip, 120), source);
     rec.flush_bit = true;
     rec.iface = "br0".into();
@@ -665,7 +689,14 @@ fn querier(i: usize) -> SocketAddr {
 }
 
 fn ask(app: &mut App, name: &str, source: SocketAddr) {
-    app.ingest_event(&query_event(name, 16, "TXT", false, Vec::new(), source));
+    app.ingest_event(&query_event(
+        name,
+        rtype::TXT,
+        "TXT",
+        false,
+        Vec::new(),
+        source,
+    ));
 }
 
 /// The diagnostics overlay's value for `key`.
@@ -726,7 +757,7 @@ fn service_with_expired_srv() -> App {
 /// rows the per-service copies held until then.
 fn age_srv_rows(app: &mut App, instance: &str, secs: u64) {
     for rec in app.records.instance_rows_mut(instance) {
-        if rec.rtype == 33 {
+        if rec.rtype == rtype::SRV {
             rec.received_at = Instant::now() - Duration::from_secs(secs);
         }
     }

@@ -3,6 +3,7 @@
 
 use super::cache::{is_instance_owner, same_observation};
 use super::*;
+use crate::browse::rtype;
 
 /// Whether `rec` is held once per host in the cache (#460): an address,
 /// or a host-owned record (HINFO, host NSEC, NS, CNAME) whose owner is
@@ -10,7 +11,11 @@ use super::*;
 /// (#462 moves that store) or an instance row the cache holds per
 /// instance (#461).
 fn is_host_owned(rec: &browse::RawRecord) -> bool {
-    matches!(rec.rtype, 1 | 28) || (matches!(rec.rtype, 2 | 5 | 13 | 47) && !is_instance_owner(rec))
+    matches!(rec.rtype, rtype::A | rtype::AAAA)
+        || (matches!(
+            rec.rtype,
+            rtype::NS | rtype::CNAME | rtype::HINFO | rtype::NSEC
+        ) && !is_instance_owner(rec))
 }
 
 impl App {
@@ -52,7 +57,8 @@ impl App {
         self.ingest_address_denials(ev);
         // NSEC rows go last, so an NSEC placed before its SRV in the
         // packet still finds the service that SRV creates.
-        let (others, nsecs): (Vec<_>, Vec<_>) = ev.answers.iter().partition(|r| r.rtype != 47);
+        let (others, nsecs): (Vec<_>, Vec<_>) =
+            ev.answers.iter().partition(|r| r.rtype != rtype::NSEC);
         for rec in others.into_iter().chain(nsecs) {
             // Out-of-scope types never become rows: they are kept only as
             // sightings behind findings, goodbyes included.
@@ -153,7 +159,7 @@ impl App {
     /// rule, answered by the cache (#453, #461).
     fn goodbye_hits(&self, rec: &browse::RawRecord) -> Vec<usize> {
         let mut names = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
-        if rec.rtype == 12 {
+        if rec.rtype == rtype::PTR {
             names.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
         }
         self.services
@@ -187,10 +193,10 @@ impl App {
             ev.source
         );
         match rec.rtype {
-            12 => self.handle_ptr(rec, ev),
-            33 => self.handle_srv(rec, ev, replaced),
-            16 => self.handle_txt(rec, ev),
-            1 | 28 => self.handle_addr(rec, ev),
+            rtype::PTR => self.handle_ptr(rec, ev),
+            rtype::SRV => self.handle_srv(rec, ev, replaced),
+            rtype::TXT => self.handle_txt(rec, ev),
+            rtype::A | rtype::AAAA => self.handle_addr(rec, ev),
             _ => self.handle_other(rec, ev),
         }
     }
@@ -468,7 +474,7 @@ impl App {
                 let live_target = |target_norm: &str| {
                     self.records.instance_rows(&key).into_iter().any(|r| {
                         !same_observation(r, rec)
-                            && r.rtype == 33
+                            && r.rtype == rtype::SRV
                             && r.ttl > r.received_at.elapsed().as_secs() as u32
                             && srv_target(&r.rdata)
                                 .is_some_and(|t| t.eq_ignore_ascii_case(target_norm))
@@ -702,7 +708,7 @@ impl App {
             // An instance NSEC before the SRV: the row is the cache's
             // per-instance already (#462); the pending instance only
             // notes the packet.
-            if rec.rtype == 47 {
+            if rec.rtype == rtype::NSEC {
                 for p in &mut self.pending_instances {
                     let full = crate::browse::instance_name(&p.instance, &p.service_type)
                         .to_ascii_lowercase();
@@ -796,7 +802,7 @@ impl App {
         let withdrawn = !self.services[svc_idx].is_active;
         let prev_seen = self.services[svc_idx].last_seen;
         self.services[svc_idx].last_seen = Instant::now();
-        if rec.ttl > 0 && rec.rtype == 12 {
+        if rec.ttl > 0 && rec.rtype == rtype::PTR {
             // Only a live PTR (re)announcement puts the service back on
             // the browse list. Answers to our own SRV re-queries must not
             // resurrect a withdrawn service: the phone is still on the
@@ -816,7 +822,7 @@ impl App {
         // (#461).
         if rec.ttl > 0 {
             let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
-            let still_expiring = if rec.rtype == 12 {
+            let still_expiring = if rec.rtype == rtype::PTR {
                 self.records
                     .instance_ptrs(
                         &self.services[svc_idx].instance,
@@ -847,7 +853,7 @@ impl App {
             let host = self.services[svc_idx].hostname.trim_end_matches('.');
             !host.is_empty() && rec.name.trim_end_matches('.').eq_ignore_ascii_case(host)
         };
-        if withdrawn && (rec.rtype == 1 || rec.rtype == 28 || host_owned) {
+        if withdrawn && (rec.rtype == rtype::A || rec.rtype == rtype::AAAA || host_owned) {
             self.services[svc_idx].last_seen = prev_seen;
         }
     }
@@ -858,7 +864,7 @@ impl App {
     /// case-insensitive.
     pub(super) fn mark_goodbye(&mut self, rec: &browse::RawRecord) {
         let mut candidates = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
-        if rec.rtype == 12 {
+        if rec.rtype == rtype::PTR {
             candidates.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
         }
         let Some(idx) = self.services.iter().position(|svc| {
@@ -875,7 +881,7 @@ impl App {
         // only this copy's row goes `bye`. The goodbye already replaced
         // its own observation in the cache, so every kind reads its
         // rows there (#461, #462).
-        let still_announced = if rec.rtype == 12 {
+        let still_announced = if rec.rtype == rtype::PTR {
             self.records
                 .instance_ptrs(
                     &self.services[idx].instance,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 /// How a responder said an address type is absent for a service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +96,7 @@ impl AddressDenials {
         let srvs: Vec<(String, String)> = ev
             .answers
             .iter()
-            .filter(|r| r.rtype == 33 && r.ttl > 0)
+            .filter(|r| r.rtype == rtype::SRV && r.ttl > 0)
             .filter_map(|r| {
                 let target = srv_target(&r.rdata)?.to_ascii_lowercase();
                 Some((r.name.trim_end_matches('.').to_ascii_lowercase(), target))
@@ -107,16 +108,16 @@ impl AddressDenials {
         // can arrive with the PTR before any SRV).
         for r in ev.answers.iter().filter(|r| r.ttl > 0) {
             match r.rtype {
-                12 if !is_enum_name(r.name.trim_end_matches('.')) => {
+                rtype::PTR if !is_enum_name(r.name.trim_end_matches('.')) => {
                     instances.insert(r.rdata.trim_end_matches('.').to_ascii_lowercase());
                 }
-                16 => {
+                rtype::TXT => {
                     instances.insert(r.name.trim_end_matches('.').to_ascii_lowercase());
                 }
                 _ => {}
             }
         }
-        for nsec in ev.answers.iter().filter(|r| r.rtype == 47) {
+        for nsec in ev.answers.iter().filter(|r| r.rtype == rtype::NSEC) {
             let owner = nsec.name.trim_end_matches('.').to_ascii_lowercase();
             let (address, other) = browse::nsec_address_types(&nsec.rdata);
             let denial =
@@ -140,7 +141,7 @@ impl AddressDenials {
                 continue;
             }
             for (service, _) in srvs.iter().filter(|(_, target)| *target == owner) {
-                for rtype in [1, 28] {
+                for rtype in [rtype::A, rtype::AAAA] {
                     let d = denial(service, rtype, Some(&owner), DenialForm::Rfc);
                     if address.contains(&rtype) {
                         update.changed |= self.lift(&d);
@@ -151,7 +152,7 @@ impl AddressDenials {
             }
             if instances.contains(&owner) {
                 let inverted = !address.is_empty() && !other;
-                for rtype in [1, 28] {
+                for rtype in [rtype::A, rtype::AAAA] {
                     let d = denial(&owner, rtype, None, DenialForm::Legacy);
                     if inverted && address.contains(&rtype) {
                         self.apply(d, &mut update);
@@ -209,7 +210,7 @@ impl AddressDenials {
 
     /// Whether a live denial keeps this address row off `service`.
     pub(super) fn denies(&self, service: &str, rec: &browse::RawRecord) -> bool {
-        matches!(rec.rtype, 1 | 28) && {
+        matches!(rec.rtype, rtype::A | rtype::AAAA) && {
             let host = rec.name.trim_end_matches('.').to_ascii_lowercase();
             self.covers(service, rec.rtype, &host)
         }

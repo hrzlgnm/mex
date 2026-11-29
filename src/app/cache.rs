@@ -18,6 +18,7 @@
 //! promotion moves no records.
 
 use super::*;
+use crate::browse::rtype;
 
 /// How long an entry keeps its rows after they lapse: stale (expired)
 /// rows stay readable until their whole owner entry goes, like the
@@ -230,7 +231,7 @@ impl RecordCache {
             .iter()
             .filter(|(_, rows)| {
                 rows.iter().any(|r| {
-                    r.rtype == 33
+                    r.rtype == rtype::SRV
                         && r.ttl > r.received_at.elapsed().as_secs() as u32
                         && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
                 })
@@ -295,27 +296,27 @@ impl RecordCache {
         match rec.rtype {
             // Reverse-mapping PTRs map addresses to hostnames; they are
             // not service enumeration (`handle_ptr` refuses them today).
-            12 if anomalies::is_reverse_ptr(&rec.name) => None,
-            12 if subtype_owner_parts(rec).is_some() => Some(
+            rtype::PTR if anomalies::is_reverse_ptr(&rec.name) => None,
+            rtype::PTR if subtype_owner_parts(rec).is_some() => Some(
                 self.subtypes
                     .entry(anomalies::name_key(&rec.name))
                     .or_default(),
             ),
-            12 => Some(self.ptr.entry(anomalies::name_key(&rec.name)).or_default()),
+            rtype::PTR => Some(self.ptr.entry(anomalies::name_key(&rec.name)).or_default()),
             // An instance NSEC (legacy-form address denial, denials.rs)
             // carries a service type in its owner; a host NSEC (RFC
             // form) names a host.
-            47 if is_instance_owner(rec) => Some(
+            rtype::NSEC if is_instance_owner(rec) => Some(
                 self.instances
                     .entry(anomalies::name_key(&rec.name))
                     .or_default(),
             ),
-            33 | 16 => Some(
+            rtype::SRV | rtype::TXT => Some(
                 self.instances
                     .entry(anomalies::name_key(&rec.name))
                     .or_default(),
             ),
-            2 | 5 | 13 if is_instance_owner(rec) => Some(
+            rtype::NS | rtype::CNAME | rtype::HINFO if is_instance_owner(rec) => Some(
                 self.instances
                     .entry(anomalies::name_key(&rec.name))
                     .or_default(),
@@ -335,7 +336,7 @@ impl RecordCache {
             .get(&anomalies::name_key(instance))
             .into_iter()
             .flatten()
-            .filter(|r| r.rtype == 33 && r.ttl > r.received_at.elapsed().as_secs() as u32)
+            .filter(|r| r.rtype == rtype::SRV && r.ttl > r.received_at.elapsed().as_secs() as u32)
     }
 
     /// Replace-by-identity insert (`push_record` semantics): one row per
@@ -364,7 +365,7 @@ impl RecordCache {
 pub(super) fn same_observation(a: &browse::RawRecord, b: &browse::RawRecord) -> bool {
     a.rtype == b.rtype
         && anomalies::name_key(&a.name) == anomalies::name_key(&b.name)
-        && (if a.rtype == 12 {
+        && (if a.rtype == rtype::PTR {
             same_ptr_target(a, b)
         } else {
             a.rdata == b.rdata

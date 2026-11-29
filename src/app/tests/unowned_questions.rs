@@ -29,7 +29,7 @@ fn storm(
 }
 
 fn storm_at(app: &mut App, name: &str, n: u32, gap: Duration) {
-    storm(app, name, 28, "AAAA", n, gap, chatty());
+    storm(app, name, rtype::AAAA, "AAAA", n, gap, chatty());
 }
 
 fn chatty() -> SocketAddr {
@@ -70,7 +70,7 @@ fn an_unowned_storm_from_an_ephemeral_port_is_out_of_scope() {
     storm(
         &mut app,
         "echo-dot.local.",
-        28,
+        rtype::AAAA,
         "AAAA",
         4,
         Duration::from_millis(200),
@@ -103,7 +103,7 @@ fn names_fold_ascii_only() {
         .iter()
         .enumerate()
     {
-        let mut ev = query_event(name, 28, "AAAA", false, Vec::new(), chatty());
+        let mut ev = query_event(name, rtype::AAAA, "AAAA", false, Vec::new(), chatty());
         ev.received_at = now - Duration::from_millis(200 * (2 - i as u64));
         ev.questions[0].received_at = ev.received_at;
         ev.questions[0].iface = "eth0".to_string();
@@ -114,7 +114,7 @@ fn names_fold_ascii_only() {
 
     let mut app = App::new().unwrap();
     for (i, name) in ["\u{c9}cho.local.", "\u{e9}cho.local."].iter().enumerate() {
-        let mut ev = query_event(name, 28, "AAAA", false, Vec::new(), chatty());
+        let mut ev = query_event(name, rtype::AAAA, "AAAA", false, Vec::new(), chatty());
         ev.received_at = now - Duration::from_millis(200 * (1 - i as u64));
         ev.questions[0].received_at = ev.received_at;
         ev.questions[0].iface = "eth0".to_string();
@@ -129,7 +129,14 @@ fn one_asking_on_each_of_two_links_is_no_repeat() {
     let mut app = App::new().unwrap();
     let now = Instant::now();
     for (i, (iface, ifindex)) in [("eth0", 2), ("wlan0", 3)].into_iter().enumerate() {
-        let mut ev = query_event("echo-dot.local.", 28, "AAAA", false, Vec::new(), chatty());
+        let mut ev = query_event(
+            "echo-dot.local.",
+            rtype::AAAA,
+            "AAAA",
+            false,
+            Vec::new(),
+            chatty(),
+        );
         ev.received_at = now - Duration::from_millis(100 * (1 - i as u64));
         ev.questions[0].received_at = ev.received_at;
         ev.questions[0].iface = iface.to_string();
@@ -179,7 +186,7 @@ fn storm_ended(app: &mut App, name: &str, n: u32, gap: Duration, ago: Duration) 
     let end = Instant::now() - ago;
     for i in 0..n {
         let at = end - gap * (n - 1 - i);
-        let mut ev = query_event(name, 28, "AAAA", false, Vec::new(), chatty());
+        let mut ev = query_event(name, rtype::AAAA, "AAAA", false, Vec::new(), chatty());
         ev.received_at = at;
         ev.questions[0].received_at = at;
         ev.questions[0].iface = "eth0".to_string();
@@ -207,7 +214,14 @@ fn an_unowned_storm_keeps_its_finding_as_long_as_an_owned_one() {
 fn an_out_of_scope_question_still_expires_after_the_grace() {
     let mut app = App::new().unwrap();
     let before = app.sightings.len();
-    let mut ev = query_event("echo-dot.local.", 47, "NSEC", false, Vec::new(), chatty());
+    let mut ev = query_event(
+        "echo-dot.local.",
+        rtype::NSEC,
+        "NSEC",
+        false,
+        Vec::new(),
+        chatty(),
+    );
     ev.received_at = Instant::now() - Duration::from_secs(300);
     ev.questions[0].received_at = ev.received_at;
     ingest_packet(&mut app, ev);
@@ -230,7 +244,7 @@ fn a_storm_for_a_pending_instance_parks_on_it_and_moves_on_promotion() {
     storm(
         &mut app,
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         4,
         Duration::from_millis(200),
@@ -284,7 +298,14 @@ fn a_storm_claimed_by_a_new_row_is_counted_once() {
 fn a_violation_on_one_link_stays_on_that_link() {
     let mut app = App::new().unwrap();
     storm_at(&mut app, "echo-dot.local.", 2, Duration::from_millis(200));
-    let mut ev = query_event("echo-dot.local.", 28, "AAAA", false, Vec::new(), chatty());
+    let mut ev = query_event(
+        "echo-dot.local.",
+        rtype::AAAA,
+        "AAAA",
+        false,
+        Vec::new(),
+        chatty(),
+    );
     ev.questions[0].iface = "wlan0".to_string();
     ev.questions[0].ifindex = 3;
     ingest_packet(&mut app, ev);
@@ -313,7 +334,7 @@ fn a_sibling_still_naming_the_host_claims_the_storm() {
     let mut app = service_with_expired_srv();
     let mut ptr = raw_record(
         "_ipp._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "Other._ipp._tcp.local.",
         4500,
@@ -322,7 +343,7 @@ fn a_sibling_still_naming_the_host_claims_the_storm() {
     ingest(&mut app, &ptr);
     let mut srv = raw_record(
         "Other._ipp._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 631 test.local.",
         120,

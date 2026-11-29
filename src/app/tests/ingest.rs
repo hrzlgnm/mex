@@ -54,12 +54,12 @@ fn txt_after_srv_lands_on_live_service() {
     assert!(app
         .service_answers(&app.services[0])
         .iter()
-        .all(|r| r.rtype != 16));
+        .all(|r| r.rtype != rtype::TXT));
     ingest(&mut app, &txt_record("a=1; b=2"));
     assert!(app
         .service_answers(&app.services[0])
         .iter()
-        .any(|r| r.rtype == 16));
+        .any(|r| r.rtype == rtype::TXT));
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn subtype_after_srv_merges_into_live_service() {
         &mut app,
         &raw_record(
             "_printer._sub._http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Test._http._tcp.local.",
             120,
@@ -84,7 +84,7 @@ fn subtype_after_srv_merges_into_live_service() {
     assert!(app
         .service_answers(&app.services[0])
         .iter()
-        .any(|r| r.rtype == 12 && r.name == "_printer._sub._http._tcp.local."));
+        .any(|r| r.rtype == rtype::PTR && r.name == "_printer._sub._http._tcp.local."));
     // No stranded pending entry for the confirmed instance.
     assert!(app.pending_instances.is_empty());
 }
@@ -96,7 +96,7 @@ fn subtype_without_underscore_and_restricted_characters_is_valid() {
         &mut app,
         &raw_record(
             "%%0B3BFD96-5017-44DB-96E1-BEC3451F7DE2._sub._googlecast._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Google-Home._googlecast._tcp.local.",
             4500,
@@ -122,7 +122,7 @@ fn service_types_match_case_insensitively() {
         &mut app,
         &raw_record(
             "_HTTP._TCP.LOCAL.",
-            12,
+            rtype::PTR,
             "PTR",
             "Test._HTTP._TCP.LOCAL.",
             120,
@@ -132,7 +132,7 @@ fn service_types_match_case_insensitively() {
         &mut app,
         &raw_record(
             "Test._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 test.local.",
             120,
@@ -143,7 +143,7 @@ fn service_types_match_case_insensitively() {
         &mut app,
         &raw_record(
             "_PRINTER._SUB._http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Test._http._tcp.local.",
             120,
@@ -153,7 +153,7 @@ fn service_types_match_case_insensitively() {
     assert_eq!(app.services[0].subtypes.len(), 1);
     // One continuous interest, not one per case variant.
     let desired = app.desired_continuous();
-    let ptr_keys: Vec<_> = desired.keys().filter(|(_, t)| *t == 12).collect();
+    let ptr_keys: Vec<_> = desired.keys().filter(|(_, t)| *t == rtype::PTR).collect();
     assert!(ptr_keys.iter().any(|(n, _)| n == "_http._tcp.local"));
     assert_eq!(
         ptr_keys
@@ -203,7 +203,7 @@ fn enum_query_kas_never_become_answers() {
     .collect();
     let ev = query_event(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         kas,
@@ -223,7 +223,7 @@ fn enum_query_kas_never_become_answers() {
 
     let ans = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_dacp._tcp.local.",
         4500,
@@ -242,7 +242,7 @@ fn enum_answers_coalesce_wire_case_variants() {
         &mut app,
         &raw_record(
             "_services._dns-sd._udp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "_http._tcp.local.",
             120,
@@ -255,7 +255,7 @@ fn enum_answers_coalesce_wire_case_variants() {
         &mut app,
         &raw_record(
             "_SERVICES._DNS-SD._UDP.LOCAL.",
-            12,
+            rtype::PTR,
             "PTR",
             "_HTTP._TCP.LOCAL.",
             120,
@@ -320,7 +320,7 @@ fn reverse_ptr_creates_no_pending_service() {
     let mut app = App::new().unwrap();
     let rec = raw_record(
         "Android.local.37.178.168.192.in-addr.arpa.",
-        12,
+        rtype::PTR,
         "PTR",
         "Android.local.",
         120,
@@ -352,7 +352,7 @@ fn shared_hostname_a_record_reaches_every_service() {
     let mut app = two_on_shared_host_app();
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     assert!(has_live_a(&app, "One"), "A missing on One");
     assert!(has_live_a(&app, "Two"), "A missing on Two");
@@ -363,17 +363,29 @@ fn late_joiner_shows_the_hosts_live_addresses_without_a_backfill() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "One._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "One._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "Two._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Two._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "One._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 shared.local.",
             120,
@@ -383,13 +395,13 @@ fn late_joiner_shows_the_hosts_live_addresses_without_a_backfill() {
     // the host rule once its SRV claims the host — no backfill (#460).
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     ingest(
         &mut app,
         &raw_record(
             "Two._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 8080 shared.local.",
             120,
@@ -408,7 +420,7 @@ fn a_host_with_n_services_holds_each_address_once() {
             &mut app,
             &raw_record(
                 "_http._tcp.local.",
-                12,
+                rtype::PTR,
                 "PTR",
                 &format!("{instance}._http._tcp.local."),
                 120,
@@ -418,7 +430,7 @@ fn a_host_with_n_services_holds_each_address_once() {
             &mut app,
             &raw_record(
                 &format!("{instance}._http._tcp.local."),
-                33,
+                rtype::SRV,
                 "SRV",
                 &format!("0 0 {port} shared.local."),
                 120,
@@ -427,11 +439,11 @@ fn a_host_with_n_services_holds_each_address_once() {
     }
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     ingest(
         &mut app,
-        &raw_record("shared.local.", 28, "AAAA", "fe80::1", 120),
+        &raw_record("shared.local.", rtype::AAAA, "AAAA", "fe80::1", 120),
     );
     // Held once, however many services live on the host (#460): one
     // observation per identity in the host's store, and every
@@ -449,12 +461,12 @@ fn shared_hostname_a_goodbye_reaches_every_service() {
     let mut app = two_on_shared_host_app();
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     assert!(has_live_a(&app, "One") && has_live_a(&app, "Two"));
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.10", 0),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.10", 0),
     );
     // Both services keep the row as an expired goodbye; neither keeps
     // a live address, and both stay browsable (A never deactivates).
@@ -462,7 +474,7 @@ fn shared_hostname_a_goodbye_reaches_every_service() {
         assert!(
             app.service_answers(service_of(&app, instance))
                 .iter()
-                .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10" && r.ttl == 0),
+                .any(|r| r.rtype == rtype::A && r.rdata == "192.168.1.10" && r.ttl == 0),
             "goodbye row missing on {instance}"
         );
         assert!(!has_live_a(&app, instance), "live A stranded on {instance}");
@@ -481,26 +493,38 @@ fn address_before_any_srv_shows_on_the_service_once_one_does() {
     // home, no flush to remember (#460).
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.11", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.11", 120),
     );
     assert!(app.services.is_empty());
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "One._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "One._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "Two._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Two._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "One._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 shared.local.",
             120,
@@ -513,7 +537,7 @@ fn address_before_any_srv_shows_on_the_service_once_one_does() {
         &mut app,
         &raw_record(
             "Two._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 8080 shared.local.",
             120,
@@ -523,7 +547,7 @@ fn address_before_any_srv_shows_on_the_service_once_one_does() {
         assert!(
             app.service_answers(service_of(&app, instance))
                 .iter()
-                .filter(|r| r.rtype == 1)
+                .filter(|r| r.rtype == rtype::A)
                 .count()
                 == 2,
             "host A records missing on {instance}"
@@ -536,13 +560,19 @@ fn alternate_srv_target_address_reaches_the_service() {
     let mut app = App::new_with(true, None).unwrap();
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "Svc._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Svc._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "Svc._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 host-a.local.",
             120,
@@ -552,7 +582,7 @@ fn alternate_srv_target_address_reaches_the_service() {
         &mut app,
         &raw_record(
             "Svc._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 8080 host-b.local.",
             120,
@@ -560,14 +590,14 @@ fn alternate_srv_target_address_reaches_the_service() {
     );
     ingest(
         &mut app,
-        &raw_record("host-a.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("host-a.local.", rtype::A, "A", "192.168.1.10", 120),
     );
 
     assert_eq!(app.services[0].hostname, "host-b.local.");
     assert!(app
         .service_answers(&app.services[0])
         .iter()
-        .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10"));
+        .any(|r| r.rtype == rtype::A && r.rdata == "192.168.1.10"));
 }
 
 #[test]
@@ -575,19 +605,37 @@ fn old_host_rows_do_not_leak_onto_sibling_services() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "One._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "One._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "Two._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Two._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
-        &raw_record("One._http._tcp.local.", 33, "SRV", "0 0 80 old.local.", 120),
+        &raw_record(
+            "One._http._tcp.local.",
+            rtype::SRV,
+            "SRV",
+            "0 0 80 old.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
-        &raw_record("old.local.", 1, "A", "192.168.0.5", 120),
+        &raw_record("old.local.", rtype::A, "A", "192.168.0.5", 120),
     );
     // One moves to the shared host: the old host's row stays with the
     // old host in the store, claimed by nobody on the new one.
@@ -595,7 +643,7 @@ fn old_host_rows_do_not_leak_onto_sibling_services() {
         &mut app,
         &raw_record(
             "One._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 shared.local.",
             120,
@@ -606,7 +654,7 @@ fn old_host_rows_do_not_leak_onto_sibling_services() {
         &mut app,
         &raw_record(
             "Two._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 8080 shared.local.",
             120,
@@ -629,7 +677,7 @@ fn old_host_rows_do_not_leak_onto_sibling_services() {
         .records
         .instance_rows_mut("One._http._tcp.local")
         .iter_mut()
-        .filter(|r| r.rtype == 33 && r.rdata.ends_with("old.local."))
+        .filter(|r| r.rtype == rtype::SRV && r.rdata.ends_with("old.local."))
     {
         rec.received_at = Instant::now() - Duration::from_secs(121);
     }
@@ -652,13 +700,19 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "Svc._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Svc._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "Svc._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 host-a.local.",
             120,
@@ -671,7 +725,7 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
         &mut app,
         &raw_record(
             "Svc._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 8080 host-b.local.",
             120,
@@ -685,7 +739,7 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
         &mut app,
         &raw_record(
             "Svc._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 host-a.local.",
             120,
@@ -697,7 +751,7 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
         &mut app,
         &raw_record(
             "Svc._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 8080 host-b.local.",
             120,
@@ -709,12 +763,12 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
     // filed on the service and surfaced on the selected host.
     ingest(
         &mut app,
-        &raw_record("host-a.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("host-a.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     assert!(app
         .service_answers(&app.services[0])
         .iter()
-        .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10"));
+        .any(|r| r.rtype == rtype::A && r.rdata == "192.168.1.10"));
     assert!(app
         .host_addresses("host-b.local")
         .contains(&"192.168.1.10".to_string()));
@@ -722,19 +776,19 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
     // routed and displayed.
     ingest(
         &mut app,
-        &raw_record("host-a.local.", 1, "A", "192.168.1.10", 0),
+        &raw_record("host-a.local.", rtype::A, "A", "192.168.1.10", 0),
     );
     assert!(!app
         .host_addresses("host-b.local")
         .contains(&"192.168.1.10".to_string()));
     ingest(
         &mut app,
-        &raw_record("host-a.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("host-a.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     assert!(app
         .host_addresses("host-b.local")
         .contains(&"192.168.1.10".to_string()));
-    let mut aged = raw_record("host-a.local.", 1, "A", "192.168.1.10", 120);
+    let mut aged = raw_record("host-a.local.", rtype::A, "A", "192.168.1.10", 120);
     aged.received_at = Instant::now() - Duration::from_secs(121);
     ingest(&mut app, &aged);
     assert!(!app
@@ -742,7 +796,7 @@ fn host_name_does_not_flap_on_alternating_srv_targets() {
         .contains(&"192.168.1.10".to_string()));
     ingest(
         &mut app,
-        &raw_record("host-a.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("host-a.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     assert!(app
         .host_addresses("host-b.local")
@@ -754,13 +808,19 @@ fn stale_alternate_target_does_not_route_addr_goodbye() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "Svc._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Svc._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "Svc._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 host-b.local.",
             120,
@@ -769,7 +829,7 @@ fn stale_alternate_target_does_not_route_addr_goodbye() {
     // A different responder withdraws only the alternate target's SRV.
     let mut bye_srv = raw_record(
         "Svc._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 host-a.local.",
         0,
@@ -778,12 +838,12 @@ fn stale_alternate_target_does_not_route_addr_goodbye() {
     ingest(&mut app, &bye_srv);
     ingest(
         &mut app,
-        &raw_record("host-a.local.", 1, "A", "192.168.1.10", 0),
+        &raw_record("host-a.local.", rtype::A, "A", "192.168.1.10", 0),
     );
     assert!(
         !app.service_answers(&app.services[0])
             .iter()
-            .any(|r| r.rtype == 1 && r.rdata == "192.168.1.10"),
+            .any(|r| r.rtype == rtype::A && r.rdata == "192.168.1.10"),
         "the goodbye A of a dead alternate target is no row here"
     );
     assert!(!app
@@ -796,12 +856,18 @@ fn addr_on_withdrawn_service_keeps_grace_deadline() {
     let mut app = two_on_shared_host_app();
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.10", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.10", 120),
     );
     // Withdraw One; it lingers inactive through the grace period.
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "One._http._tcp.local.", 0),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "One._http._tcp.local.",
+            0,
+        ),
     );
     let deadline = app
         .services
@@ -819,12 +885,12 @@ fn addr_on_withdrawn_service_keeps_grace_deadline() {
     // A subsequent shared-host announcement still files its row...
     ingest(
         &mut app,
-        &raw_record("shared.local.", 1, "A", "192.168.1.11", 120),
+        &raw_record("shared.local.", rtype::A, "A", "192.168.1.11", 120),
     );
     assert!(app
         .service_answers(service_of(&app, "One"))
         .iter()
-        .any(|r| r.rtype == 1 && r.rdata == "192.168.1.11"));
+        .any(|r| r.rtype == rtype::A && r.rdata == "192.168.1.11"));
     // ...without extending the grace deadline; the sibling is unaffected.
     assert_eq!(service_of(&app, "One").last_seen, deadline);
     assert!(has_live_a(&app, "Two"));
@@ -835,11 +901,11 @@ fn unmatched_addresses_count_as_live_answers() {
     let mut app = App::new().unwrap();
     // An A record arrives before any SRV names the host: held by the
     // host store, still a live answer for the interest.
-    let mut rec = raw_record("lonely.local.", 1, "A", "192.168.1.9", 120);
+    let mut rec = raw_record("lonely.local.", rtype::A, "A", "192.168.1.9", 120);
     rec.source = remote_source();
     ingest(&mut app, &rec);
     assert_eq!(app.records.host_rows("lonely.local").len(), 1);
-    let view = app.interest_view(&("lonely.local".to_string(), 1));
+    let view = app.interest_view(&("lonely.local".to_string(), rtype::A));
     assert_eq!(view.status, InterestStatus::Answered);
 }
 
@@ -849,7 +915,7 @@ fn repeated_unmatched_addresses_do_not_accumulate() {
     for _ in 0..8 {
         ingest(
             &mut app,
-            &raw_record("lonely.local.", 1, "A", "192.168.1.9", 120),
+            &raw_record("lonely.local.", rtype::A, "A", "192.168.1.9", 120),
         );
     }
     // One observation per identity, however often re-announced.
@@ -859,7 +925,7 @@ fn repeated_unmatched_addresses_do_not_accumulate() {
 #[test]
 fn expired_unmatched_addresses_are_evicted() {
     let mut app = App::new().unwrap();
-    let mut rec = raw_record("lonely.local.", 1, "A", "192.168.1.9", 1);
+    let mut rec = raw_record("lonely.local.", rtype::A, "A", "192.168.1.9", 1);
     rec.received_at = Instant::now() - Duration::from_secs(122);
     ingest(&mut app, &rec);
     assert_eq!(app.records.host_rows("lonely.local").len(), 1);
@@ -882,7 +948,13 @@ fn nonzero_rcode_response_records_are_not_ingested() {
     ingest_packet(
         &mut app,
         browse::Event {
-            answers: vec![raw_record("test.local.", 1, "A", "192.168.1.10", 120)],
+            answers: vec![raw_record(
+                "test.local.",
+                rtype::A,
+                "A",
+                "192.168.1.10",
+                120,
+            )],
             questions: Vec::new(),
             query_kas: Vec::new(),
             query_authority: Vec::new(),
@@ -896,7 +968,7 @@ fn nonzero_rcode_response_records_are_not_ingested() {
     assert!(app
         .service_answers(&app.services[0])
         .iter()
-        .all(|r| r.rtype != 1));
+        .all(|r| r.rtype != rtype::A));
     assert!(!app.records.host_records().any(|r| r.name == "test.local."));
     assert_eq!(
         app.ignored_events.len(),
@@ -915,7 +987,7 @@ fn live_ptr_rows(app: &App) -> Vec<browse::RawRecord> {
     app.services
         .iter()
         .flat_map(|s| app.service_answers(s))
-        .filter(|r| r.rtype == 12)
+        .filter(|r| r.rtype == rtype::PTR)
         .cloned()
         .collect()
 }
@@ -926,17 +998,29 @@ fn two_on_shared_host_app() -> App {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "One._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "One._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
-        &raw_record("_http._tcp.local.", 12, "PTR", "Two._http._tcp.local.", 120),
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Two._http._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "One._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 shared.local.",
             120,
@@ -946,7 +1030,7 @@ fn two_on_shared_host_app() -> App {
         &mut app,
         &raw_record(
             "Two._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 8080 shared.local.",
             120,
@@ -960,7 +1044,7 @@ fn has_live_a(app: &App, instance: &str) -> bool {
     app.service_answers(service_of(app, instance))
         .into_iter()
         .any(|r| {
-            r.rtype == 1
+            r.rtype == rtype::A
                 && r.rdata == "192.168.1.10"
                 && r.ttl > r.received_at.elapsed().as_secs() as u32
         })
@@ -996,7 +1080,7 @@ fn a_service_whose_ptr_expires_turns_inactive_even_with_a_live_srv() {
         diagnostics_value(&app, "services"),
         "1 (1 active, 0 inactive)"
     );
-    expire_answers(&mut app, 12);
+    expire_answers(&mut app, rtype::PTR);
     app.evict_expired();
     assert_eq!(
         diagnostics_value(&app, "services"),
@@ -1013,7 +1097,7 @@ fn a_service_seen_only_by_its_srv_turns_inactive_when_it_expires() {
         diagnostics_value(&app, "services"),
         "1 (1 active, 0 inactive)"
     );
-    expire_answers(&mut app, 33);
+    expire_answers(&mut app, rtype::SRV);
     app.evict_expired();
     assert_eq!(
         diagnostics_value(&app, "services"),
@@ -1027,7 +1111,7 @@ fn subtype_without_wire_labels_is_parsed_from_its_name() {
     let mut app = test_service_app();
     let mut sub = raw_record(
         "_printer._sub._http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "Test._http._tcp.local.",
         120,
@@ -1072,7 +1156,13 @@ fn enumeration_goodbyes_withdraw_the_row_or_file_a_new_one() {
 
 #[test]
 fn ptr_targets_compare_by_labels_or_rdata_never_mixed() {
-    let with_labels = raw_record("_http._tcp.local.", 12, "PTR", "A._http._tcp.local.", 120);
+    let with_labels = raw_record(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "A._http._tcp.local.",
+        120,
+    );
     let mut upper = with_labels.clone();
     upper.ptr_target_labels = Some(vec![
         b"a".to_vec(),
@@ -1099,7 +1189,7 @@ fn ptr_targets_compare_by_labels_or_rdata_never_mixed() {
 fn five_label_owner_without_sub_is_no_subtype() {
     let rec = raw_record(
         "printer.ipp._ipp._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "P._ipp._tcp.local.",
         120,
@@ -1145,24 +1235,36 @@ fn srv_without_target_claims_no_pending_addresses() {
     // (#461): a target of "." names no host (RFC 2782).
     ingest(
         &mut app,
-        &raw_record("Lonely._http._tcp.local.", 33, "SRV", "0 0 0 .", 120),
+        &raw_record(
+            "Lonely._http._tcp.local.",
+            rtype::SRV,
+            "SRV",
+            "0 0 0 .",
+            120,
+        ),
     );
     ingest_packet(
         &mut app,
-        event_for(&raw_record("test.local.", 1, "A", "192.168.1.10", 120)),
+        event_for(&raw_record(
+            "test.local.",
+            rtype::A,
+            "A",
+            "192.168.1.10",
+            120,
+        )),
     );
     ingest_packet(&mut app, event_for(&ptr_record(120)));
     ingest_packet(&mut app, event_for(&srv_record(120)));
     assert!(
         app.service_answers(service_of(&app, "Lonely"))
             .iter()
-            .all(|r| r.rtype != 1),
+            .all(|r| r.rtype != rtype::A),
         "no host to claim, no address"
     );
     assert!(app
         .service_answers(service_of(&app, "Test"))
         .iter()
-        .any(|r| r.rtype == 1));
+        .any(|r| r.rtype == rtype::A));
 }
 
 #[test]
@@ -1188,7 +1290,7 @@ fn a_live_txt_row_keeps_its_expansion_through_eviction() {
         .records
         .instance_rows_mut("Test._http._tcp.local")
         .iter_mut()
-        .find(|r| r.rtype == 16)
+        .find(|r| r.rtype == rtype::TXT)
         .expect("the service's TXT")
         .clone();
     app.expanded_txt.insert(App::txt_key(&txt));
@@ -1208,17 +1310,23 @@ fn names_fold_ascii_case_only_per_rfc_6762_section_16() {
         let full = format!("{instance}._http._tcp.local.");
         ingest(
             &mut app,
-            &raw_record("_http._tcp.local.", 12, "PTR", &full, 120),
+            &raw_record("_http._tcp.local.", rtype::PTR, "PTR", &full, 120),
         );
         ingest(
             &mut app,
-            &raw_record(&full, 33, "SRV", &format!("0 0 80 {host}"), 120),
+            &raw_record(&full, rtype::SRV, "SRV", &format!("0 0 80 {host}"), 120),
         );
     }
     // Another ASCII case of the first name is the same instance.
     ingest(
         &mut app,
-        &raw_record("\u{00C9}CLAIR._HTTP._tcp.local.", 16, "TXT", "a=1", 120),
+        &raw_record(
+            "\u{00C9}CLAIR._HTTP._tcp.local.",
+            rtype::TXT,
+            "TXT",
+            "a=1",
+            120,
+        ),
     );
     app.evict_expired();
     let mut instances: Vec<&str> = app.services.iter().map(|s| s.instance.as_str()).collect();
@@ -1234,7 +1342,7 @@ fn names_fold_ascii_case_only_per_rfc_6762_section_16() {
         app.records
             .instance_rows(&key)
             .iter()
-            .any(|r| r.rtype == 16),
+            .any(|r| r.rtype == rtype::TXT),
         "TXT filed on \u{00C9}clair"
     );
     let groups: Vec<String> = app
@@ -1260,7 +1368,7 @@ fn dotted_instance_record(rtype: u16, rtype_str: &str, rdata: &str) -> browse::R
 #[test]
 fn srv_before_ptr_keeps_dotted_instance_label() {
     let mut app = App::new().unwrap();
-    let mut srv = dotted_instance_record(33, "SRV", "0 0 443 host.local.");
+    let mut srv = dotted_instance_record(rtype::SRV, "SRV", "0 0 443 host.local.");
     srv.flush_bit = true;
     ingest(&mut app, &srv);
     assert_eq!(app.services.len(), 1);
@@ -1274,7 +1382,7 @@ fn txt_before_ptr_keeps_dotted_instance_label() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &dotted_instance_record(16, "TXT", "uga=http://uga.bung"),
+        &dotted_instance_record(rtype::TXT, "TXT", "uga=http://uga.bung"),
     );
     assert_eq!(app.pending_instances.len(), 1);
     assert_eq!(app.pending_instances[0].instance, "Á.a");
@@ -1284,7 +1392,13 @@ fn txt_before_ptr_keeps_dotted_instance_label() {
 #[test]
 fn owner_without_wire_labels_falls_back_to_display_split() {
     let app = App::new().unwrap();
-    let mut rec = raw_record("Test._http._tcp.local.", 33, "SRV", "0 0 80 t.local.", 120);
+    let mut rec = raw_record(
+        "Test._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 80 t.local.",
+        120,
+    );
     rec.owner_labels.clear();
     assert_eq!(
         app.split_owner(&rec),
@@ -1301,9 +1415,12 @@ fn single_label_srv_and_txt_owners_are_ignored() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("local.", 33, "SRV", "0 0 80 host.local.", 120),
+        &raw_record("local.", rtype::SRV, "SRV", "0 0 80 host.local.", 120),
     );
-    ingest(&mut app, &raw_record("local.", 16, "TXT", "k=v", 120));
+    ingest(
+        &mut app,
+        &raw_record("local.", rtype::TXT, "TXT", "k=v", 120),
+    );
     assert!(app.services.is_empty());
     assert!(app.pending_instances.is_empty());
 }
@@ -1360,7 +1477,7 @@ fn late_ptr_with_other_wire_case_matches_confirmed_service() {
         &mut app,
         &raw_record(
             "_HTTP._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "TEST._HTTP._tcp.local.",
             4500,
@@ -1373,12 +1490,12 @@ fn late_ptr_with_other_wire_case_matches_confirmed_service() {
 #[test]
 fn late_ptr_for_dotted_instance_lands_on_confirmed_service() {
     let mut app = App::new().unwrap();
-    let mut srv = dotted_instance_record(33, "SRV", "0 0 443 host.local.");
+    let mut srv = dotted_instance_record(rtype::SRV, "SRV", "0 0 443 host.local.");
     srv.flush_bit = true;
     ingest(&mut app, &srv);
     let mut ptr = raw_record(
         "_test._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "Á\\.a._test._tcp.local.",
         4500,
@@ -1399,7 +1516,7 @@ fn own_question_after_late_ptr_is_filed_once_on_the_service() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &srv_record(120));
     ingest(&mut app, &ptr_record(4500));
-    app.route_own_question("Test._http._tcp.local.", 16, false);
+    app.route_own_question("Test._http._tcp.local.", rtype::TXT, false);
     assert_eq!(app.services[0].questions.len(), 1);
     assert!(app.pending_instances.is_empty());
 }
@@ -1429,7 +1546,7 @@ fn service_records_coalesce_owner_name_case_variants() {
         .records
         .instance_rows("Test._http._tcp.local")
         .into_iter()
-        .filter(|r| r.rtype == 33)
+        .filter(|r| r.rtype == rtype::SRV)
         .collect();
     assert_eq!(srvs.len(), 1, "{srvs:#?}");
     assert_eq!(srvs[0].name, "TEST._HTTP._tcp.local.", "latest copy wins");
@@ -1442,7 +1559,8 @@ fn service_records_keep_non_ascii_case_variants_apart() {
     // instance stay two rows.
     let mut app = test_service_app();
     for name in ["\u{00C9}x.test.local.", "\u{00E9}x.test.local."] {
-        app.records.insert(&raw_record(name, 16, "TXT", "a=1", 120));
+        app.records
+            .insert(&raw_record(name, rtype::TXT, "TXT", "a=1", 120));
     }
     let txts = app.records.instance_rows("\u{00C9}x.test.local.").len()
         + app.records.instance_rows("\u{00E9}x.test.local.").len();
@@ -1469,7 +1587,7 @@ fn service_records_keep_rdata_case() {
         .records
         .instance_rows("Test._http._tcp.local")
         .into_iter()
-        .filter(|r| r.rtype == 16)
+        .filter(|r| r.rtype == rtype::TXT)
         .count();
     assert_eq!(txts, 2);
 }
@@ -1482,7 +1600,7 @@ fn a_query_s_additional_records_are_never_filed_nor_known_answers() {
     let mut app = App::new().unwrap();
     let mut ev = query_event(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -1500,7 +1618,7 @@ fn a_query_s_additional_records_are_never_filed_nor_known_answers() {
     let overheard = app
         .scheduler
         .overheard()
-        .get(&("_services._dns-sd._udp.local".to_string(), 12))
+        .get(&("_services._dns-sd._udp.local".to_string(), rtype::PTR))
         .expect("the question is overheard");
     assert!(
         overheard.1.is_empty(),
@@ -1592,8 +1710,8 @@ fn nonzero_opcode_response_is_ignored_but_logged_and_counted() {
         &mut app,
         browse::Event {
             answers: vec![
-                raw_record("test.local.", 1, "A", "192.168.1.10", 120),
-                raw_record("test.local.", 6, "TYPE6", "rdlength=3", 120),
+                raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120),
+                raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=3", 120),
             ],
             questions: Vec::new(),
             query_kas: Vec::new(),
@@ -1608,7 +1726,7 @@ fn nonzero_opcode_response_is_ignored_but_logged_and_counted() {
     assert!(app
         .service_answers(&app.services[0])
         .iter()
-        .all(|r| r.rtype != 1));
+        .all(|r| r.rtype != rtype::A));
     assert!(!app.records.host_records().any(|r| r.name == "test.local."));
     assert_eq!(app.sightings.len(), sightings, "no sighting filed");
     assert_eq!(
@@ -1639,7 +1757,7 @@ fn nonzero_opcode_query_files_no_question_and_moves_no_schedule() {
     let mut app = App::new().unwrap();
     let mut ev = query_event(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -1653,7 +1771,7 @@ fn nonzero_opcode_query_files_no_question_and_moves_no_schedule() {
     // OPCODE 0 is handled as before.
     let mut ev = query_event(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -1688,7 +1806,13 @@ fn a_message_with_nonzero_opcode_and_rcode_is_still_counted() {
     ingest_packet(
         &mut app,
         browse::Event {
-            answers: vec![raw_record("test.local.", 1, "A", "192.168.1.10", 120)],
+            answers: vec![raw_record(
+                "test.local.",
+                rtype::A,
+                "A",
+                "192.168.1.10",
+                120,
+            )],
             questions: Vec::new(),
             query_kas: Vec::new(),
             query_authority: Vec::new(),
@@ -1711,7 +1835,7 @@ fn a_nonzero_rcode_response_never_decides_the_evidence_link() {
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
     mark_address_queries(&mut app, "test.local", Duration::from_secs(2));
-    let mut a = raw_record("test.local.", 1, "A", "192.168.1.10", 120);
+    let mut a = raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120);
     a.iface = "eth9".to_string();
     a.ifindex = 9;
     ingest_packet(
@@ -1746,7 +1870,13 @@ fn a_nonzero_rcode_alone_is_not_counted_as_ignored_opcode() {
     ingest_packet(
         &mut app,
         browse::Event {
-            answers: vec![raw_record("test.local.", 1, "A", "192.168.1.10", 120)],
+            answers: vec![raw_record(
+                "test.local.",
+                rtype::A,
+                "A",
+                "192.168.1.10",
+                120,
+            )],
             questions: Vec::new(),
             query_kas: Vec::new(),
             query_authority: Vec::new(),
@@ -1786,14 +1916,26 @@ fn repeat_then_flood(flood: usize, ignored: impl Fn() -> browse::Event) -> App {
 }
 
 fn rcode_3_reply() -> browse::Event {
-    let mut ev = event_for(&raw_record("other.local.", 1, "A", "192.168.1.99", 120));
+    let mut ev = event_for(&raw_record(
+        "other.local.",
+        rtype::A,
+        "A",
+        "192.168.1.99",
+        120,
+    ));
     ev.rcode = Some(3);
     ev.raw_bytes = header(0x84);
     ev
 }
 
 fn opcode_update_reply() -> browse::Event {
-    let mut ev = event_for(&raw_record("other.local.", 1, "A", "192.168.1.99", 120));
+    let mut ev = event_for(&raw_record(
+        "other.local.",
+        rtype::A,
+        "A",
+        "192.168.1.99",
+        120,
+    ));
     ev.raw_bytes = header(0x84 | OPCODE_UPDATE);
     ev
 }

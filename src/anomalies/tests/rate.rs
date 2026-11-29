@@ -66,7 +66,13 @@ fn askings(source: SocketAddr, iface: &str, offsets: &[u64]) -> Vec<Event> {
     let at = base();
     offsets
         .iter()
-        .map(|ms| query_at(at, *ms, vec![question(NAME, 33, "SRV", source, iface)]))
+        .map(|ms| {
+            query_at(
+                at,
+                *ms,
+                vec![question(NAME, rtype::SRV, "SRV", source, iface)],
+            )
+        })
         .collect()
 }
 
@@ -107,7 +113,7 @@ fn rate_findings(found: &[Anomaly]) -> Vec<&Anomaly> {
 
 #[test]
 fn querier_repeating_a_question_within_a_second_is_flagged() {
-    let q = question(NAME, 33, "SRV", querier(), "");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "");
     let events = askings(querier(), "", &[0, 250, 500, 750, 1000]);
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     let rate = rate_findings(&found);
@@ -118,7 +124,7 @@ fn querier_repeating_a_question_within_a_second_is_flagged() {
     assert_eq!(a.requirement, "MUST");
     assert_eq!(a.service, SERVICE);
     assert_eq!(a.record_name.as_deref(), Some(NAME));
-    assert_eq!(a.rtype, Some(33));
+    assert_eq!(a.rtype, Some(rtype::SRV));
     assert_eq!(a.source.as_deref(), Some("192.168.1.70:5353"));
     assert!(a.message.contains("asked 5 times in 1 s"), "{}", a.message);
     assert!(
@@ -130,7 +136,7 @@ fn querier_repeating_a_question_within_a_second_is_flagged() {
 
 #[test]
 fn askings_a_second_or_more_apart_stay_quiet() {
-    let q = question(NAME, 33, "SRV", querier(), "");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "");
     // Exactly the floor, then the RFC 6762 §5.2 startup spacing.
     for offsets in [&[0, 1000, 2000][..], &[0, 1000, 3000, 7000][..]] {
         let events = askings(querier(), "", offsets);
@@ -142,8 +148,8 @@ fn askings_a_second_or_more_apart_stay_quiet() {
 #[test]
 fn different_queriers_asking_close_together_stay_quiet() {
     let other: SocketAddr = "192.168.1.71:5353".parse().unwrap();
-    let mine = question(NAME, 33, "SRV", querier(), "");
-    let theirs = question(NAME, 33, "SRV", other, "");
+    let mine = question(NAME, rtype::SRV, "SRV", querier(), "");
+    let theirs = question(NAME, rtype::SRV, "SRV", other, "");
     let mut events = askings(querier(), "", &[0]);
     events.extend(askings(other, "", &[250]));
     let found = analyze_questions(vec![row(SERVICE, &mine), row(SERVICE, &theirs)], &events);
@@ -153,7 +159,7 @@ fn different_queriers_asking_close_together_stay_quiet() {
 #[test]
 fn one_querier_on_two_links_stays_quiet() {
     // One Questions row (rows carry no link), asked once on each link.
-    let q = question(NAME, 33, "SRV", querier(), "eth0");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "eth0");
     let mut events = askings(querier(), "eth0", &[0]);
     events.extend(askings(querier(), "wlan0", &[250]));
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
@@ -172,7 +178,7 @@ fn one_querier_on_two_links_stays_quiet() {
 fn querier_repeating_on_a_named_link_is_flagged_on_its_row() {
     // Packets know their link; the Questions row doesn't. The repeats on
     // eth0 still land on the querier's row.
-    let q = question(NAME, 33, "SRV", querier(), "eth0");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "eth0");
     let events = askings(querier(), "eth0", &[0, 300]);
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     let rate = rate_findings(&found);
@@ -182,7 +188,7 @@ fn querier_repeating_on_a_named_link_is_flagged_on_its_row() {
 
 #[test]
 fn a_gap_just_under_a_second_never_reads_as_one() {
-    let q = question(NAME, 33, "SRV", querier(), "");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "");
     let events = askings(querier(), "", &[0, 999]);
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     let rate = rate_findings(&found);
@@ -198,10 +204,10 @@ fn a_gap_just_under_a_second_never_reads_as_one() {
 fn an_opt_only_authority_section_is_no_probe() {
     // OPT belongs in the additional section; a query carrying only an
     // OPT in its authority section proposes nothing, so it isn't a probe.
-    let q = question(NAME, 33, "SRV", querier(), "");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "");
     let mut events = askings(querier(), "", &[0, 250]);
     for ev in &mut events {
-        ev.query_authority = vec![rec("", 41, "OPT", "", 0, false)];
+        ev.query_authority = vec![rec("", rtype::OPT, "OPT", "", 0, false)];
     }
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     assert_eq!(rate_findings(&found).len(), 1, "{found:#?}");
@@ -209,7 +215,7 @@ fn an_opt_only_authority_section_is_no_probe() {
 
 #[test]
 fn a_duplicate_question_in_one_packet_counts_once() {
-    let q = question(NAME, 33, "SRV", querier(), "");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "");
     let events = vec![query_at(base(), 0, vec![q.clone(), q.clone()])];
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     assert!(rate_findings(&found).is_empty(), "{found:#?}");
@@ -218,7 +224,7 @@ fn a_duplicate_question_in_one_packet_counts_once() {
 #[test]
 fn one_shot_queriers_stay_quiet() {
     let stub: SocketAddr = "192.168.1.70:45678".parse().unwrap();
-    let q = question(NAME, 33, "SRV", stub, "");
+    let q = question(NAME, rtype::SRV, "SRV", stub, "");
     let events = askings(stub, "", &[0, 250, 500]);
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     assert!(rate_findings(&found).is_empty(), "{found:#?}");
@@ -228,13 +234,20 @@ fn one_shot_queriers_stay_quiet() {
 fn probes_stay_quiet() {
     // RFC 6762 §8.1: three probes 250 ms apart, each with its proposed
     // record in the authority section.
-    let q = question(NAME, 255, "ANY", querier(), "");
+    let q = question(NAME, rtype::ANY, "ANY", querier(), "");
     let at = base();
     let events: Vec<Event> = [0, 250, 500]
         .iter()
         .map(|ms| {
             let mut ev = query_at(at, *ms, vec![q.clone()]);
-            ev.query_authority = vec![rec(NAME, 33, "SRV", "0 0 80 host.local.", 120, false)];
+            ev.query_authority = vec![rec(
+                NAME,
+                rtype::SRV,
+                "SRV",
+                "0 0 80 host.local.",
+                120,
+                false,
+            )];
             ev
         })
         .collect();
@@ -244,21 +257,31 @@ fn probes_stay_quiet() {
 
 #[test]
 fn names_fold_ascii_case_only() {
-    let q = question(NAME, 33, "SRV", querier(), "");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "");
     let at = base();
     // ASCII case only: one question, asked twice 250 ms apart.
     let events = vec![
-        query_at(at, 0, vec![question(NAME, 33, "SRV", querier(), "")]),
+        query_at(
+            at,
+            0,
+            vec![question(NAME, rtype::SRV, "SRV", querier(), "")],
+        ),
         query_at(
             at,
             250,
-            vec![question("INST._HTTP._tcp.local.", 33, "SRV", querier(), "")],
+            vec![question(
+                "INST._HTTP._tcp.local.",
+                rtype::SRV,
+                "SRV",
+                querier(),
+                "",
+            )],
         ),
     ];
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     assert_eq!(rate_findings(&found).len(), 1, "{found:#?}");
     // `É` and `é` are two names (§16): two questions, once each.
-    let accented = question("Éclair._http._tcp.local.", 33, "SRV", querier(), "");
+    let accented = question("Éclair._http._tcp.local.", rtype::SRV, "SRV", querier(), "");
     let events = vec![
         query_at(at, 0, vec![accented.clone()]),
         query_at(
@@ -266,7 +289,7 @@ fn names_fold_ascii_case_only() {
             250,
             vec![question(
                 "éclair._http._tcp.local.",
-                33,
+                rtype::SRV,
                 "SRV",
                 querier(),
                 "",
@@ -279,7 +302,7 @@ fn names_fold_ascii_case_only() {
 
 #[test]
 fn an_enumeration_question_is_flagged_under_the_enumeration_row() {
-    let q = question(ENUM_SERVICE, 12, "PTR", querier(), "");
+    let q = question(ENUM_SERVICE, rtype::PTR, "PTR", querier(), "");
     let at = base();
     let events: Vec<Event> = [0, 300]
         .iter()
@@ -344,7 +367,7 @@ fn responder() -> SocketAddr {
 fn host_a(source: SocketAddr, iface: &str) -> RawRecord {
     let mut r = rec_with(
         HOST,
-        1,
+        rtype::A,
         "A",
         "192.168.1.109",
         120,
@@ -445,7 +468,7 @@ fn record_multicast_twice_within_a_second_is_flagged() {
     assert_eq!(f.requirement, "MUST NOT");
     assert_eq!(f.service, SERVICE);
     assert_eq!(f.record_name.as_deref(), Some(HOST));
-    assert_eq!(f.rtype, Some(1));
+    assert_eq!(f.rtype, Some(rtype::A));
     assert_eq!(f.rdata.as_deref(), Some("192.168.1.109"));
     assert_eq!(f.source.as_deref(), Some("192.168.1.109:5353"));
     assert!(
@@ -536,7 +559,7 @@ fn a_probe_just_before_a_copy_exempts_it() {
     let a = host_a(responder(), "");
     let at = base();
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
-    let mut probe = query_at(at, 200, vec![question(HOST, 255, "ANY", prober, "")]);
+    let mut probe = query_at(at, 200, vec![question(HOST, rtype::ANY, "ANY", prober, "")]);
     probe.query_authority = vec![host_a(prober, "")];
     let events = vec![
         response_at(at, 0, vec![a.clone()]),
@@ -554,7 +577,7 @@ fn the_triggering_question_is_named() {
     let a = host_a(responder(), "");
     let srv = rec_with(
         "fritz-box._igd2._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 49000 fritz.box.",
         120,
@@ -571,7 +594,7 @@ fn the_triggering_question_is_named() {
             ms,
             vec![question(
                 "fritz-box._igd2._tcp.local.",
-                33,
+                rtype::SRV,
                 "SRV",
                 querier(),
                 "",
@@ -612,7 +635,7 @@ fn dual_stack_flood(record: &RawRecord, queriers: &[SocketAddr]) -> Vec<Event> {
     for round in 0..4u64 {
         let t = round * 250;
         for (i, src) in queriers.iter().enumerate() {
-            let mut ev = query_at(at, t, vec![question(HOST, 1, "A", *src, "")]);
+            let mut ev = query_at(at, t, vec![question(HOST, rtype::A, "A", *src, "")]);
             ev.received_at += Duration::from_micros(100 * i as u64);
             events.push(ev);
         }
@@ -781,7 +804,14 @@ fn record_names_fold_ascii_case_only() {
 fn ptr_targets_fold_case_but_txt_data_does_not() {
     // An enumeration PTR whose target case varies is one record (ingest
     // replaces it by a case-folded target): its repeats still count.
-    let mut ptr = rec(ENUM_SERVICE, 12, "PTR", "_ipp._tcp.local.", 4500, false);
+    let mut ptr = rec(
+        ENUM_SERVICE,
+        rtype::PTR,
+        "PTR",
+        "_ipp._tcp.local.",
+        4500,
+        false,
+    );
     ptr.source = responder();
     let mut upper = ptr.clone();
     upper.rdata = "_IPP._tcp.local.".to_string();
@@ -804,7 +834,7 @@ fn ptr_targets_fold_case_but_txt_data_does_not() {
     assert_eq!(flood[0].service, ENUMERATION_SERVICE);
 
     // TXT data is case-sensitive: two different records, once each.
-    let mut txt = rec(NAME, 16, "TXT", "a=1", 120, true);
+    let mut txt = rec(NAME, rtype::TXT, "TXT", "a=1", 120, true);
     txt.source = responder();
     let mut other = txt.clone();
     other.rdata = "A=1".to_string();
@@ -819,7 +849,7 @@ fn ptr_targets_fold_case_but_txt_data_does_not() {
 fn name_valued_rdata_folds_case() {
     // An SRV target is a name: a responder varying its case still
     // repeats one record.
-    let mut srv = rec(NAME, 33, "SRV", "0 0 80 Host.local.", 120, true);
+    let mut srv = rec(NAME, rtype::SRV, "SRV", "0 0 80 Host.local.", 120, true);
     srv.source = responder();
     let mut upper = srv.clone();
     upper.rdata = "0 0 80 HOST.local.".to_string();
@@ -834,7 +864,7 @@ fn name_valued_rdata_folds_case() {
 fn nsec_next_name_folds_case_but_bitmap_does_not() {
     // The NSEC next name is a name: varying its case still repeats one
     // record.
-    let mut nsec = rec(NAME, 47, "NSEC", "Host.local. A AAAA", 120, true);
+    let mut nsec = rec(NAME, rtype::NSEC, "NSEC", "Host.local. A AAAA", 120, true);
     nsec.source = responder();
     let mut upper = nsec.clone();
     upper.rdata = "HOST.local. A AAAA".to_string();
@@ -860,7 +890,14 @@ fn nsec_next_name_folds_case_but_bitmap_does_not() {
 fn opaque_records_compare_by_content_not_length() {
     // Out-of-scope records show only `rdlength=<n>`: two SOA copies of
     // one length but different serials are two records, not a repeat.
-    let mut soa = rec("fritz.box.", 6, "TYPE6", "rdlength=49", 4500, false);
+    let mut soa = rec(
+        "fritz.box.",
+        rtype::SOA,
+        "TYPE6",
+        "rdlength=49",
+        4500,
+        false,
+    );
     soa.source = responder();
     soa.rdata_digest = Some(1);
     let mut bumped = soa.clone();
@@ -898,7 +935,7 @@ fn a_probe_answer_still_counts_as_the_last_multicast() {
     let a = host_a(responder(), "");
     let at = base();
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
-    let mut probe = query_at(at, 200, vec![question(HOST, 255, "ANY", prober, "")]);
+    let mut probe = query_at(at, 200, vec![question(HOST, rtype::ANY, "ANY", prober, "")]);
     probe.query_authority = vec![host_a(prober, "")];
     let events = vec![
         response_at(at, 0, vec![a.clone()]),
@@ -933,7 +970,7 @@ fn with_opcode(events: Vec<Event>, opcode: u8) -> Vec<Event> {
 /// so neither a question nor a record flood counts it.
 #[test]
 fn nonzero_opcode_floods_are_ignored() {
-    let q = question(NAME, 33, "SRV", querier(), "");
+    let q = question(NAME, rtype::SRV, "SRV", querier(), "");
     let askings = askings(querier(), "", &[0, 250, 500, 750, 1000]);
     let found = analyze_questions(vec![row(SERVICE, &q)], &with_opcode(askings.clone(), 5));
     assert!(rate_findings(&found).is_empty(), "{found:#?}");
@@ -983,7 +1020,7 @@ fn our_query_right_before_the_repeats_names_mex() {
     let at = base();
     let (a, events) = eth0_copies(at, &[20, 270, 520]);
     let own: Vec<_> = [0, 250, 500]
-        .map(|ms| own_at(at, ms, "Repeater.local", 1, "eth0"))
+        .map(|ms| own_at(at, ms, "Repeater.local", rtype::A, "eth0"))
         .into();
     assert_eq!(
         own_flood_message(&a, &events, &own),
@@ -996,7 +1033,13 @@ fn our_query_right_before_the_repeats_names_mex() {
 fn a_foreign_query_after_ours_wins_the_trigger() {
     let at = base();
     let a = host_a(responder(), "eth0");
-    let ask = |ms| query_at(at, ms, vec![question(HOST, 1, "A", querier(), "eth0")]);
+    let ask = |ms| {
+        query_at(
+            at,
+            ms,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        )
+    };
     let events = vec![
         ask(10),
         response_at(at, 20, vec![a.clone()]),
@@ -1004,8 +1047,8 @@ fn a_foreign_query_after_ours_wins_the_trigger() {
         response_at(at, 270, vec![a.clone()]),
     ];
     let own = [
-        own_at(at, 0, "Repeater.local", 1, "eth0"),
-        own_at(at, 250, "Repeater.local", 1, "eth0"),
+        own_at(at, 0, "Repeater.local", rtype::A, "eth0"),
+        own_at(at, 250, "Repeater.local", rtype::A, "eth0"),
     ];
     let message = own_flood_message(&a, &events, &own);
     assert!(
@@ -1022,8 +1065,8 @@ fn our_query_on_another_link_or_for_another_name_is_ignored() {
     let at = base();
     let (a, events) = eth0_copies(at, &[20, 270]);
     let own = [
-        own_at(at, 0, "Repeater.local", 1, "wlan0"),
-        own_at(at, 250, "other.local", 1, "eth0"),
+        own_at(at, 0, "Repeater.local", rtype::A, "wlan0"),
+        own_at(at, 250, "other.local", rtype::A, "eth0"),
     ];
     assert_eq!(
         own_flood_message(&a, &events, &own),
@@ -1037,7 +1080,7 @@ fn our_query_on_another_link_or_for_another_name_is_ignored() {
 fn our_query_on_a_same_named_link_with_another_index_is_ignored() {
     let at = base();
     let (a, events) = eth0_copies(at, &[20, 270]);
-    let mut old_eth0 = own_at(at, 0, "Repeater.local", 1, "eth0");
+    let mut old_eth0 = own_at(at, 0, "Repeater.local", rtype::A, "eth0");
     old_eth0.ifindex = 7;
     assert_eq!(
         own_flood_message(&a, &events, &[old_eth0]),
@@ -1049,7 +1092,7 @@ fn our_query_on_a_same_named_link_with_another_index_is_ignored() {
 fn our_query_more_than_a_second_before_is_ignored() {
     let at = base();
     let (a, events) = eth0_copies(at, &[1100, 1300]);
-    let own = [own_at(at, 0, "Repeater.local", 1, "eth0")];
+    let own = [own_at(at, 0, "Repeater.local", rtype::A, "eth0")];
     assert_eq!(
         own_flood_message(&a, &events, &own),
         "multicast 2 times in 0.2 s, as little as 0.2 s apart"
@@ -1060,9 +1103,9 @@ fn our_query_more_than_a_second_before_is_ignored() {
 fn our_queries_match_names_ignoring_ascii_case_and_both_families_count() {
     let at = base();
     let (a, events) = eth0_copies(at, &[20, 270]);
-    let mut v6 = own_at(at, 250, "REPEATER.local.", 1, "eth0");
+    let mut v6 = own_at(at, 250, "REPEATER.local.", rtype::A, "eth0");
     v6.v6 = true;
-    let own = [own_at(at, 0, "repeater.local", 1, "eth0"), v6];
+    let own = [own_at(at, 0, "repeater.local", rtype::A, "eth0"), v6];
     let message = own_flood_message(&a, &events, &own);
     assert!(
         message.ends_with(
@@ -1078,8 +1121,8 @@ fn a_mixed_history_counts_only_the_copies_after_our_queries() {
     let (a, events) = eth0_copies(at, &[1500, 1750, 2000, 2250]);
     // Our queries before the first two copies only, each within a second.
     let own = [
-        own_at(at, 1400, "Repeater.local", 1, "eth0"),
-        own_at(at, 1700, "Repeater.local", 1, "eth0"),
+        own_at(at, 1400, "Repeater.local", rtype::A, "eth0"),
+        own_at(at, 1700, "Repeater.local", rtype::A, "eth0"),
     ];
     let message = own_flood_message(&a, &events, &own);
     assert!(
@@ -1087,7 +1130,7 @@ fn a_mixed_history_counts_only_the_copies_after_our_queries() {
         "every copy within a second of one: {message}"
     );
     let (a, events) = eth0_copies(at, &[0, 250, 1500, 1750]);
-    let own = [own_at(at, 200, "Repeater.local", 1, "eth0")];
+    let own = [own_at(at, 200, "Repeater.local", rtype::A, "eth0")];
     let message = own_flood_message(&a, &events, &own);
     assert!(
         message.contains(", 1 of 4 after mex's own queries"),
@@ -1106,7 +1149,11 @@ fn probe_answers_are_neither_judged_nor_attributed_to_us() {
     let at = base();
     let a = host_a(responder(), "eth0");
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
-    let mut probe = query_at(at, 1350, vec![question(HOST, 255, "ANY", prober, "eth0")]);
+    let mut probe = query_at(
+        at,
+        1350,
+        vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
+    );
     probe.query_authority = vec![host_a(prober, "eth0")];
     let events = vec![
         response_at(at, 0, vec![a.clone()]),
@@ -1115,7 +1162,7 @@ fn probe_answers_are_neither_judged_nor_attributed_to_us() {
         response_at(at, 1360, vec![a.clone()]),
     ];
     // Ours right before the probe answer only.
-    let own = [own_at(at, 1355, "Repeater.local", 1, "eth0")];
+    let own = [own_at(at, 1355, "Repeater.local", rtype::A, "eth0")];
     assert_eq!(
         own_flood_message(&a, &events, &own),
         "multicast 3 times in 1.36 s, as little as 0.3 s apart"
@@ -1140,8 +1187,8 @@ fn a_packed_query_names_the_question_the_copy_answers() {
     let (a, events) = eth0_copies(at, &[20, 270]);
     let packed = |ms| OwnSend {
         questions: vec![
-            ("Repeater.local".to_string(), 28),
-            ("Repeater.local".to_string(), 1),
+            ("Repeater.local".to_string(), rtype::AAAA),
+            ("Repeater.local".to_string(), rtype::A),
         ],
         ..own_at(at, ms, "unused", 0, "eth0")
     };
@@ -1158,8 +1205,8 @@ fn a_packed_query_names_the_question_the_copy_answers() {
             at,
             ms,
             vec![
-                question(HOST, 28, "AAAA", querier(), "eth0"),
-                question(HOST, 1, "A", querier(), "eth0"),
+                question(HOST, rtype::AAAA, "AAAA", querier(), "eth0"),
+                question(HOST, rtype::A, "A", querier(), "eth0"),
             ],
         )
     };
@@ -1218,7 +1265,7 @@ fn answered_in_burst(at: Instant, ms: u64, a: &RawRecord, copies: u64) -> Vec<Ev
     let mut events = vec![query_at(
         at,
         ms,
-        vec![question(HOST, 1, "A", querier(), "eth0")],
+        vec![question(HOST, rtype::A, "A", querier(), "eth0")],
     )];
     for i in 0..copies {
         events.push(response_at(at, ms + 5 + 7 * i, vec![a.clone()]));
@@ -1294,7 +1341,7 @@ fn our_own_query_counts_as_the_burst_trigger() {
         response_at(at, 5, vec![a.clone()]),
         response_at(at, 12, vec![a.clone()]),
     ];
-    let own = [own_at(at, 0, "Repeater.local", 1, "eth0")];
+    let own = [own_at(at, 0, "Repeater.local", rtype::A, "eth0")];
     let found = analyze_full(
         &[cached(&a)],
         &events,
@@ -1397,11 +1444,11 @@ fn a_responder_finding_sums_records_across_families() {
     let v6: SocketAddr = "[fe80::1:2:3:4]:5353".parse().unwrap();
     let a4 = host_a(responder(), "eth0");
     let mut a6 = host_a(v6, "eth0");
-    a6.rtype = 28;
+    a6.rtype = rtype::AAAA;
     a6.rtype_str = "AAAA".to_string();
     a6.rdata = "fe80::1:2:3:4".to_string();
     let mut events = answered_in_burst(at, 0, &a4, 3);
-    let mut q6 = question(HOST, 28, "AAAA", querier_v6(), "eth0");
+    let mut q6 = question(HOST, rtype::AAAA, "AAAA", querier_v6(), "eth0");
     q6.ifindex = 2;
     events.push(query_at(at, 1, vec![q6]));
     events.push(response_at(at, 6, vec![a6.clone()]));
@@ -1445,7 +1492,7 @@ fn bursts_a_second_apart_leave_only_the_responder_finding() {
         events.push(query_at(
             at,
             ms,
-            vec![question(HOST, 1, "A", querier(), "eth0")],
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
         ));
         for offset in [5, 40, 79] {
             events.push(response_at(at, ms + offset, vec![a.clone()]));
@@ -1483,7 +1530,7 @@ fn queries_a_few_ms_apart_are_one_round() {
         events.push(query_at(
             at,
             ms,
-            vec![question(HOST, 1, "A", querier(), "eth0")],
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
         ));
         events.push(response_at(at, ms + 5, vec![a.clone()]));
     }
@@ -1507,9 +1554,17 @@ fn answers_a_reply_delay_short_of_a_second_stay_quiet() {
     let at = base();
     let a = host_a(responder(), "eth0");
     let events = vec![
-        query_at(at, 0, vec![question(HOST, 1, "A", querier(), "eth0")]),
+        query_at(
+            at,
+            0,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
         response_at(at, 120, vec![a.clone()]),
-        query_at(at, 1000, vec![question(HOST, 1, "A", querier(), "eth0")]),
+        query_at(
+            at,
+            1000,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
         response_at(at, 1070, vec![a.clone()]),
     ];
     let found = analyze_full(
@@ -1523,9 +1578,17 @@ fn answers_a_reply_delay_short_of_a_second_stay_quiet() {
 
     // 0.85 s apart is past that tolerance: the row is flagged.
     let events = vec![
-        query_at(at, 0, vec![question(HOST, 1, "A", querier(), "eth0")]),
+        query_at(
+            at,
+            0,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
         response_at(at, 120, vec![a.clone()]),
-        query_at(at, 900, vec![question(HOST, 1, "A", querier(), "eth0")]),
+        query_at(
+            at,
+            900,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
         response_at(at, 970, vec![a.clone()]),
     ];
     let found = analyze_full(
@@ -1549,7 +1612,11 @@ fn a_probe_answer_after_a_burst_is_no_re_send() {
     let a = host_a(responder(), "eth0");
     let mut events = answered_in_burst(at, 0, &a, 2);
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
-    let mut probe = query_at(at, 200, vec![question(HOST, 255, "ANY", prober, "eth0")]);
+    let mut probe = query_at(
+        at,
+        200,
+        vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
+    );
     probe.query_authority = vec![host_a(prober, "eth0")];
     events.push(probe);
     events.push(response_at(at, 210, vec![a.clone()]));
@@ -1577,7 +1644,7 @@ fn query_rounds_do_not_chain() {
         events.push(query_at(
             at,
             ms,
-            vec![question(HOST, 1, "A", querier(), "eth0")],
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
         ));
         events.push(response_at(at, ms + 5, vec![a.clone()]));
     }
@@ -1622,12 +1689,20 @@ fn a_copy_after_a_probe_answer_waits_a_full_second() {
     let at = base();
     let a = host_a(responder(), "eth0");
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
-    let mut probe = query_at(at, 0, vec![question(HOST, 255, "ANY", prober, "eth0")]);
+    let mut probe = query_at(
+        at,
+        0,
+        vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
+    );
     probe.query_authority = vec![host_a(prober, "eth0")];
     let events = vec![
         probe,
         response_at(at, 10, vec![a.clone()]),
-        query_at(at, 800, vec![question(HOST, 1, "A", querier(), "eth0")]),
+        query_at(
+            at,
+            800,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
         response_at(at, 910, vec![a.clone()]),
     ];
     let found = analyze_full(
@@ -1650,9 +1725,17 @@ fn copies_a_second_apart_are_no_burst_however_close_their_queries() {
     let at = base();
     let a = host_a(responder(), "eth0");
     let events = vec![
-        query_at(at, 0, vec![question(HOST, 1, "A", querier(), "eth0")]),
+        query_at(
+            at,
+            0,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
         response_at(at, 5, vec![a.clone()]),
-        query_at(at, 100, vec![question(HOST, 1, "A", querier(), "eth0")]),
+        query_at(
+            at,
+            100,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
         response_at(at, 1050, vec![a.clone()]),
     ];
     let found = analyze_full(
@@ -1679,7 +1762,7 @@ fn devices_sharing_a_short_name_stay_two_findings() {
     events.push(query_at(
         at,
         300,
-        vec![question("Other.local.", 1, "A", querier(), "eth0")],
+        vec![question("Other.local.", rtype::A, "A", querier(), "eth0")],
     ));
     events.push(response_at(at, 305, vec![b.clone()]));
     events.push(response_at(at, 310, vec![b.clone()]));
@@ -1742,7 +1825,11 @@ fn known_answer_findings(found: &[Anomaly]) -> Vec<&Anomaly> {
 
 /// A query for HOST A on eth0 at `ms`, listing `kas` as known answers.
 fn asking_with(at: Instant, ms: u64, kas: Vec<RawRecord>) -> Event {
-    let mut ev = query_at(at, ms, vec![question(HOST, 1, "A", querier(), "eth0")]);
+    let mut ev = query_at(
+        at,
+        ms,
+        vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+    );
     ev.query_kas = kas;
     ev
 }
@@ -1798,12 +1885,12 @@ fn a_responder_ignoring_known_answers_for_several_records_gets_one_finding() {
     let at = base();
     let a = host_a(responder(), "eth0");
     let mut aaaa = a.clone();
-    aaaa.rtype = 28;
+    aaaa.rtype = rtype::AAAA;
     aaaa.rtype_str = "AAAA".to_string();
     aaaa.rdata = "fe80::1".to_string();
     let mut ev = asking_with(at, 0, vec![known(&a, 120), known(&aaaa, 120)]);
     ev.questions
-        .push(question(HOST, 28, "AAAA", querier(), "eth0"));
+        .push(question(HOST, rtype::AAAA, "AAAA", querier(), "eth0"));
     let events = vec![ev, response_at(at, 20, vec![a.clone(), aaaa.clone()])];
     let found = analyze_full(
         &[cached(&a), cached(&aaaa)],
@@ -1870,7 +1957,7 @@ fn another_query_without_the_known_answer_excuses_the_copy() {
     let other: SocketAddr = "192.168.1.71:5353".parse().unwrap();
     let events = vec![
         asking_with(at, 0, vec![known(&a, 120)]),
-        query_at(at, 5, vec![question(HOST, 1, "A", other, "eth0")]),
+        query_at(at, 5, vec![question(HOST, rtype::A, "A", other, "eth0")]),
         response_at(at, 20, vec![a.clone()]),
     ];
     assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
@@ -1882,7 +1969,7 @@ fn our_own_known_answers_count() {
     let at = base();
     let mut ptr = rec_with(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "Inst._http._tcp.local.",
         4500,
@@ -1894,7 +1981,7 @@ fn our_own_known_answers_count() {
     ptr.iface = "eth0".to_string();
     ptr.ifindex = 2;
     let events = vec![response_at(at, 20, vec![ptr.clone()])];
-    let mut own = own_at(at, 0, "_http._tcp.local", 12, "eth0");
+    let mut own = own_at(at, 0, "_http._tcp.local", rtype::PTR, "eth0");
     own.known_answers = vec![(
         "_http._tcp.local".to_string(),
         "Inst._http._tcp.local".to_string(),
@@ -1912,7 +1999,11 @@ fn our_own_known_answers_count() {
 fn a_query_on_another_link_does_not_count() {
     let at = base();
     let a = host_a(responder(), "eth0");
-    let mut ev = query_at(at, 0, vec![question(HOST, 1, "A", querier(), "wlan0")]);
+    let mut ev = query_at(
+        at,
+        0,
+        vec![question(HOST, rtype::A, "A", querier(), "wlan0")],
+    );
     ev.questions[0].ifindex = 3;
     ev.query_kas = vec![known(&a, 120)];
     let events = vec![ev, response_at(at, 20, vec![a.clone()])];
@@ -1924,7 +2015,11 @@ fn probe_answers_unicast_replies_and_goodbyes_stay_quiet() {
     let at = base();
     let a = host_a(responder(), "eth0");
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
-    let mut probe = query_at(at, 0, vec![question(HOST, 255, "ANY", prober, "eth0")]);
+    let mut probe = query_at(
+        at,
+        0,
+        vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
+    );
     probe.query_authority = vec![host_a(prober, "eth0")];
     probe.query_kas = vec![known(&a, 120)];
     let found = analyze_answers(
@@ -1955,7 +2050,7 @@ fn probe_answers_unicast_replies_and_goodbyes_stay_quiet() {
 
 /// A query for HOST A on eth0 at `ms` from `from`, listing `kas`.
 fn asking_from(at: Instant, ms: u64, from: SocketAddr, kas: Vec<RawRecord>) -> Event {
-    let mut ev = query_at(at, ms, vec![question(HOST, 1, "A", from, "eth0")]);
+    let mut ev = query_at(at, ms, vec![question(HOST, rtype::A, "A", from, "eth0")]);
     ev.query_kas = kas;
     ev
 }

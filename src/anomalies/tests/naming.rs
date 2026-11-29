@@ -90,7 +90,7 @@ fn type_format_ignores_label_length_and_underscores() {
 fn enumeration_subtype_target_flags_new_kind() {
     let subtype = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_T35._sub._matterd._udp.local.",
         4500,
@@ -122,7 +122,7 @@ fn enumeration_subtype_target_flags_new_kind() {
     assert!(!found.iter().any(|a| a.kind == AnomalyKind::TypeFormat));
     let base = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_http._tcp.local.",
         4500,
@@ -149,7 +149,7 @@ fn enumeration_subtype_target_flags_new_kind() {
 fn enumeration_ptr_with_bad_type_flags_row() {
     let enum_rec = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_80._tcp.local.",
         4500,
@@ -174,7 +174,7 @@ fn enumeration_ptr_with_bad_type_flags_row() {
         item.record_name.as_deref(),
         Some("_services._dns-sd._udp.local.")
     );
-    assert_eq!(item.rtype, Some(12));
+    assert_eq!(item.rtype, Some(rtype::PTR));
     assert!(item.rdata.is_some());
 }
 
@@ -182,7 +182,7 @@ fn enumeration_ptr_with_bad_type_flags_row() {
 fn enumeration_ptr_with_good_type_stays_quiet() {
     let enum_rec = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_http._tcp.local.",
         4500,
@@ -257,7 +257,7 @@ fn enumeration_subtype_validates_raw_octets_not_lossy_display() {
 fn enumeration_ptr_with_valid_subtype_stays_quiet() {
     let enum_rec = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_printer._sub._http._tcp.local.",
         4500,
@@ -282,7 +282,7 @@ fn enumeration_ptr_with_overlong_subtype_flags_row() {
     let target = format!("{}._sub._http._tcp.local.", "x".repeat(64));
     let enum_rec = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         &target,
         4500,
@@ -308,7 +308,7 @@ fn enumeration_ptr_with_overlong_subtype_flags_row() {
 fn enumeration_findings(target: &str, wire: Option<Option<Vec<Vec<u8>>>>) -> Vec<Anomaly> {
     let mut enum_rec = rec(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         &format!("{target}."),
         4500,

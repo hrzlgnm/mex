@@ -55,7 +55,7 @@ fn hostname_case_preserved_in_queries() {
         &mut app,
         &raw_record(
             "Test._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 MyHost.local.",
             120,
@@ -64,11 +64,11 @@ fn hostname_case_preserved_in_queries() {
     // Dedup keys stay lowercase, but the query name keeps wire case.
     let desired = app.desired_continuous();
     let qname = desired
-        .get(&("myhost.local".to_string(), 1))
+        .get(&("myhost.local".to_string(), rtype::A))
         .expect("A query interest for the host");
     assert_eq!(qname.trim_end_matches('.'), "MyHost.local");
     let qname_aaaa = desired
-        .get(&("myhost.local".to_string(), 28))
+        .get(&("myhost.local".to_string(), rtype::AAAA))
         .expect("AAAA query interest for the host");
     assert_eq!(qname_aaaa.trim_end_matches('.'), "MyHost.local");
 }
@@ -78,7 +78,7 @@ fn cached_unique_address_skips_initial_query() {
     let mut app = App::new().unwrap();
     ingest_srv_with_addresses(&mut app, true);
     app.poll_continuous();
-    for rtype in [1, 28] {
+    for rtype in [rtype::A, rtype::AAAA] {
         let entry = app
             .scheduler
             .continuous()
@@ -106,7 +106,7 @@ fn cached_unique_txt_of_a_pending_instance_skips_initial_query() {
     let entry = app
         .scheduler
         .continuous()
-        .get(&("test._http._tcp.local".to_string(), 16))
+        .get(&("test._http._tcp.local".to_string(), rtype::TXT))
         .expect("TXT interest of the pending instance");
     assert_eq!(entry.interval, MAX_CONTINUOUS_INTERVAL);
 }
@@ -125,14 +125,14 @@ fn pending_instance_rows_get_the_80_percent_refresh() {
         app.services.is_empty(),
         "no SRV: the instance is still pending"
     );
-    let key = Scheduler::provenance_key("Test._http._tcp.local", 16);
+    let key = Scheduler::provenance_key("Test._http._tcp.local", rtype::TXT);
     assert!(app.next_refresh_due(&key).is_some(), "refresh is projected");
     // Age the TXT (TTL 120) past 80% of its lifetime.
     for rec in app
         .records
         .instance_rows_mut(&service_key("Test", "_http._tcp.local."))
     {
-        if rec.rtype == 16 {
+        if rec.rtype == rtype::TXT {
             rec.received_at = Instant::now() - Duration::from_secs(100);
         }
     }
@@ -166,7 +166,7 @@ fn dampened_address_interest_stays_visible() {
     }
     // Nothing was sent: no transmitted or suppressed event, and the
     // refresh owns DUE.
-    let s = app.interest_summary("test.local", 1);
+    let s = app.interest_summary("test.local", rtype::A);
     assert!(s.last_transmitted_at.is_none());
     assert!(s.last_suppressed_at.is_none());
     assert_eq!(s.timer, TimerKind::Refresh);
@@ -179,7 +179,7 @@ fn missing_address_still_queried_promptly() {
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
     app.poll_continuous();
-    for rtype in [1, 28] {
+    for rtype in [rtype::A, rtype::AAAA] {
         let entry = app
             .scheduler
             .continuous()
@@ -198,7 +198,7 @@ fn an_address_cached_without_the_flush_bit_still_dampens() {
     let mut app = App::new().unwrap();
     ingest_srv_with_addresses(&mut app, false);
     app.poll_continuous();
-    for rtype in [1, 28] {
+    for rtype in [rtype::A, rtype::AAAA] {
         let entry = app
             .scheduler
             .continuous()
@@ -212,10 +212,10 @@ fn an_address_cached_without_the_flush_bit_still_dampens() {
 fn huge_ttl_unique_answer_does_not_overflow() {
     let mut app = App::new().unwrap();
     ingest_srv_with_addresses(&mut app, true);
-    let mut huge = raw_record("test.local.", 1, "A", "192.168.1.10", u32::MAX);
+    let mut huge = raw_record("test.local.", rtype::A, "A", "192.168.1.10", u32::MAX);
     huge.flush_bit = true;
     ingest(&mut app, &huge);
-    assert!(app.has_fresh_unique_answer(&Scheduler::continuous_key("test.local", 1)));
+    assert!(app.has_fresh_unique_answer(&Scheduler::continuous_key("test.local", rtype::A)));
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn unique_answer_matches_ascii_case_only() {
         &mut app,
         &raw_record(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Svc._http._tcp.local.",
             4500,
@@ -235,18 +235,20 @@ fn unique_answer_matches_ascii_case_only() {
     );
     let mut srv = raw_record(
         "Svc._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 \u{00C9}VENT.local.",
         120,
     );
     srv.flush_bit = true;
     ingest(&mut app, &srv);
-    let mut a = raw_record("\u{00C9}VENT.local.", 1, "A", "192.168.1.10", 120);
+    let mut a = raw_record("\u{00C9}VENT.local.", rtype::A, "A", "192.168.1.10", 120);
     a.flush_bit = true;
     ingest(&mut app, &a);
-    assert!(app.has_fresh_unique_answer(&Scheduler::continuous_key("\u{00C9}vent.local", 1)));
-    assert!(!app.has_fresh_unique_answer(&Scheduler::continuous_key("\u{00E9}vent.local", 1)));
+    assert!(app.has_fresh_unique_answer(&Scheduler::continuous_key("\u{00C9}vent.local", rtype::A)));
+    assert!(
+        !app.has_fresh_unique_answer(&Scheduler::continuous_key("\u{00E9}vent.local", rtype::A))
+    );
 }
 
 #[test]
@@ -256,7 +258,7 @@ fn enum_gets_qu_on_first_send() {
     let past = Instant::now() - Duration::from_millis(1);
     app.scheduler
         .continuous_mut()
-        .get_mut(&(ENUM_SERVICE.to_string().to_lowercase(), 12))
+        .get_mut(&(ENUM_SERVICE.to_string().to_lowercase(), rtype::PTR))
         .expect("enum interest seeded")
         .next_due = past;
     app.poll_continuous();
@@ -270,7 +272,7 @@ fn continuous_backoff_is_1s_then_doubling() {
     app.scheduler
         .known_types_mut()
         .insert("_http._tcp.local".to_string());
-    let key = ("_http._tcp.local".to_string(), 12);
+    let key = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         key.clone(),
         ContinuousQuery {
@@ -339,12 +341,12 @@ fn requery_ignores_expired_rows() {
     ingest(&mut app, &srv_record(120));
     // Age the PTR past 100% TTL: no live row remains for the key.
     for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
-        if rec.rtype == 12 {
+        if rec.rtype == rtype::PTR {
             rec.received_at = Instant::now() - Duration::from_secs(130);
         }
     }
     app.requery_expiring();
-    let key = ("_http._tcp.local".to_string(), 12);
+    let key = ("_http._tcp.local".to_string(), rtype::PTR);
     assert!(
         !app.scheduler.requeries().contains_key(&key),
         "expired rows must not schedule refresh queries"
@@ -356,7 +358,7 @@ fn stale_row_gets_four_refreshes_then_stops() {
     let mut app = app_with_stale_enum_row();
     for _ in 0..12 {
         app.requery_expiring();
-        make_refresh_due(&mut app, "_services._dns-sd._udp.local", 12);
+        make_refresh_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
     }
     assert_eq!(
         app.diagnostics.q_sent_refresh, 4,
@@ -368,7 +370,7 @@ fn stale_row_gets_four_refreshes_then_stops() {
 fn refresh_step_follows_the_triggering_row_ttl() {
     let mut app = app_with_stale_enum_row();
     app.requery_expiring();
-    let key = ("_services._dns-sd._udp.local".to_string(), 12);
+    let key = ("_services._dns-sd._udp.local".to_string(), rtype::PTR);
     let (due, count) = app.scheduler.requeries_mut()[&key];
     assert_eq!(count, 1);
     // 5% of the stale row's 4500s TTL, not of the sibling's 60s.
@@ -383,7 +385,7 @@ fn new_answer_rearms_a_spent_row() {
     let mut app = app_with_stale_enum_row();
     for _ in 0..6 {
         app.requery_expiring();
-        make_refresh_due(&mut app, "_services._dns-sd._udp.local", 12);
+        make_refresh_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
     }
     assert_eq!(app.diagnostics.q_sent_refresh, 4);
     // The responder re-announces late, then that row ages into its
@@ -408,7 +410,7 @@ fn shared_address_row_counts_one_attempt_per_query() {
         &mut app,
         &raw_record(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Other._http._tcp.local.",
             120,
@@ -416,14 +418,14 @@ fn shared_address_row_counts_one_attempt_per_query() {
     );
     let mut srv = raw_record(
         "Other._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 81 test.local.",
         120,
     );
     srv.flush_bit = true;
     ingest(&mut app, &srv);
-    let mut addr = raw_record("test.local.", 1, "A", "192.168.1.2", 120);
+    let mut addr = raw_record("test.local.", rtype::A, "A", "192.168.1.2", 120);
     addr.flush_bit = true;
     ingest(&mut app, &addr);
     // One host backs both services: the A row is held once (#460).
@@ -433,7 +435,7 @@ fn shared_address_row_counts_one_attempt_per_query() {
     ingest(&mut app, &aged);
     for _ in 0..8 {
         app.requery_expiring();
-        make_refresh_due(&mut app, "test.local", 1);
+        make_refresh_due(&mut app, "test.local", rtype::A);
     }
     assert_eq!(app.diagnostics.q_sent_refresh, 4);
 }
@@ -465,7 +467,7 @@ fn late_sibling_gets_its_own_four_attempts() {
     let key = "_services._dns-sd._udp.local";
     for _ in 0..3 {
         app.requery_expiring();
-        make_refresh_due(&mut app, key, 12);
+        make_refresh_due(&mut app, key, rtype::PTR);
     }
     assert_eq!(app.diagnostics.q_sent_refresh, 3);
     // The sibling enters its window just before the first row's
@@ -474,7 +476,7 @@ fn late_sibling_gets_its_own_four_attempts() {
         .insert(&enum_row("_http._tcp.local.", 100, "192.168.1.3:5353", 80));
     for _ in 0..8 {
         app.requery_expiring();
-        make_refresh_due(&mut app, key, 12);
+        make_refresh_due(&mut app, key, rtype::PTR);
     }
     assert_eq!(app.diagnostics.q_sent_refresh, 7);
 }
@@ -484,10 +486,10 @@ fn spent_rows_are_not_projected_as_due() {
     let mut app = app_with_stale_enum_row();
     for _ in 0..6 {
         app.requery_expiring();
-        make_refresh_due(&mut app, "_services._dns-sd._udp.local", 12);
+        make_refresh_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
     }
     assert_eq!(app.diagnostics.q_sent_refresh, 4);
-    let key = ("_services._dns-sd._udp.local".to_string(), 12);
+    let key = ("_services._dns-sd._udp.local".to_string(), rtype::PTR);
     assert!(!app.scheduler.requeries().contains_key(&key));
     // Only the fresh TTL 60 row is left to refresh, at 80% (48s).
     let due = app.next_refresh_due(&key).expect("fresh row projected");
@@ -504,7 +506,7 @@ fn query_provenance_records_transmit_suppress_observe() {
     app.requery_expiring();
     app.flush_outbox();
     // No overheard query: the SRV refresh is transmitted.
-    let srv_key = ("test._http._tcp.local".to_string(), 33);
+    let srv_key = ("test._http._tcp.local".to_string(), rtype::SRV);
     let prov = app
         .scheduler
         .query_history()
@@ -520,7 +522,7 @@ fn query_provenance_records_transmit_suppress_observe() {
     // refresh (§7.3): the KA set is empty on both sides.
     let ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),
@@ -535,7 +537,7 @@ fn query_provenance_records_transmit_suppress_observe() {
     assert!(prov.observed.is_some());
     // Make the refresh due again: the schedule spaces attempts ~5%
     // of TTL apart, so without backdating the second run skips it.
-    make_refresh_due(&mut app, "Test._http._tcp.local", 33);
+    make_refresh_due(&mut app, "Test._http._tcp.local", rtype::SRV);
     app.requery_expiring();
     app.flush_outbox();
     let prov = app
@@ -552,7 +554,7 @@ fn query_provenance_records_transmit_suppress_observe() {
     // An unrelated observed question records observation only.
     let ev = query_event(
         "_printer._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -562,7 +564,7 @@ fn query_provenance_records_transmit_suppress_observe() {
     let prov = app
         .scheduler
         .query_history()
-        .get(&("_printer._tcp.local".to_string(), 12))
+        .get(&("_printer._tcp.local".to_string(), rtype::PTR))
         .expect("observed recorded");
     assert!(prov.observed.is_some());
     assert!(prov.transmitted.is_none());
@@ -576,13 +578,13 @@ fn query_provenance_prunes_dead_interests() {
     // Recent provenance for a live interest survives eviction.
     app.note_query(
         "_http._tcp.local",
-        12,
+        rtype::PTR,
         OwnQuery::Transmitted,
         Instant::now(),
     );
     // Stale provenance with no live schedule is dropped.
     app.scheduler.query_history_mut().insert(
-        ("gone._tcp.local".to_string(), 12),
+        ("gone._tcp.local".to_string(), rtype::PTR),
         InterestQueryState {
             transmitted: Some(Instant::now() - Duration::from_secs(3600)),
             ..Default::default()
@@ -592,18 +594,18 @@ fn query_provenance_prunes_dead_interests() {
     assert!(app
         .scheduler
         .query_history()
-        .contains_key(&("_http._tcp.local".to_string(), 12)));
+        .contains_key(&("_http._tcp.local".to_string(), rtype::PTR)));
     assert!(!app
         .scheduler
         .query_history()
-        .contains_key(&("gone._tcp.local".to_string(), 12)));
+        .contains_key(&("gone._tcp.local".to_string(), rtype::PTR)));
 }
 
 #[test]
 fn interest_view_reports_timer_and_status() {
     let mut app = App::new().unwrap();
     // Unknown interest: no schedule, no answers, no history.
-    let view = app.interest_view(&("_http._tcp.local".to_string(), 12));
+    let view = app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR));
     assert_eq!(view.timer, TimerKind::Expired);
     assert_eq!(view.status, InterestStatus::Abandoned);
     assert_eq!(view.attempt, 0);
@@ -615,7 +617,7 @@ fn interest_view_reports_timer_and_status() {
     // Continuous stream exists after a poll; no refresh due yet.
     app.poll_continuous();
     app.flush_outbox();
-    let view = app.interest_view(&("_http._tcp.local".to_string(), 12));
+    let view = app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR));
     assert_eq!(view.timer, TimerKind::Browse);
     assert!(view.next_due.is_some());
     // Live answers, nothing pending: answered.
@@ -626,7 +628,7 @@ fn interest_view_reports_timer_and_status() {
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.requery_expiring();
     app.flush_outbox();
-    let view = app.interest_view(&("test._http._tcp.local".to_string(), 33));
+    let view = app.interest_view(&("test._http._tcp.local".to_string(), rtype::SRV));
     assert_eq!(view.timer, TimerKind::Refresh);
     assert_eq!(view.status, InterestStatus::Transmitted);
     assert_eq!(view.attempt, 1);
@@ -648,11 +650,11 @@ fn pihole_cycle_expires_after_four_misses_then_rescues() {
     // Four unanswered refreshes: attempts 1-3 stay pending, the
     // fourth expires the schedule.
     for expected in 1u8..=4u8 {
-        make_refresh_due(&mut app, "Test._http._tcp.local", 33);
+        make_refresh_due(&mut app, "Test._http._tcp.local", rtype::SRV);
         app.requery_expiring();
         app.flush_outbox();
         if expected < 4 {
-            let view = app.interest_view(&("test._http._tcp.local".to_string(), 33));
+            let view = app.interest_view(&("test._http._tcp.local".to_string(), rtype::SRV));
             assert_eq!(view.status, InterestStatus::Transmitted);
             assert_eq!(view.attempt, expected);
         }
@@ -661,12 +663,12 @@ fn pihole_cycle_expires_after_four_misses_then_rescues() {
         .scheduler
         .requeries()
         .keys()
-        .any(|(n, t)| n == "Test._http._tcp.local" && *t == 33));
+        .any(|(n, t)| n == "Test._http._tcp.local" && *t == rtype::SRV));
     assert_eq!(app.diagnostics.q_sent_refresh, 4);
     // Row past TTL with no pending refresh: abandoned, while the
     // continuous stream stays live for hourly rediscovery (§5.2).
     age_srv(&mut app, 130);
-    let key = ("test._http._tcp.local".to_string(), 33);
+    let key = ("test._http._tcp.local".to_string(), rtype::SRV);
     let view = app.interest_view(&key);
     assert_eq!(view.timer, TimerKind::Browse);
     assert_eq!(view.status, InterestStatus::Abandoned);
@@ -696,13 +698,19 @@ fn provenance_lookup_folds_ascii_case_only() {
     // the test independent of the editor's accent handling.
     let wire_case = "\u{00C9}tag\u{00E9}._HTTP._tcp.local";
     app.scheduler.requeries_mut().insert(
-        (wire_case.to_string(), 12),
+        (wire_case.to_string(), rtype::PTR),
         (Instant::now() + Duration::from_secs(60), 2),
     );
-    let view = app.interest_view(&("\u{00C9}tag\u{00E9}._http._tcp.local".to_string(), 12));
+    let view = app.interest_view(&(
+        "\u{00C9}tag\u{00E9}._http._tcp.local".to_string(),
+        rtype::PTR,
+    ));
     assert_eq!(view.timer, TimerKind::Refresh);
     assert_eq!(view.attempt, 2);
-    let other = app.interest_view(&("\u{00E9}tag\u{00E9}._http._tcp.local".to_string(), 12));
+    let other = app.interest_view(&(
+        "\u{00E9}tag\u{00E9}._http._tcp.local".to_string(),
+        rtype::PTR,
+    ));
     assert_ne!(other.timer, TimerKind::Refresh, "a different name");
 }
 
@@ -714,7 +722,7 @@ fn projected_refresh_beats_backed_off_browse() {
     app.poll_continuous();
     // Back the continuous stream off to hourly: the projected
     // refresh at receipt + 80% TTL must own DUE instead.
-    let key = ("test._http._tcp.local".to_string(), 33);
+    let key = ("test._http._tcp.local".to_string(), rtype::SRV);
     app.scheduler
         .continuous_mut()
         .get_mut(&key)
@@ -737,7 +745,7 @@ fn passive_browser_projects_no_refresh() {
     ingest(&mut app, &srv_record(120));
     // Live answers, but a passive browser transmits nothing: no
     // schedule, no projection, no false refresh countdown.
-    let view = app.interest_view(&("test._http._tcp.local".to_string(), 33));
+    let view = app.interest_view(&("test._http._tcp.local".to_string(), rtype::SRV));
     assert_eq!(view.timer, TimerKind::Expired);
     assert_eq!(view.status, InterestStatus::Answered);
     assert!(view.next_due.is_none());
@@ -750,12 +758,12 @@ fn requery_postpones_continuous_for_same_key() {
     ingest(&mut app, &srv_record(120));
     // Age PTR into the 80-100% window so a refresh is due.
     for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
-        if rec.rtype == 12 {
+        if rec.rtype == rtype::PTR {
             rec.received_at = Instant::now() - Duration::from_secs(100);
         }
     }
     // Continuous stream is due right now.
-    let ckey = ("_http._tcp.local".to_string(), 12);
+    let ckey = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         ckey.clone(),
         ContinuousQuery {
@@ -780,7 +788,7 @@ fn duplicate_qm_with_subset_ka_suppresses_continuous() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    let ckey = ("_http._tcp.local".to_string(), 12);
+    let ckey = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         ckey.clone(),
         ContinuousQuery {
@@ -792,7 +800,7 @@ fn duplicate_qm_with_subset_ka_suppresses_continuous() {
     // Remote asks the same QM question with a KA subset (empty ⊆ ours).
     let ev = query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -812,7 +820,7 @@ fn duplicate_qm_with_subset_ka_suppresses_continuous() {
     assert!(!app
         .scheduler
         .overheard()
-        .contains_key(&("_http._tcp.local".to_string(), 12)));
+        .contains_key(&("_http._tcp.local".to_string(), rtype::PTR)));
 }
 
 #[test]
@@ -820,7 +828,7 @@ fn duplicate_qm_with_extra_ka_does_not_suppress() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    let ckey = ("_http._tcp.local".to_string(), 12);
+    let ckey = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         ckey.clone(),
         ContinuousQuery {
@@ -832,7 +840,7 @@ fn duplicate_qm_with_extra_ka_does_not_suppress() {
     // Remote KA holds a target we don't know — must not suppress.
     let ev = query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         vec![ka_record("_http._tcp.local.", "Other._http._tcp.local.")],
@@ -851,7 +859,7 @@ fn duplicate_qm_with_extra_ka_does_not_suppress() {
     assert!(app
         .scheduler
         .overheard()
-        .contains_key(&("_http._tcp.local".to_string(), 12)));
+        .contains_key(&("_http._tcp.local".to_string(), rtype::PTR)));
 }
 
 #[test]
@@ -859,7 +867,7 @@ fn qu_and_local_source_never_suppress() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    let ckey = ("_http._tcp.local".to_string(), 12);
+    let ckey = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         ckey.clone(),
         ContinuousQuery {
@@ -871,7 +879,7 @@ fn qu_and_local_source_never_suppress() {
     // QU bit set: not a QM question.
     let ev = query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         true,
         Vec::new(),
@@ -882,7 +890,14 @@ fn qu_and_local_source_never_suppress() {
     // Loopback from ourselves: ignored even with subset KA.
     let local: std::net::SocketAddr = test_source();
     app.local_ips.insert(local.ip());
-    let ev = query_event("_http._tcp.local.", 12, "PTR", false, Vec::new(), local);
+    let ev = query_event(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        false,
+        Vec::new(),
+        local,
+    );
     app.ingest_event(&ev);
     assert!(app.scheduler.overheard().is_empty());
 }
@@ -898,7 +913,7 @@ fn active_mode_sends_due_queries() {
     let entry = app
         .scheduler
         .continuous()
-        .get(&("_http._tcp.local".to_string(), 12))
+        .get(&("_http._tcp.local".to_string(), rtype::PTR))
         .expect("still scheduled");
     assert!(entry.next_due > Instant::now());
 }
@@ -909,7 +924,7 @@ fn passive_mode_sends_nothing() {
     let due = setup
         .scheduler
         .continuous()
-        .get(&("_http._tcp.local".to_string(), 12))
+        .get(&("_http._tcp.local".to_string(), rtype::PTR))
         .expect("seeded entry")
         .next_due;
     let mut app = setup;
@@ -918,7 +933,7 @@ fn passive_mode_sends_nothing() {
     let entry = app
         .scheduler
         .continuous()
-        .get(&("_http._tcp.local".to_string(), 12))
+        .get(&("_http._tcp.local".to_string(), rtype::PTR))
         .expect("still scheduled");
     assert_eq!(entry.next_due, due);
     assert_eq!(entry.interval, Duration::from_secs(2));
@@ -944,11 +959,16 @@ fn query_interfaces_survive_link_changes_and_exclude_inactive_selection() {
     );
     app.link_stats.v4 = vec![("br0".into(), "192.168.1.2".parse().unwrap())];
     app.link_stats.v6.clear();
-    app.note_query("test.local", 1, OwnQuery::Transmitted, Instant::now());
+    app.note_query(
+        "test.local",
+        rtype::A,
+        OwnQuery::Transmitted,
+        Instant::now(),
+    );
     app.link_stats.v4.clear();
     app.interfaces = None;
     assert_eq!(
-        app.scheduler.query_history_mut()[&Scheduler::provenance_key("test.local", 1)]
+        app.scheduler.query_history_mut()[&Scheduler::provenance_key("test.local", rtype::A)]
             .transmitted_interfaces,
         "br0"
     );
@@ -957,9 +977,9 @@ fn query_interfaces_survive_link_changes_and_exclude_inactive_selection() {
 /// Ingest PTR + SRV + A/AAAA as one response packet (addresses as
 /// additionals), with the given cache-flush bit on the addresses.
 fn ingest_srv_with_addresses(app: &mut App, addr_flush: bool) {
-    let mut a = raw_record("test.local.", 1, "A", "192.168.1.10", 120);
+    let mut a = raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120);
     a.flush_bit = addr_flush;
-    let mut aaaa = raw_record("test.local.", 28, "AAAA", "fe80::1", 120);
+    let mut aaaa = raw_record("test.local.", rtype::AAAA, "AAAA", "fe80::1", 120);
     aaaa.flush_bit = addr_flush;
     let mut ev = event_for(&ptr_record(4500));
     ev.answers.extend([srv_record(120), a, aaaa]);
@@ -980,7 +1000,7 @@ fn refresh_of_a_non_ascii_name_postpones_its_discovery_stream() {
         &mut app,
         &raw_record(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Éclair._http._tcp.local.",
             4500,
@@ -988,14 +1008,14 @@ fn refresh_of_a_non_ascii_name_postpones_its_discovery_stream() {
     );
     let mut srv = raw_record(
         "Éclair._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 e.local.",
         120,
     );
     srv.received_at = old; // 83%: refresh due
     ingest(&mut app, &srv);
-    let stream = Scheduler::continuous_key("Éclair._http._tcp.local", 33);
+    let stream = Scheduler::continuous_key("Éclair._http._tcp.local", rtype::SRV);
     let now = Instant::now();
     app.scheduler.continuous_mut().insert(
         stream.clone(),
@@ -1007,7 +1027,10 @@ fn refresh_of_a_non_ascii_name_postpones_its_discovery_stream() {
     );
     app.requery_expiring();
     assert!(
-        app.scheduler.refresh_rows().keys().any(|r| r.1 == 33),
+        app.scheduler
+            .refresh_rows()
+            .keys()
+            .any(|r| r.1 == rtype::SRV),
         "the SRV refresh was sent"
     );
     assert!(
@@ -1028,13 +1051,19 @@ fn known_ptrs_cover_the_type_once_per_link_and_its_pending_instances() {
     // Another type's service, and a pending _http instance (no SRV yet).
     ingest(
         &mut app,
-        &raw_record("_ssh._tcp.local.", 12, "PTR", "Shell._ssh._tcp.local.", 120),
+        &raw_record(
+            "_ssh._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Shell._ssh._tcp.local.",
+            120,
+        ),
     );
     ingest(
         &mut app,
         &raw_record(
             "Shell._ssh._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 22 shell.local.",
             120,
@@ -1044,7 +1073,7 @@ fn known_ptrs_cover_the_type_once_per_link_and_its_pending_instances() {
         &mut app,
         &raw_record(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Later._http._tcp.local.",
             120,
@@ -1055,7 +1084,7 @@ fn known_ptrs_cover_the_type_once_per_link_and_its_pending_instances() {
         &mut app,
         &raw_record(
             "_ipp._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Printer._ipp._tcp.local.",
             120,
@@ -1088,7 +1117,7 @@ fn enumeration_answers_past_half_their_ttl_are_no_known_answers() {
     let mut app = App::new().unwrap();
     let mut rec = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_http._tcp.local.",
         120,
@@ -1106,11 +1135,11 @@ fn goodbyes_and_unrefreshable_types_get_no_refresh() {
     let mut app = test_service_app();
     // Inside the 80% window (9 of 10 s), but HINFO is not refreshed,
     // and a goodbye (TTL 0) is never refreshed.
-    let mut hinfo = raw_record("Test._http._tcp.local.", 13, "HINFO", "x y", 10);
+    let mut hinfo = raw_record("Test._http._tcp.local.", rtype::HINFO, "HINFO", "x y", 10);
     hinfo.received_at = old;
     let goodbye = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_x._tcp.local.",
         0,
@@ -1118,14 +1147,18 @@ fn goodbyes_and_unrefreshable_types_get_no_refresh() {
     app.records.insert(&hinfo);
     app.records.insert(&goodbye.clone());
     app.update_refreshes(true);
-    assert!(!app.scheduler.refresh_rows().keys().any(|r| r.1 == 13));
+    assert!(!app
+        .scheduler
+        .refresh_rows()
+        .keys()
+        .any(|r| r.1 == rtype::HINFO));
     assert!(!app
         .scheduler
         .refresh_rows()
         .keys()
         .any(|r| r.0 == "_services._dns-sd._udp.local"));
     // A goodbye promises no refresh either.
-    let key = Scheduler::provenance_key("_services._dns-sd._udp.local", 12);
+    let key = Scheduler::provenance_key("_services._dns-sd._udp.local", rtype::PTR);
     *app.records
         .ptrs_of_type_mut("_services._dns-sd._udp.local.") = vec![goodbye];
     assert_eq!(app.next_refresh_due(&key), None);
@@ -1136,7 +1169,7 @@ fn pending_instance_answers_are_live_answers() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     assert!(app.services.is_empty() && !app.pending_instances.is_empty());
-    assert!(app.has_live_answer(&Scheduler::provenance_key("_http._tcp.local.", 12)));
+    assert!(app.has_live_answer(&Scheduler::provenance_key("_http._tcp.local.", rtype::PTR)));
 }
 
 #[test]
@@ -1177,15 +1210,17 @@ fn a_service_without_a_hostname_asks_for_no_addresses() {
         last_event: None,
     });
     let desired = app.desired_continuous();
-    assert!(desired.contains_key(&("lonely._http._tcp.local".to_string(), 33)));
-    assert!(!desired.keys().any(|(_, t)| *t == 1 || *t == 28));
+    assert!(desired.contains_key(&("lonely._http._tcp.local".to_string(), rtype::SRV)));
+    assert!(!desired
+        .keys()
+        .any(|(_, t)| *t == rtype::A || *t == rtype::AAAA));
 }
 
 #[test]
 fn due_non_ptr_interest_goes_out_without_known_answers() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120)); // pending: SRV/TXT wanted
-    let srv = ("test._http._tcp.local".to_string(), 33);
+    let srv = ("test._http._tcp.local".to_string(), rtype::SRV);
     app.poll_continuous(); // creates the streams
     app.flush_outbox();
     app.scheduler
@@ -1209,7 +1244,7 @@ fn due_non_ptr_interest_goes_out_without_known_answers() {
     );
     let state = app
         .scheduler
-        .history(&Scheduler::provenance_key(&srv.0, 33));
+        .history(&Scheduler::provenance_key(&srv.0, rtype::SRV));
     assert!(state.is_some_and(|s| s.transmitted.is_some()));
 }
 
@@ -1221,7 +1256,7 @@ fn queries_the_listener_never_got_are_not_recorded_as_sent() {
     app.send_queries();
     let state = app
         .scheduler
-        .history(&Scheduler::provenance_key("_http._tcp.local", 12));
+        .history(&Scheduler::provenance_key("_http._tcp.local", rtype::PTR));
     assert!(state.is_none_or(|s| s.transmitted.is_none()));
     assert!(app.running, "a closed listener is logged, not fatal");
 
@@ -1240,7 +1275,7 @@ fn queries_the_listener_never_got_are_not_recorded_as_sent() {
     );
     let state = app.scheduler.history(&Scheduler::provenance_key(
         "_services._dns-sd._udp.local",
-        12,
+        rtype::PTR,
     ));
     assert!(state.is_none_or(|s| s.transmitted.is_none()));
 }
@@ -1250,7 +1285,7 @@ fn enumeration_types_are_browsed_even_after_the_type_cache_was_pruned() {
     let mut app = App::new().unwrap();
     let rec = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_ipp._tcp.local.",
         4500,
@@ -1262,7 +1297,7 @@ fn enumeration_types_are_browsed_even_after_the_type_cache_was_pruned() {
     assert!(app
         .scheduler
         .continuous()
-        .contains_key(&("_ipp._tcp.local".to_string(), 12)));
+        .contains_key(&("_ipp._tcp.local".to_string(), rtype::PTR)));
 }
 
 #[test]

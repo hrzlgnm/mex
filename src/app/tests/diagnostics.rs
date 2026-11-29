@@ -25,7 +25,7 @@ fn diagnostics_hosts_exclude_enumeration_group() {
 #[test]
 fn diagnostics_queriers_exclude_self() {
     let mut app = two_group_app();
-    app.route_own_question("_http._tcp.local.", 12, false);
+    app.route_own_question("_http._tcp.local.", rtype::PTR, false);
     let row = app
         .diagnostics_rows()
         .into_iter()
@@ -44,7 +44,7 @@ fn diagnostics_questions_count_one_shot_queriers() {
     let stub: std::net::SocketAddr = "192.168.1.9:45678".parse().unwrap();
     app.ingest_event(&query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         vec![],
@@ -77,7 +77,7 @@ fn packet_diagnostics_count_by_type_and_iface() {
     };
     app.note_packet_diagnostics(&ev);
     assert_eq!(app.diagnostics.records_total, 1);
-    assert_eq!(app.diagnostics.records_by_type.get(&12), Some(&1));
+    assert_eq!(app.diagnostics.records_by_type.get(&rtype::PTR), Some(&1));
     assert_eq!(app.diagnostics.flush_seen, 1);
     assert_eq!(app.diagnostics.bytes_total, 100);
     assert_eq!(app.diagnostics.iface_rx.get("br0"), Some(&1));
@@ -110,7 +110,7 @@ fn packet_diagnostics_counts_goodbyes_and_qu() {
             name: "_http._tcp.local.".to_string(),
             owner_labels: vec![b"_http".to_vec(), b"_tcp".to_vec(), b"local".to_vec()],
             ptr_target_labels: None,
-            rtype: 12,
+            rtype: rtype::PTR,
             rtype_str: "PTR".to_string(),
             flush_bit: false,
             qu: true,
@@ -261,7 +261,7 @@ fn diagnostics_suppression_counter() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    let ckey = ("_http._tcp.local".to_string(), 12);
+    let ckey = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         ckey.clone(),
         ContinuousQuery {
@@ -272,7 +272,7 @@ fn diagnostics_suppression_counter() {
     );
     let ev = query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -344,7 +344,7 @@ fn diagnostics_has_no_flickering_overheard_rows() {
     // 60s), not in a feed of 2s-lifetime entries.
     let ev = query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -452,7 +452,14 @@ fn diagnostics_describe_received_traffic() {
     response.raw_bytes = vec![0; 300];
     ingest_packet(&mut app, response);
     // One QM question from the same responder.
-    let mut ask = query_event("_http._tcp.local.", 12, "PTR", false, vec![], test_source());
+    let mut ask = query_event(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        false,
+        vec![],
+        test_source(),
+    );
     ask.questions[0].iface = "eth0".to_string();
     ingest_packet(&mut app, ask);
 
@@ -490,7 +497,7 @@ fn diagnostics_summarize_discovery_and_refresh_schedules() {
         ("_d._tcp.local", 7200, false),
     ] {
         app.scheduler.continuous_mut().insert(
-            (name.to_string(), 12),
+            (name.to_string(), rtype::PTR),
             ContinuousQuery {
                 next_due: if overdue {
                     now - Duration::from_secs(1)
@@ -517,7 +524,7 @@ fn diagnostics_summarize_discovery_and_refresh_schedules() {
         };
         app.scheduler
             .requeries_mut()
-            .insert((name.to_string(), 1), (due, misses));
+            .insert((name.to_string(), rtype::A), (due, misses));
     }
     assert_eq!(
         diagnostics_value(&app, "requeries"),

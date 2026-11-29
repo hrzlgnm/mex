@@ -1,6 +1,7 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
+use crate::browse::rtype;
 use denials::AddressDenials;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
@@ -228,7 +229,7 @@ impl DetailCursorKey {
 /// Whether two rdata strings of type `rtype` are the same row's: a PTR
 /// target is a name and folds ASCII case, any other rdata is exact.
 fn same_rdata(rtype: u16, a: &str, b: &str) -> bool {
-    if rtype == 12 {
+    if rtype == rtype::PTR {
         a.eq_ignore_ascii_case(b)
     } else {
         a == b
@@ -490,7 +491,7 @@ pub const UNATTRIBUTED_GROUP_NAME: &str = "(unattributed)";
 /// by definition, SRV and TXT (DNS-SD) or A/AAAA (one host's addresses),
 /// which some responders send without the bit (#438). PTR stays shared.
 fn is_unique_answer(rec: &browse::RawRecord) -> bool {
-    rec.flush_bit || matches!(rec.rtype, 1 | 16 | 28 | 33)
+    rec.flush_bit || matches!(rec.rtype, rtype::A | rtype::TXT | rtype::AAAA | rtype::SRV)
 }
 
 /// The enumeration name (case-insensitive, trailing dot ignored).
@@ -1706,9 +1707,9 @@ impl App {
         // `_HTTP` and `_http` share one set entry (RFC 6763 §7) and the
         // retains below stay O(1) `contains` lookups.
         let mut live: HashSet<(String, u16)> = HashSet::new();
-        live.insert((ENUM_SERVICE.to_string(), 12));
+        live.insert((ENUM_SERVICE.to_string(), rtype::PTR));
         for entry in &self.enum_entries {
-            live.insert((entry.name.to_ascii_lowercase(), 12));
+            live.insert((entry.name.to_ascii_lowercase(), rtype::PTR));
             // The row's PTRs are the cache's, filed under the
             // enumeration name (#462): their interests count like the
             // copies' did.
@@ -1720,15 +1721,15 @@ impl App {
             }
         }
         for svc in &self.services {
-            live.insert((svc.service_type.to_ascii_lowercase(), 12));
+            live.insert((svc.service_type.to_ascii_lowercase(), rtype::PTR));
             let full =
                 crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
-            live.insert((full.clone(), 33));
-            live.insert((full, 16));
+            live.insert((full.clone(), rtype::SRV));
+            live.insert((full, rtype::TXT));
             for host in &self.service_live_host_names(svc) {
                 let host = host.to_ascii_lowercase();
-                live.insert((host.clone(), 1));
-                live.insert((host, 28));
+                live.insert((host.clone(), rtype::A));
+                live.insert((host, rtype::AAAA));
             }
             // The service's PTR and subtype PTR rows are the cache's
             // (#462); the instance's SRV, TXT and NSEC rows are too
@@ -1781,11 +1782,11 @@ impl App {
             }
         }
         for p in &self.pending_instances {
-            live.insert((p.service_type.to_ascii_lowercase(), 12));
+            live.insert((p.service_type.to_ascii_lowercase(), rtype::PTR));
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
-            live.insert((full.clone(), 33));
-            live.insert((full, 16));
+            live.insert((full.clone(), rtype::SRV));
+            live.insert((full, rtype::TXT));
         }
         self.scheduler.evict(live);
         // Drop TXT expansion state for answers that no longer exist.
@@ -1798,7 +1799,7 @@ impl App {
                 .records
                 .instance_rows(&service_key(&svc.instance, &svc.service_type))
             {
-                if rec.rtype == 16 {
+                if rec.rtype == rtype::TXT {
                     live_txt.insert(Self::txt_key(rec));
                 }
             }

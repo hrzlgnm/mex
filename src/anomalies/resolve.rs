@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 pub(super) const ADDRESS_RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -53,7 +54,7 @@ pub(super) fn check_unresolved_srv_target(
     for srv in svc
         .answers
         .iter()
-        .filter(|rec| rec.rtype == 33 && is_live(rec, evidence.now))
+        .filter(|rec| rec.rtype == rtype::SRV && is_live(rec, evidence.now))
     {
         if let Some(host) = srv.rdata.split_whitespace().last() {
             if host != "." && targets.insert(host.trim_end_matches('.').to_ascii_lowercase()) {
@@ -75,7 +76,7 @@ pub(super) fn check_unresolved_target(
         return;
     }
     let Some(srv) = svc.answers.iter().find(|rec| {
-        rec.rtype == 33
+        rec.rtype == rtype::SRV
             && is_live(rec, evidence.now)
             && rec
                 .rdata
@@ -89,7 +90,7 @@ pub(super) fn check_unresolved_target(
     // Resolved if the host has a live address in a family this service
     // doesn't deny: a sibling's AAAA says nothing about an IPv4-only one.
     let denied = denied_for_host(&svc.denied_address_types, host);
-    let resolved = [1, 28].into_iter().any(|rtype| {
+    let resolved = [rtype::A, rtype::AAAA].into_iter().any(|rtype| {
         !denied.contains(&rtype) && evidence.host_has_addr.contains(&(host_key.clone(), rtype))
     });
     if resolved || evidence.pending_hosts.contains(&host_key) {
@@ -143,7 +144,7 @@ pub(super) fn check_unresolved_path(
     out: &mut Vec<Anomaly>,
 ) {
     // Both families denied by the service itself: nothing to look up.
-    if denied.contains(&1) && denied.contains(&28) {
+    if denied.contains(&rtype::A) && denied.contains(&rtype::AAAA) {
         return;
     }
     let host_key = host.to_ascii_lowercase();
@@ -162,7 +163,7 @@ pub(super) fn check_unresolved_path(
                 on_path(rec) && rec.name.trim_end_matches('.').eq_ignore_ascii_case(host)
             })
     };
-    let outcomes: Vec<_> = [1, 28]
+    let outcomes: Vec<_> = [rtype::A, rtype::AAAA]
         .into_iter()
         .map(|rtype| {
             if denied.contains(&rtype) {
@@ -185,7 +186,7 @@ pub(super) fn check_unresolved_path(
                 event.answers.iter().find(|record| {
                     event.rcode == Some(0)
                         && on_path(record)
-                        && record.rtype == 47
+                        && record.rtype == rtype::NSEC
                         && record.name.trim_end_matches('.').eq_ignore_ascii_case(host)
                         && matches!(
                             record.section,
@@ -305,7 +306,7 @@ pub(super) fn check_unresolved_path(
         },
         service: service_id.to_string(),
         record_name,
-        rtype: Some(33),
+        rtype: Some(rtype::SRV),
         rtype_str: Some("SRV".to_string()),
         rdata,
         source,
