@@ -180,19 +180,20 @@ them on.
   query sections responders ignore), `scope`
   (finding display scopes). Tests live in `src/anomalies/tests/`, one file
   per topic.
-  Host-owned records (A/AAAA, host NSEC, HINFO, …) are rate-checked once
-  per host from the snapshot's `host_rows` (the cache's host store, #478),
-  not through each service's answers: a claimed host's findings go on its
-  host header (`App::host_headers`: an alternate SRV target with no header
-  of its own goes on a service's that names it, the first by name) and sit
-  under the matching row in every sibling service's Answers pane; a host
-  no service claims files them under `unattributed`. Every other check
-  still reads host rows through the services, except reverse-mapping rows
-  (#480): a reverse name is no host of its own but stands for the host it
-  resolves to (`App::reverse_owners`, all names in one pass: a live PTR's
-  target, one a service claims before one none does, then the newest; else
-  the host whose live A/AAAA holds the address it encodes; else
-  `unattributed`), and all its checks run once, from that view.
+  Host-owned records (A/AAAA, host NSEC, HINFO, …) are checked once per
+  host from the snapshot's `host_rows` (the cache's host store): the rate
+  check (#478) and every per-record check and TTL-stability check (#490),
+  not through each service's answers. Services check only their own
+  records (PTR, SRV, TXT, instance NSEC). A claimed host's findings go on
+  its host header (`App::host_headers`: an alternate SRV target with no
+  header of its own goes on a service's that names it, the first by name)
+  and sit under the matching row in every sibling service's Answers pane;
+  a host no service claims files them under `unattributed`. A
+  reverse-mapping name (#480) is no host of its own but stands for the
+  host it resolves to (`App::reverse_owners`, all names in one pass: a
+  live PTR's target, one a service claims before one none does, then the
+  newest; else the host whose live A/AAAA holds the address it encodes;
+  else `unattributed`), and its checks run once, from its own view.
   The rate check reads every row still shown (#481): live rows, and
   goodbye or expired rows until their entry goes (TTL + 120 s), since it
   judges packets already seen; a gone row carries its rate findings in

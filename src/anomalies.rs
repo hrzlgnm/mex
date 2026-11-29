@@ -593,12 +593,12 @@ pub fn analyze_observations(
     // Likewise responders that answer what the query already listed (#443).
     multicasts.check_known_answers(&hosts, &mut out);
 
-    // Host-owned records are rate-checked once per host, from the host
-    // store (#478): a host with several services isn't reported once per
-    // service, and a host with none is still checked. Findings go on
-    // the host header when a service claims the host, else under
-    // `unattributed`. The services' views hold the same rows by
-    // reference, so they skip them for the rate check only.
+    // Host-owned records are checked once per host, from the host store
+    // (rate #478, every other per-record check #490): a host with several
+    // services isn't reported once per service, and a host with none is
+    // still checked. Findings name the host when a service claims it
+    // (the app files them on its header, #489), else `unattributed`.
+    // The services' views hold the same rows by reference and skip them.
     //
     // The rate check judges packets already seen, so it covers every row
     // still shown (#481): live rows, and goodbye or expired rows until
@@ -613,24 +613,13 @@ pub fn analyze_observations(
         for &rec in &view.records {
             host_store_rows.insert(std::ptr::from_ref(rec));
             multicasts.check(owner, rec, &mut out);
-            // Reverse-mapping rows (#480) get their per-record checks here
-            // too, once, owned by the host they resolve to; the services
-            // that show them skip them below.
-            if is_reverse_ptr(&rec.name) && is_live(rec, now) {
+            if is_live(rec, now) {
                 check_record(owner, rec, &mut out);
             }
         }
-        // A reverse name's view holds only its own rows: their TTL bases
-        // are judged here, once, like their per-record checks.
-        let reverse: Vec<&RawRecord> = view
-            .records
-            .iter()
-            .copied()
-            .filter(|r| is_reverse_ptr(&r.name))
-            .collect();
-        if !reverse.is_empty() {
-            check_ttl_stable(&reverse, owner, now, &mut out);
-        }
+        // A view holds one host's (or one reverse name's) rows: their TTL
+        // bases are judged here, once, like their per-record checks.
+        check_ttl_stable(&view.records, owner, now, &mut out);
     }
 
     for svc in &snap.services {
@@ -640,23 +629,23 @@ pub fn analyze_observations(
         // live SRV proves the service still claims the host.
         check_type_format(svc, &service_id, &mut out);
         check_subtypes(svc, &service_id, &mut out);
-        for rec in svc.answers {
-            // Host-store rows were checked once per host above; a
-            // reverse-mapping row was too, from its own view.
-            if !host_store_rows.contains(&std::ptr::from_ref(*rec)) && !is_reverse_ptr(&rec.name) {
-                multicasts.check(&service_id, rec, &mut out);
-            }
-            if !is_live(rec, now) || is_reverse_ptr(&rec.name) {
-                continue;
-            }
-            check_record(&service_id, rec, &mut out);
-        }
+        // The service's own records only: host-store rows were checked
+        // once per host above, and a reverse-mapping row from its own view
+        // (it reaches a service otherwise only through a malformed SRV).
         let own_rows: Vec<&RawRecord> = svc
             .answers
             .iter()
             .copied()
-            .filter(|r| !is_reverse_ptr(&r.name))
+            .filter(|r| {
+                !host_store_rows.contains(&std::ptr::from_ref(*r)) && !is_reverse_ptr(&r.name)
+            })
             .collect();
+        for &rec in &own_rows {
+            multicasts.check(&service_id, rec, &mut out);
+            if is_live(rec, now) {
+                check_record(&service_id, rec, &mut out);
+            }
+        }
         check_ttl_stable(&own_rows, &service_id, now, &mut out);
     }
 
