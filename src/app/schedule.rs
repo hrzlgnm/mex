@@ -185,6 +185,10 @@ impl Scheduler {
     /// record arrived. mDNS responses carry no question section
     /// (RFC 6762 §6), so timing is all there is. Provenance keeps only the
     /// latest timestamp per interest, which is why this runs at ingest.
+    /// Questions asked at the same instant (one packet asking a name's A
+    /// and AAAA) tie: the one of the record's own type wins, then the
+    /// lowest type code, then ours over an overheard one, so the choice
+    /// never depends on map order.
     pub(super) fn response_trigger(&self, rec: &browse::RawRecord) -> Option<browse::QueryTrigger> {
         let name = Self::provenance_key(&rec.name, rec.rtype).0;
         self.query_history
@@ -201,7 +205,9 @@ impl Scheduler {
             .filter(|(at, _, _)| {
                 *at <= rec.received_at && rec.received_at.duration_since(*at) <= TRIGGER_WINDOW
             })
-            .max_by_key(|(at, _, _)| *at)
+            .max_by_key(|(at, own, rtype)| {
+                (*at, *rtype == rec.rtype, std::cmp::Reverse(*rtype), *own)
+            })
             .map(|(_, own, rtype)| browse::QueryTrigger {
                 question: format!(
                     "{}. {}",
