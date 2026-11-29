@@ -40,6 +40,7 @@ fn enumeration_ttl_mismatch_names_type_and_source() {
         questions: Vec::new(),
         sightings: Vec::new(),
         host_rows: Vec::new(),
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -172,6 +173,7 @@ fn analyze_reverse(row: &RawRecord) -> Vec<Anomaly> {
             records: rows.clone(),
             claimed: true,
         }],
+        claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };

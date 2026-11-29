@@ -353,7 +353,11 @@ fn rate_findings_stay_off_unless_asked_for() {
 }
 
 /// An SRV of `instance` naming `target`.
-fn srv_to(instance: &'static str, target: &'static str, ttl: u32) -> ResourceRecord<'static> {
+pub(super) fn srv_to(
+    instance: &'static str,
+    target: &'static str,
+    ttl: u32,
+) -> ResourceRecord<'static> {
     unique(ResourceRecord::new(
         Name::new_unchecked(instance),
         CLASS::IN,
@@ -369,7 +373,7 @@ fn srv_to(instance: &'static str, target: &'static str, ttl: u32) -> ResourceRec
 
 /// Rate findings shown in `instance`'s Answers pane: under a row
 /// (`Some(type)`) or in a block (`None`).
-fn pane_rate_findings(app: &mut App, instance: &str) -> Vec<Option<u16>> {
+pub(super) fn pane_rate_findings(app: &mut App, instance: &str) -> Vec<Option<u16>> {
     select_instance(app, instance);
     let target = app.display_detail().unwrap();
     let rows = app.detail_ordered_answers(&target);

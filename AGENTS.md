@@ -197,6 +197,14 @@ them on.
   goodbye or expired rows until their entry goes (TTL + 120 s), since it
   judges packets already seen; a gone row carries its rate findings in
   the Answers pane. Every other check reads live rows only.
+  Every host-owned finding (rate, burst, known-answer, conflict, sighting,
+  question) names a header and a host (#489): the analyzer owns it by the
+  host itself; `App::anomalies` then moves it to the host's header
+  (`App::host_headers`; `unattributed` for a claimed host with no
+  header) and keeps the host in `Anomaly::host`. Badges count by header;
+  the Answers pane places by host, so a finding shows only in services
+  that show its host, in that host's `host <name>` block when no row
+  carries it.
 * `src/ui.rs` — ratatui rendering only. It reads focus, selection and
   pane splits through `App::view_state()` (`app::ViewState`, changed only
   by input). The only state draw writes is

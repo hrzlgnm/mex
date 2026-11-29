@@ -204,6 +204,7 @@ pub(super) fn check_query_rate(
             continue;
         };
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::QueryRateLimit,
             severity: Severity::Warning,
             service: q.service.clone(),
@@ -718,6 +719,7 @@ impl<'a> MulticastIndex<'a> {
             };
             let rows = if r.rows == 1 { "record" } else { "records" };
             out.push(Anomaly {
+                host: None,
                 kind: AnomalyKind::MulticastRateLimit,
                 severity: Severity::Warning,
                 service: owner,
@@ -881,6 +883,7 @@ impl<'a> MulticastIndex<'a> {
             let times = if r.copies == 1 { "answer" } else { "answers" };
             let rows = if r.rows == 1 { "record" } else { "records" };
             out.push(Anomaly {
+                host: None,
                 kind: AnomalyKind::KnownAnswerIgnored,
                 severity: Severity::Warning,
                 service: owner,
@@ -1053,6 +1056,7 @@ impl<'a> MulticastIndex<'a> {
             String::new()
         };
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::MulticastRateLimit,
             severity: Severity::Warning,
             service: service.to_string(),

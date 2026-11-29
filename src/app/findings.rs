@@ -194,7 +194,17 @@ impl App {
             }
         }
         let host_addresses = self.host_address_views();
-        let host_rows = self.host_rows_views(&reverse);
+        // The header every claimed host's findings are counted on (#484,
+        // #489), and the hosts some service claims (live SRV targets and
+        // last-known hostnames, headers or not), resolved once for the
+        // snapshot and the remapping below.
+        let headers = self.host_headers();
+        let claimed: HashSet<String> = self
+            .services
+            .iter()
+            .flat_map(|s| self.service_hosts(s))
+            .collect();
+        let host_rows = self.host_rows_views(&reverse, &claimed);
         let book = self.address_book();
         // Responders behind the address records, and every querier in the
         // retained packets (a rate finding names what its repeats answered).
@@ -237,6 +247,7 @@ impl App {
             sightings,
             host_addresses,
             host_rows,
+            claimed_hosts: claimed.clone(),
             device_names,
         };
         let mut found = anomalies::analyze_observations(
@@ -248,6 +259,35 @@ impl App {
         // Opt-in while the check is polished (`--multicast-rate-limit`).
         if !self.multicast_rate_findings {
             found.retain(|a| a.kind != anomalies::AnomalyKind::MulticastRateLimit);
+        }
+        // Every finding a claimed host owns moves to that host's header and
+        // keeps the host it is about (#489): an alternate SRV target has no
+        // header of its own. A service id that happens to equal a host id
+        // (an SRV naming its own instance) stays the service's.
+        let service_ids: HashSet<String> = self
+            .services
+            .iter()
+            .map(|s| anomalies::service_id(&s.instance, &s.service_type))
+            .chain(
+                self.pending_instances
+                    .iter()
+                    .map(|p| anomalies::service_id(&p.instance, &p.service_type)),
+            )
+            .collect();
+        // A claimed host with no header (only a hostless service names it)
+        // files under `unattributed`, keeping its host like any other.
+        for finding in &mut found {
+            if finding.host.is_some() || service_ids.contains(&finding.service) {
+                continue;
+            }
+            let header = match headers.get(&finding.service) {
+                Some(header) => header.clone(),
+                None if claimed.contains(&finding.service) => {
+                    anomalies::UNATTRIBUTED_SERVICE.to_string()
+                }
+                None => continue,
+            };
+            finding.host = Some(std::mem::replace(&mut finding.service, header));
         }
         self.unattributed_findings.set(
             found

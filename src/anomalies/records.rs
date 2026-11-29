@@ -40,6 +40,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // row so that failure is explained instead of silent.
     if rec.invalid_utf8 {
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::NonUtf8,
             severity: Severity::Warning,
             service: service_id.to_string(),
@@ -74,6 +75,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // no longer get, so they name the source like a row does
     // (`address@iface`), one finding per source and link.
     let response_finding = |kind, severity, message, rfc, requirement| Anomaly {
+        host: None,
         kind,
         severity,
         service: service_id.to_string(),
@@ -137,6 +139,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         let (address, other) = crate::browse::nsec_address_types(&rec.rdata);
         if !address.is_empty() && !other {
             out.push(Anomaly {
+                host: None,
                 kind: AnomalyKind::NsecInvertedBitmap,
                 severity: Severity::Info,
                 service: service_id.to_string(),
@@ -171,6 +174,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             "shared record with flush bit set".to_string()
         };
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::SharedFlush,
             severity: Severity::Error,
             service: service_id.to_string(),
@@ -207,6 +211,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             (false, _) => "missing flush bit".to_string(),
         };
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::NoFlush,
             severity: if confirmed {
                 Severity::Warning
@@ -238,6 +243,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         // No TTL verdicts for known answers.
     } else if rec.ttl < TTL_LOW {
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::TtlLow,
             severity: Severity::Warning,
             service: service_id.to_string(),
@@ -258,6 +264,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         });
     } else if rec.ttl > TTL_HIGH {
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::TtlHigh,
             severity: Severity::Warning,
             service: service_id.to_string(),
@@ -305,6 +312,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             format!("PTR base TTL {}s; want 4500s", rec.ttl)
         };
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::TtlMismatch,
             severity: Severity::Info,
             service: service_id.to_string(),
@@ -338,6 +346,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         let payload_len = crate::browse::wire_rdata_len(&rec.wire).unwrap_or(rec.rdata.len());
         if payload_len > TXT_MAX {
             out.push(Anomaly {
+                host: None,
                 kind: AnomalyKind::TxtOversize,
                 severity: Severity::Warning,
                 service: service_id.to_string(),
@@ -415,6 +424,7 @@ pub(super) fn check_srv_target(service_id: &str, rec: &RawRecord, out: &mut Vec<
 
 pub(super) fn srv_anomaly_info(service_id: &str, rec: &RawRecord, message: &str) -> Anomaly {
     Anomaly {
+        host: None,
         kind: AnomalyKind::SrvTarget,
         severity: Severity::Info,
         service: service_id.to_string(),
@@ -433,6 +443,7 @@ pub(super) fn srv_anomaly_info(service_id: &str, rec: &RawRecord, message: &str)
 
 pub(super) fn srv_anomaly(service_id: &str, rec: &RawRecord, message: &str) -> Anomaly {
     Anomaly {
+        host: None,
         kind: AnomalyKind::SrvTarget,
         severity: Severity::Warning,
         service: service_id.to_string(),
@@ -490,6 +501,7 @@ pub(super) fn check_ttl_stable(
                 .find(|r| r.rtype == rtype)
                 .map(|r| r.rtype_str.clone());
             out.push(Anomaly {
+                host: None,
                 kind: AnomalyKind::TtlUnstable,
                 severity: Severity::Warning,
                 service: owner.to_string(),

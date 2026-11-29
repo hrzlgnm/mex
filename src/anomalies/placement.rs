@@ -78,6 +78,7 @@ pub(super) fn check_misplaced_known_answers(
         };
         let noun = if m.queries == 1 { "query" } else { "queries" };
         out.push(Anomaly {
+            host: None,
             kind: AnomalyKind::MisplacedKnownAnswer,
             severity: Severity::Warning,
             service: q.service.clone(),

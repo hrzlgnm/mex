@@ -551,10 +551,11 @@ fn sighting_contexts_stay_apart_and_goodbye_clears_all() {
 }
 
 #[test]
-fn sighting_on_alternate_srv_target_is_owned_by_that_host() {
-    // Two live SRVs for one instance: only one target becomes the
-    // hostname, yet both targets own their findings, and the
-    // service's pane shows both.
+fn sighting_on_alternate_srv_target_goes_on_the_services_header() {
+    // Two live SRVs for one instance: the newer one's target, other.local,
+    // becomes the hostname. The alternate target's (test.local's) finding
+    // is counted on that hostname's header and keeps its own host (#489);
+    // the service's pane shows both hosts' findings.
     let mut app = test_service_app();
     let mut alt = raw_record(
         "Test._http._tcp.local.",
@@ -569,16 +570,25 @@ fn sighting_on_alternate_srv_target_is_owned_by_that_host() {
     for host in ["test.local.", "other.local."] {
         ingest(&mut app, &raw_record(host, 15, "TYPE15", "rdlength=9", 120));
     }
+    assert_eq!(app.services[0].hostname, "other.local.");
     let mut owners: Vec<_> = findings_of(&app, anomalies::AnomalyKind::UnsupportedType)
         .into_iter()
-        .map(|a| (a.record_name.unwrap(), a.service))
+        .map(|a| (a.record_name.unwrap(), a.service, a.host))
         .collect();
     owners.sort();
     assert_eq!(
         owners,
         vec![
-            ("other.local.".to_string(), "other.local".to_string()),
-            ("test.local.".to_string(), "test.local".to_string()),
+            (
+                "other.local.".to_string(),
+                "other.local".to_string(),
+                Some("other.local".to_string())
+            ),
+            (
+                "test.local.".to_string(),
+                "other.local".to_string(),
+                Some("test.local".to_string())
+            ),
         ]
     );
     select_instance(&mut app, "Test");

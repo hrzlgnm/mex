@@ -122,6 +122,7 @@ fn goodbye_sightings_and_enumeration_rows_are_not_checked() {
             questions: Vec::new(),
             sightings: vec![("X._http._tcp.local".to_string(), sighting)],
             host_rows: Vec::new(),
+            claimed_hosts: HashSet::new(),
             host_addresses: Vec::new(),
             device_names: HashMap::new(),
         };

@@ -181,6 +181,7 @@ fn home_brings_back_every_leading_block() {
     // `service` block shows.
     let mut found = app.anomalies();
     found.push(anomalies::Anomaly {
+        host: None,
         kind: anomalies::AnomalyKind::TypeFormat,
         severity: anomalies::Severity::Info,
         service: "Test._http._tcp.local".to_string(),

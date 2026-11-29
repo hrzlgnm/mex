@@ -472,6 +472,7 @@ impl App {
                         severity: a.severity.as_str().to_string(),
                         service: a.service.clone(),
                         also_services: also.iter().map(|s| s.to_string()).collect(),
+                        host: a.host.clone(),
                         record_name: a.record_name.clone(),
                         rtype: a.rtype,
                         rtype_str: a.rtype_str.clone(),
