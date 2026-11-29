@@ -88,7 +88,11 @@ them on.
   PR that changes analyzer output commits the updated snapshots. Only
   MIT/BSD captures, trimmed to UDP 5353; each fixture's source, upstream
   commit, license and trimming command go in `tests/captures/README.md`,
-  the license texts in `tests/captures/licenses/`.
+  the license texts in `tests/captures/licenses/`. No permissive capture
+  carries Apple-style traffic, so `src/app/tests/apple_shaped.rs`
+  synthesizes mDNSResponder's record layout (host NSEC `A AAAA`, several
+  AAAAs, reverse PTRs and NSECs, `_device-info`, instance NSECs) and pins
+  every finding on it.
 * `src/app.rs` — browser state, query scheduling, ingest/expire, selection.
   Our own sent copies (`OwnSend`, #431) are kept apart from received
   packets, no older than a second before the oldest retained one and
