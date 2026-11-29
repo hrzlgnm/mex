@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 /// Query scheduling state (RFC 6762 §5.2, §5.4, §7.1, §7.3).
 ///
@@ -349,7 +350,7 @@ impl Scheduler {
     /// answers are added here before they expire at 100% TTL.
     pub(super) fn evict(&mut self, mut live: HashSet<(String, u16)>) {
         for t in self.enum_known.keys() {
-            live.insert((t.clone(), 12));
+            live.insert((t.clone(), rtype::PTR));
         }
         self.requeries
             .retain(|k, _| live.contains(&(k.0.to_ascii_lowercase(), k.1)));
@@ -379,7 +380,7 @@ impl Scheduler {
             .retain(|_, (ttl, received, _)| received.elapsed().as_secs() as u32 <= *ttl);
         let live_types: HashSet<String> = live
             .iter()
-            .filter(|(_, t)| *t == 12)
+            .filter(|(_, t)| *t == rtype::PTR)
             .map(|(n, _)| n.clone())
             .collect();
         self.known_types.retain(|t| live_types.contains(t));
@@ -480,7 +481,7 @@ impl App {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         let mut push_rec = |rec: &browse::RawRecord, out: &mut Vec<browse::KnownAnswer>| {
-            if rec.rtype != 12 || rec.ttl == 0 {
+            if rec.rtype != rtype::PTR || rec.ttl == 0 {
                 return;
             }
             let remaining = Self::remaining_ttl(rec);
@@ -559,7 +560,7 @@ impl App {
                 return;
             }
             match rec.rtype {
-                12 | 33 | 16 | 1 | 28 => {}
+                rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA => {}
                 _ => return,
             }
             let elapsed = rec.received_at.elapsed().as_secs() as u32;
@@ -991,7 +992,7 @@ impl App {
                 return None;
             }
             match rec.rtype {
-                12 | 33 | 16 | 1 | 28 => {}
+                rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA => {}
                 _ => return None,
             }
             if rec.rtype != key.1
@@ -1155,27 +1156,27 @@ impl App {
             let key = Scheduler::continuous_key(&name, rtype);
             desired.entry(key).or_insert(name);
         };
-        want(ENUM_SERVICE.to_string(), 12);
+        want(ENUM_SERVICE.to_string(), rtype::PTR);
         for t in &self.scheduler.known_types {
-            want(t.clone(), 12);
+            want(t.clone(), rtype::PTR);
         }
         for p in &self.pending_instances {
-            want(p.service_type.clone(), 12);
+            want(p.service_type.clone(), rtype::PTR);
             let full = crate::browse::instance_name(&p.instance, &p.service_type);
-            want(full.clone(), 33);
-            want(full, 16);
+            want(full.clone(), rtype::SRV);
+            want(full, rtype::TXT);
         }
         for svc in &self.services {
-            want(svc.service_type.clone(), 12);
+            want(svc.service_type.clone(), rtype::PTR);
             let full = crate::browse::instance_name(&svc.instance, &svc.service_type);
-            want(full.clone(), 33);
-            want(full, 16);
+            want(full.clone(), rtype::SRV);
+            want(full, rtype::TXT);
             let key = service_key(&svc.instance, &svc.service_type);
             for host in &self.service_live_host_names(svc) {
                 // A denied address type is no interest of this service:
                 // only other services (or other demand) keep asking.
                 let host_key = host.to_ascii_lowercase();
-                for rtype in [1, 28] {
+                for rtype in [rtype::A, rtype::AAAA] {
                     if !self.address_denials.covers(&key, rtype, &host_key) {
                         want(host.to_string(), rtype);
                     }
@@ -1255,7 +1256,7 @@ impl App {
             // (RFC 6762 §5.4 startup batch); everything afterwards is QM.
             // First-transmission (interval still 1s) rather than a single
             // flag so the QU survives the 20-120ms first-query delay.
-            let qu = key.1 == 12
+            let qu = key.1 == rtype::PTR
                 && is_enum_name(&key.0)
                 && self
                     .scheduler

@@ -6,11 +6,18 @@ use super::*;
 #[test]
 fn findings_cite_the_rfc_text_that_covers_them() {
     let answers = vec![
-        rec("host.local.", 6, "SOA", "a b 1 2 3 4 5", 4500, false),
-        rec("host.local.", 255, "ANY", "", 120, false),
+        rec(
+            "host.local.",
+            rtype::SOA,
+            "SOA",
+            "a b 1 2 3 4 5",
+            4500,
+            false,
+        ),
+        rec("host.local.", rtype::ANY, "ANY", "", 120, false),
         rec(
             "My._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 host.local.",
             3,
@@ -18,7 +25,7 @@ fn findings_cite_the_rfc_text_that_covers_them() {
         ),
         rec(
             "My._http._tcp.local.",
-            16,
+            rtype::TXT,
             "TXT",
             &"k=v".repeat(500),
             4500,
@@ -35,30 +42,39 @@ fn findings_cite_the_rfc_text_that_covers_them() {
     };
     // §12 states NS/SOA don't exist in mDNS without a 2119 keyword.
     assert_eq!(
-        cite(AnomalyKind::UnicastStyleResponse, 6),
+        cite(AnomalyKind::UnicastStyleResponse, rtype::SOA),
         ("RFC 6762 §12", "")
     );
     // ANY is a QTYPE, never an RR type; RFC 1035 has no 2119 keyword.
     assert_eq!(
-        cite(AnomalyKind::UnicastStyleResponse, 255),
+        cite(AnomalyKind::UnicastStyleResponse, rtype::ANY),
         ("RFC 1035 §3.2.3", "")
     );
     // §10.2: the host MUST set the flush bit on unique RRSet members.
-    assert_eq!(cite(AnomalyKind::NoFlush, 33), ("RFC 6762 §10.2", "MUST"));
+    assert_eq!(
+        cite(AnomalyKind::NoFlush, rtype::SRV),
+        ("RFC 6762 §10.2", "MUST")
+    );
     // TTL recommendations live in §10, not §5.2 query scheduling.
-    assert_eq!(cite(AnomalyKind::TtlLow, 33), ("RFC 6762 §10", "SHOULD"));
+    assert_eq!(
+        cite(AnomalyKind::TtlLow, rtype::SRV),
+        ("RFC 6762 §10", "SHOULD")
+    );
     // TXT > 1300 bytes is NOT RECOMMENDED (RFC 6763 §6.2).
     assert_eq!(
-        cite(AnomalyKind::TxtOversize, 16),
+        cite(AnomalyKind::TxtOversize, rtype::TXT),
         ("RFC 6763 §6.2", "SHOULD NOT")
     );
 }
 
 #[test]
 fn goodbye_and_expired_never_flagged() {
-    let mut gone = rec("a.local.", 1, "A", "192.168.1.1", 0, false);
+    let mut gone = rec("a.local.", rtype::A, "A", "192.168.1.1", 0, false);
     let _ = &mut gone;
-    let old = aged(rec("b.local.", 28, "AAAA", "fe80::1", 120, true), 500);
+    let old = aged(
+        rec("b.local.", rtype::AAAA, "AAAA", "fe80::1", 120, true),
+        500,
+    );
     let answers = vec![gone, old];
     let found = analyze_service("X", "_http._tcp.local", "a.local.", &answers);
     assert!(
@@ -91,7 +107,7 @@ fn goodbye_sightings_and_enumeration_rows_are_not_checked() {
     let ptr = |ttl| {
         rec(
             "_services._dns-sd._udp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "_fog._tcp.local.",
             ttl,

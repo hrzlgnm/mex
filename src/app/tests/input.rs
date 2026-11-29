@@ -10,7 +10,7 @@ fn txt_children_collapsed_by_default_and_enter_toggles() {
     let rec = app
         .service_answers(&app.services[0])
         .into_iter()
-        .find(|r| r.rtype == 16)
+        .find(|r| r.rtype == rtype::TXT)
         .cloned()
         .expect("TXT record merged into service");
     assert!(App::is_expandable_txt(&rec));
@@ -28,7 +28,7 @@ fn txt_single_pair_is_not_expandable() {
     let rec = app
         .service_answers(&app.services[0])
         .into_iter()
-        .find(|r| r.rtype == 16)
+        .find(|r| r.rtype == rtype::TXT)
         .cloned()
         .expect("TXT record merged into service");
     assert!(!App::is_expandable_txt(&rec));
@@ -52,7 +52,7 @@ fn txt_enter_key_expands_and_falls_back() {
     let rec = app
         .service_answers(&app.services[0])
         .into_iter()
-        .find(|r| r.rtype == 16)
+        .find(|r| r.rtype == rtype::TXT)
         .cloned()
         .unwrap();
     assert!(app.is_txt_expanded(&rec));
@@ -208,7 +208,7 @@ fn enter_is_scoped_to_focused_pane() {
     let rec = app
         .service_answers(&app.services[0])
         .into_iter()
-        .find(|r| r.rtype == 16)
+        .find(|r| r.rtype == rtype::TXT)
         .cloned()
         .expect("TXT record merged into service");
     // Services focus: Enter folds the host, never expands TXT.
@@ -1530,7 +1530,7 @@ fn a_host_named_like_a_builtin_group_still_lists_each_group_once() {
         &mut app,
         &raw_record(
             "Test._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 (enumeration).",
             120,
@@ -1550,7 +1550,7 @@ fn group_jumps_from_headers_stale_rows_and_the_unattributed_entry() {
     // A finding with no owner adds the (unattributed) group last.
     ingest(
         &mut app,
-        &raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 10),
+        &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 10),
     );
     app.evict_expired();
     assert!(app.group_labels().iter().any(|l| l == UNATTRIBUTED_HOST));
@@ -1713,7 +1713,7 @@ fn detail_cursor_follows_a_record_whose_owner_case_changed() {
         .map(|svc| app.service_answers(svc))
         .unwrap()
         .iter()
-        .position(|r| r.rtype == 33)
+        .position(|r| r.rtype == rtype::SRV)
         .unwrap();
     app.view_state.detail_selected = idx;
     app.detail_anchor = app
@@ -1726,7 +1726,7 @@ fn detail_cursor_follows_a_record_whose_owner_case_changed() {
     app.sync_detail_cursor();
     match app.selected_detail_entry() {
         Some(DetailEntry::Record(r)) => {
-            assert_eq!(r.rtype, 33, "{r:?}");
+            assert_eq!(r.rtype, rtype::SRV, "{r:?}");
             assert_eq!(r.name, "TEST._HTTP._TCP.LOCAL.");
         }
         _ => panic!("cursor on a record"),

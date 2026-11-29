@@ -5,6 +5,7 @@
 //! thing on one link again within a second (questions: RFC 6762 §5.2,
 //! #408; records: §6, #407).
 
+use crate::browse::rtype;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
@@ -237,7 +238,13 @@ pub(super) fn record_content(r: &RawRecord) -> String {
         // varying that case still repeats one record. The NSEC bitmap's
         // mnemonics stay distinct when folded. Other rdata (TXT) compares
         // exactly.
-        None if matches!(r.rtype, 2 | 5 | 12 | 33 | 47) => r.rdata.to_ascii_lowercase(),
+        None if matches!(
+            r.rtype,
+            rtype::NS | rtype::CNAME | rtype::PTR | rtype::SRV | rtype::NSEC
+        ) =>
+        {
+            r.rdata.to_ascii_lowercase()
+        }
         None => r.rdata.clone(),
     }
 }
@@ -258,7 +265,7 @@ fn pick_question<'q, Q>(
         .iter()
         .find(|q| {
             let (name, rtype) = ask(q);
-            (rtype == rec.rtype || rtype == 255) && name_key(name) == own
+            (rtype == rec.rtype || rtype == rtype::ANY) && name_key(name) == own
         })
         .or_else(|| {
             questions
@@ -920,7 +927,7 @@ impl<'a> MulticastIndex<'a> {
         let name = name_key(&rec.name);
         let content = record_content(rec);
         let asks = |q_name: &str, q_type: u16| {
-            name_key(q_name) == name && (q_type == rec.rtype || q_type == 255)
+            name_key(q_name) == name && (q_type == rec.rtype || q_type == rtype::ANY)
         };
         // Listed with at least half the copy's TTL (u64: twice a TTL
         // overflows u32).
@@ -974,7 +981,7 @@ impl<'a> MulticastIndex<'a> {
             .filter(|s| s.questions.iter().any(|(n, t)| asks(n, *t)))
         {
             asked = true;
-            let listed = rec.rtype == 12
+            let listed = rec.rtype == rtype::PTR
                 && sent.known_answers.iter().any(|(owner, target, ttl)| {
                     name_key(owner) == name
                         && name_key(target) == name_key(&rec.rdata)

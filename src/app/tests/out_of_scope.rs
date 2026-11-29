@@ -10,7 +10,7 @@ fn out_of_scope_record_on_host_is_finding_not_row() {
     let mut app = test_service_app();
     ingest(
         &mut app,
-        &raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     ingest(
         &mut app,
@@ -62,7 +62,7 @@ fn in_scope_other_types_stay_rows_without_findings() {
         );
     }
     let rows = all_rows(&app, "Test");
-    for rtype in [2, 5, 13, 47] {
+    for rtype in [rtype::NS, rtype::CNAME, rtype::HINFO, rtype::NSEC] {
         assert!(rows.contains(&rtype), "type {rtype} row missing: {rows:?}");
     }
     assert!(findings_of(&app, anomalies::AnomalyKind::UnicastStyleResponse).is_empty());
@@ -74,7 +74,7 @@ fn any_record_is_error_without_row() {
     let mut app = test_service_app();
     ingest(
         &mut app,
-        &raw_record("test.local.", 255, "ANY", "rdlength=0", 120),
+        &raw_record("test.local.", rtype::ANY, "ANY", "rdlength=0", 120),
     );
     assert!(!all_rows(&app, "Test").contains(&255));
     let found = findings_of(&app, anomalies::AnomalyKind::UnicastStyleResponse);
@@ -89,7 +89,7 @@ fn sighting_on_shared_host_is_recorded_once_for_the_host() {
         &mut app,
         &raw_record(
             "_ipp._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Other._ipp._tcp.local.",
             4500,
@@ -99,7 +99,7 @@ fn sighting_on_shared_host_is_recorded_once_for_the_host() {
         &mut app,
         &raw_record(
             "Other._ipp._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 631 test.local.",
             120,
@@ -107,7 +107,7 @@ fn sighting_on_shared_host_is_recorded_once_for_the_host() {
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     let owners: Vec<_> = findings_of(&app, anomalies::AnomalyKind::UnicastStyleResponse)
         .into_iter()
@@ -160,7 +160,7 @@ fn unmatched_sighting_is_unattributed_and_dumped() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 10),
+        &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 10),
     );
     let found = findings_of(&app, anomalies::AnomalyKind::UnicastStyleResponse);
     assert_eq!(found.len(), 1);
@@ -194,7 +194,13 @@ fn rdata_churn_from_one_source_stays_one_sighting() {
     for len in [22, 23, 24] {
         ingest(
             &mut app,
-            &raw_record("test.local.", 6, "TYPE6", &format!("rdlength={len}"), 4500),
+            &raw_record(
+                "test.local.",
+                rtype::SOA,
+                "TYPE6",
+                &format!("rdlength={len}"),
+                4500,
+            ),
         );
     }
     assert_eq!(app.sightings.len(), 1);
@@ -259,11 +265,15 @@ fn out_of_scope_records_never_drive_queries() {
     let mut app = test_service_app();
     ingest(
         &mut app,
-        &raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     assert!(!app.scheduler.requeries().keys().any(|k| k.1 == 6));
     assert!(!app.scheduler.continuous().keys().any(|k| k.1 == 6));
-    assert!(!app.scheduler.refresh_rows().keys().any(|r| r.1 == 6));
+    assert!(!app
+        .scheduler
+        .refresh_rows()
+        .keys()
+        .any(|r| r.1 == rtype::SOA));
 }
 
 #[test]
@@ -273,7 +283,7 @@ fn late_service_claims_earlier_unattributed_sighting() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     let services = |app: &App| -> Vec<String> {
         findings_of(app, anomalies::AnomalyKind::UnicastStyleResponse)
@@ -291,12 +301,12 @@ fn late_service_claims_earlier_unattributed_sighting() {
 fn out_of_scope_known_answer_is_sighted_in_its_section() {
     let mut app = test_service_app();
     let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
-    let mut ka = raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500);
+    let mut ka = raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500);
     ka.section = browse::RecordSection::KnownAnswer;
     ka.source = querier;
     app.ingest_event(&query_event(
         "test.local.",
-        1,
+        rtype::A,
         "A",
         false,
         vec![ka],
@@ -323,15 +333,15 @@ fn out_of_scope_known_answer_is_sighted_in_its_section() {
 
     // A known answer with TTL 0 is no goodbye: a responder's own
     // sighting of the same record survives it.
-    let mut answer = raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500);
+    let mut answer = raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500);
     answer.source = querier;
     ingest(&mut app, &answer);
-    let mut ka_zero = raw_record("test.local.", 6, "TYPE6", "rdlength=22", 0);
+    let mut ka_zero = raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 0);
     ka_zero.section = browse::RecordSection::KnownAnswer;
     ka_zero.source = querier;
     app.ingest_event(&query_event(
         "test.local.",
-        1,
+        rtype::A,
         "A",
         false,
         vec![ka_zero],
@@ -351,7 +361,7 @@ fn nsec_question_is_finding_any_question_is_row() {
     let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
     app.ingest_event(&query_event(
         "test.local.",
-        47,
+        rtype::NSEC,
         "NSEC",
         false,
         Vec::new(),
@@ -359,7 +369,7 @@ fn nsec_question_is_finding_any_question_is_row() {
     ));
     app.ingest_event(&query_event(
         "test.local.",
-        255,
+        rtype::ANY,
         "ANY",
         false,
         Vec::new(),
@@ -370,7 +380,7 @@ fn nsec_question_is_finding_any_question_is_row() {
     assert_eq!(types, vec!["ANY"], "only the ANY question is a row");
     let found = findings_of(&app, anomalies::AnomalyKind::UnsupportedQuestion);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].rtype, Some(47));
+    assert_eq!(found[0].rtype, Some(rtype::NSEC));
     assert_eq!(found[0].service, "test.local");
 }
 
@@ -395,7 +405,7 @@ fn host_owned_record_files_on_every_sibling_service() {
         &mut app,
         &raw_record(
             "_ipp._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Other._ipp._tcp.local.",
             4500,
@@ -405,7 +415,7 @@ fn host_owned_record_files_on_every_sibling_service() {
         &mut app,
         &raw_record(
             "Other._ipp._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 631 test.local.",
             120,
@@ -413,7 +423,7 @@ fn host_owned_record_files_on_every_sibling_service() {
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 13, "HINFO", "X86_64 LINUX", 120),
+        &raw_record("test.local.", rtype::HINFO, "HINFO", "X86_64 LINUX", 120),
     );
     for instance in ["Test", "Other"] {
         assert!(
@@ -424,7 +434,13 @@ fn host_owned_record_files_on_every_sibling_service() {
     // An instance-owned record still files on its own service only.
     ingest(
         &mut app,
-        &raw_record("Test._http._tcp.local.", 5, "CNAME", "alias.local.", 120),
+        &raw_record(
+            "Test._http._tcp.local.",
+            rtype::CNAME,
+            "CNAME",
+            "alias.local.",
+            120,
+        ),
     );
     assert!(all_rows(&app, "Test").contains(&5));
     assert!(!all_rows(&app, "Other").contains(&5));
@@ -445,7 +461,7 @@ fn host_owned_record_keeps_withdrawn_sibling_grace() {
     }
     ingest(
         &mut app,
-        &raw_record("test.local.", 13, "HINFO", "X86_64 LINUX", 120),
+        &raw_record("test.local.", rtype::HINFO, "HINFO", "X86_64 LINUX", 120),
     );
     let svc = app.services.iter().find(|s| s.instance == "Test").unwrap();
     assert!(!svc.is_active);
@@ -453,7 +469,10 @@ fn host_owned_record_keeps_withdrawn_sibling_grace() {
         svc.last_seen, past,
         "HINFO must not extend the grace deadline"
     );
-    assert!(app.service_answers(svc).iter().any(|r| r.rtype == 13));
+    assert!(app
+        .service_answers(svc)
+        .iter()
+        .any(|r| r.rtype == rtype::HINFO));
 }
 
 #[test]
@@ -468,7 +487,7 @@ fn known_answer_findings_never_exceed_info() {
     ka.source = querier;
     app.ingest_event(&query_event(
         "test.local.",
-        1,
+        rtype::A,
         "A",
         false,
         vec![ka],
@@ -506,10 +525,10 @@ fn sighting_contexts_stay_apart_and_goodbye_clears_all() {
     // One responder sends the same SOA in Authority, then in
     // Additional: two verdicts, neither replaces the other.
     let mut app = App::new().unwrap();
-    let mut authority = raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 120);
+    let mut authority = raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 120);
     authority.section = browse::RecordSection::Authority;
     ingest(&mut app, &authority);
-    let mut additional = raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 120);
+    let mut additional = raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 120);
     additional.section = browse::RecordSection::Additional;
     ingest(&mut app, &additional);
     let mut sections: Vec<_> = findings_of(&app, anomalies::AnomalyKind::UnicastStyleResponse)
@@ -526,7 +545,7 @@ fn sighting_contexts_stay_apart_and_goodbye_clears_all() {
     );
     ingest(
         &mut app,
-        &raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 0),
+        &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 0),
     );
     assert!(findings_of(&app, anomalies::AnomalyKind::UnicastStyleResponse).is_empty());
 }
@@ -539,7 +558,7 @@ fn sighting_on_alternate_srv_target_is_owned_by_that_host() {
     let mut app = test_service_app();
     let mut alt = raw_record(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 other.local.",
         120,
@@ -580,7 +599,7 @@ fn row_less_target_still_lists_its_findings() {
         &mut app,
         &raw_record(
             "_services._dns-sd._udp.local.",
-            6,
+            rtype::SOA,
             "TYPE6",
             "rdlength=22",
             120,
@@ -612,7 +631,7 @@ fn host_owned_warning_badges_the_host_header_once() {
         &mut app,
         &raw_record(
             "_ipp._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Other._ipp._tcp.local.",
             4500,
@@ -620,7 +639,7 @@ fn host_owned_warning_badges_the_host_header_once() {
     );
     let mut other_srv = raw_record(
         "Other._ipp._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 631 test.local.",
         120,
@@ -629,7 +648,7 @@ fn host_owned_warning_badges_the_host_header_once() {
     ingest(&mut app, &other_srv);
     ingest(
         &mut app,
-        &raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     let buf = render_to_buffer(&app, 140, 30);
     let text = rect_text(&buf, buf.area);
@@ -655,7 +674,7 @@ fn host_sighting_keeps_one_finding_per_source() {
         &mut app,
         &raw_record(
             "_fbox._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Fritzel._fbox._tcp.local.",
             4500,
@@ -663,7 +682,7 @@ fn host_sighting_keeps_one_finding_per_source() {
     );
     let mut srv = raw_record(
         "Fritzel._fbox._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 49000 fritz.box.",
         120,
@@ -677,7 +696,13 @@ fn host_sighting_keeps_one_finding_per_source() {
     ];
     for src in sources {
         for len in [30, 31] {
-            let mut soa = raw_record("fritz.box.", 6, "TYPE6", &format!("rdlength={len}"), 10);
+            let mut soa = raw_record(
+                "fritz.box.",
+                rtype::SOA,
+                "TYPE6",
+                &format!("rdlength={len}"),
+                10,
+            );
             soa.source = src.parse().unwrap();
             soa.iface = "enp0s25".to_string();
             ingest(&mut app, &soa);
@@ -711,7 +736,7 @@ fn same_source_on_two_links_keeps_a_sighting_per_link() {
     // on one link leaves the other link's finding in place.
     let mut app = App::new().unwrap();
     let on = |ifindex: u32, iface: &str, ttl: u32| {
-        let mut soa = raw_record("fritz.box.", 6, "TYPE6", "rdlength=30", ttl);
+        let mut soa = raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=30", ttl);
         soa.source = "169.254.1.1:5353".parse().unwrap();
         soa.ifindex = ifindex;
         soa.iface = iface.to_string();
@@ -765,7 +790,14 @@ fn same_querier_on_two_links_keeps_a_question_finding_per_link() {
     let mut app = App::new().unwrap();
     let querier: SocketAddr = "169.254.1.1:5353".parse().unwrap();
     for (ifindex, iface) in [(2, "enp0s25"), (3, "wlan0")] {
-        let mut ev = query_event("fritz.box.", 6, "TYPE6", false, Vec::new(), querier);
+        let mut ev = query_event(
+            "fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            false,
+            Vec::new(),
+            querier,
+        );
         ev.questions[0].ifindex = ifindex;
         ev.questions[0].iface = iface.to_string();
         app.ingest_event(&ev);

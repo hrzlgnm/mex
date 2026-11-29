@@ -19,12 +19,18 @@ fn tall_service_with_host_finding() -> App {
     ingest(&mut app, &srv_record(120));
     ingest(
         &mut app,
-        &raw_record("test.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     for i in 1..=30 {
         ingest(
             &mut app,
-            &raw_record("test.local.", 28, "AAAA", &format!("fd00::{i:x}"), 120),
+            &raw_record(
+                "test.local.",
+                rtype::AAAA,
+                "AAAA",
+                &format!("fd00::{i:x}"),
+                120,
+            ),
         );
     }
     app.evict_expired();
@@ -150,7 +156,7 @@ fn home_brings_back_every_leading_block() {
         &mut app,
         &raw_record(
             "_printer._sub._http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "Test._http._tcp.local.",
             120,
@@ -159,7 +165,7 @@ fn home_brings_back_every_leading_block() {
     // A second SRV target, with its own host finding.
     let mut srv = raw_record(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 other.local.",
         120,
@@ -168,7 +174,7 @@ fn home_brings_back_every_leading_block() {
     ingest(&mut app, &srv);
     ingest(
         &mut app,
-        &raw_record("other.local.", 6, "TYPE6", "rdlength=22", 4500),
+        &raw_record("other.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
     app.evict_expired();
     // No analyzer kind is rowless for this service; inject one so the

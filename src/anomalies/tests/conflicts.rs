@@ -33,25 +33,25 @@ fn conflicts(records: &[RawRecord]) -> Vec<Anomaly> {
 fn only_live_address_records_take_part() {
     let records = [
         from(
-            rec("h.local.", 1, "A", "192.168.1.10", 120, true),
+            rec("h.local.", rtype::A, "A", "192.168.1.10", 120, true),
             "192.168.1.20:5353",
         ),
         from(
-            rec("h.local.", 1, "A", "192.168.1.11", 120, true),
+            rec("h.local.", rtype::A, "A", "192.168.1.11", 120, true),
             "192.168.1.30:5353",
         ),
         // A goodbye and a non-address record add no responder.
         from(
-            rec("h.local.", 1, "A", "10.0.0.1", 0, true),
+            rec("h.local.", rtype::A, "A", "10.0.0.1", 0, true),
             "192.168.1.40:5353",
         ),
         // Disagreeing non-address records are no address conflict.
         from(
-            rec("h.local.", 16, "TXT", "x=1", 120, false),
+            rec("h.local.", rtype::TXT, "TXT", "x=1", 120, false),
             "192.168.1.50:5353",
         ),
         from(
-            rec("h.local.", 16, "TXT", "x=2", 120, false),
+            rec("h.local.", rtype::TXT, "TXT", "x=2", 120, false),
             "192.168.1.60:5353",
         ),
     ];
@@ -72,11 +72,11 @@ fn unparsable_address_rdata_is_compared_as_text() {
     // being dropped or failing the check.
     let records = [
         from(
-            rec("h.local.", 1, "A", "192.168.1.10", 120, true),
+            rec("h.local.", rtype::A, "A", "192.168.1.10", 120, true),
             "192.168.1.20:5353",
         ),
         from(
-            rec("h.local.", 1, "A", " not-an-ip ", 120, true),
+            rec("h.local.", rtype::A, "A", " not-an-ip ", 120, true),
             "192.168.1.30:5353",
         ),
     ];

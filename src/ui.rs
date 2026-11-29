@@ -641,6 +641,7 @@ fn source_label(rec: &crate::browse::RawRecord) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browse::rtype;
     use std::time::Instant;
 
     fn test_record(iface: &str) -> crate::browse::RawRecord {
@@ -653,7 +654,7 @@ mod tests {
                 b"_tcp".to_vec(),
                 b"local".to_vec(),
             ]),
-            rtype: 12,
+            rtype: rtype::PTR,
             rtype_str: "PTR".to_string(),
             flush_bit: false,
             qu: false,

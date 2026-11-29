@@ -56,17 +56,18 @@ fn one_tick_hands_over_one_batch_and_counts_questions() {
     let handed = batches(&rx);
     assert_eq!(handed.len(), 1, "{handed:?}");
     assert_eq!(handed[0].len(), streams, "{handed:?}");
-    assert!(handed[0].contains(&("Test._http._tcp.local".to_string(), 33)));
-    assert!(handed[0].contains(&("Test._http._tcp.local".to_string(), 16)));
+    assert!(handed[0].contains(&("Test._http._tcp.local".to_string(), rtype::SRV)));
+    assert!(handed[0].contains(&("Test._http._tcp.local".to_string(), rtype::TXT)));
     assert_eq!(
         app.diagnostics.q_sent_continuous,
         sent_before + streams as u64,
         "counters still count questions"
     );
     // Each question is noted as transmitted.
-    let srv = app
-        .scheduler
-        .history(&Scheduler::provenance_key("test._http._tcp.local", 33));
+    let srv = app.scheduler.history(&Scheduler::provenance_key(
+        "test._http._tcp.local",
+        rtype::SRV,
+    ));
     assert!(srv.is_some_and(|h| h.transmitted.is_some()));
 }
 
@@ -138,7 +139,7 @@ fn an_overheard_question_stays_out_of_the_batch() {
     app.send_queries();
     let ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),
@@ -149,11 +150,17 @@ fn an_overheard_question_stays_out_of_the_batch() {
     app.send_queries();
     let handed = batches(&rx);
     assert_eq!(handed.len(), 1);
-    assert!(!handed[0].iter().any(|(_, t)| *t == 33), "{handed:?}");
+    assert!(
+        !handed[0].iter().any(|(_, t)| *t == rtype::SRV),
+        "{handed:?}"
+    );
     assert_eq!(app.diagnostics.suppressed_continuous, 1);
     let srv = app
         .scheduler
-        .history(&Scheduler::provenance_key("test._http._tcp.local", 33))
+        .history(&Scheduler::provenance_key(
+            "test._http._tcp.local",
+            rtype::SRV,
+        ))
         .expect("the suppression is on record");
     assert!(srv.transmitted.is_none());
 }

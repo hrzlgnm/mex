@@ -89,7 +89,7 @@ fn sourced_block_finding_keeps_its_source_on_the_first_line() {
     ingest(
         &mut app,
         &from(
-            raw_record("fritz.box.", 6, "TYPE6", "rdlength=49", 4500),
+            raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 4500),
             BOX_V4,
         ),
     );
@@ -219,11 +219,11 @@ fn click_on_a_wrapped_line_selects_its_record() {
     };
     // Third line of the PTR's finding: the PTR.
     app.click_answers(area.y + (first + 2) as u16);
-    assert_eq!(rtype(&app), 12);
+    assert_eq!(rtype(&app), rtype::PTR);
     // First line after the finding: the next record (SRV), not a line
     // counted as if the finding were one row tall.
     app.click_answers(area.y + (first + block.len()) as u16);
-    assert_eq!(rtype(&app), 33, "{lines:#?}");
+    assert_eq!(rtype(&app), rtype::SRV, "{lines:#?}");
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn page_down_moves_one_viewport_of_drawn_lines() {
     // One record per viewport line would run to TXT; drawn, the next
     // page starts at SRV.
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV),
         _ => panic!("cursor on a record"),
     }
 }
@@ -263,7 +263,7 @@ fn page_up_stops_before_a_record_a_tall_finding_pushes_past_the_page() {
     frame(&app, &found, 100, 24);
     press(&mut app, KeyCode::PageUp);
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33, "the page ends on SRV"),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV, "the page ends on SRV"),
         _ => panic!("cursor on a record"),
     }
 }
@@ -314,7 +314,7 @@ fn questioned_app(msg: &str) -> (App, Vec<anomalies::Anomaly>) {
     let querier: SocketAddr = "192.168.1.77:5353".parse().unwrap();
     app.ingest_event(&query_event(
         "Test._http._tcp.local.",
-        16,
+        rtype::TXT,
         "TXT",
         false,
         Vec::new(),
@@ -326,7 +326,7 @@ fn questioned_app(msg: &str) -> (App, Vec<anomalies::Anomaly>) {
         severity: anomalies::Severity::Info,
         service: "Test._http._tcp.local".to_string(),
         record_name: Some("Test._http._tcp.local.".to_string()),
-        rtype: Some(16),
+        rtype: Some(rtype::TXT),
         rtype_str: Some("TXT".to_string()),
         rdata: None,
         source: Some(querier.to_string()),
@@ -369,7 +369,7 @@ fn selected_question_pulls_its_wrapped_finding_into_view() {
         let querier: SocketAddr = format!("192.168.1.{}:5353", 100 + i).parse().unwrap();
         app.ingest_event(&query_event(
             "Test._http._tcp.local.",
-            16,
+            rtype::TXT,
             "TXT",
             false,
             Vec::new(),

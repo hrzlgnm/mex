@@ -38,11 +38,11 @@ fn nsec_bitmap_ignores_words_of_the_next_name() {
     // bitmap type.
     assert_eq!(
         nsec_address_types("My A Printer._http._tcp.local. AAAA"),
-        (vec![28], false)
+        (vec![rtype::AAAA], false)
     );
     assert_eq!(
         nsec_address_types("host.local. A AAAA"),
-        (vec![1, 28], false)
+        (vec![rtype::A, rtype::AAAA], false)
     );
     assert_eq!(
         nsec_address_types("Odd. A Name.local. TXT SRV"),
@@ -64,9 +64,9 @@ fn rtype_names_round_trip() {
     }
     assert_eq!(rtype_label(99), "TYPE99");
     // Only in-scope types are named: SOA and MX are numbers only.
-    assert_eq!(rtype_label(6), "TYPE6");
+    assert_eq!(rtype_label(rtype::SOA), "TYPE6");
     assert_eq!(rtype_label(15), "TYPE15");
-    assert_eq!(rtype_label(13), "HINFO");
+    assert_eq!(rtype_label(rtype::HINFO), "HINFO");
     assert_eq!(rtype_from_str("SOA"), None);
     assert_eq!(rtype_from_str("TYPE6"), Some(6));
     for &(code, _) in RTYPE_NAMES {
@@ -79,6 +79,33 @@ fn rtype_names_round_trip() {
     assert_eq!(rtype_from_str("TYPE47"), Some(47));
     assert_eq!(rtype_from_str("TYPE99"), Some(99));
     assert_eq!(rtype_from_str("bogus"), None);
+}
+
+#[test]
+fn rtype_constants_carry_their_iana_codes_and_mnemonics() {
+    // Expected codes from the IANA DNS parameters registry (RFC 1035,
+    // 3596, 2782, 4034, 6891), not from the constants themselves.
+    for (constant, code, name) in [
+        (rtype::A, 1, "A"),
+        (rtype::NS, 2, "NS"),
+        (rtype::CNAME, 5, "CNAME"),
+        (rtype::PTR, 12, "PTR"),
+        (rtype::HINFO, 13, "HINFO"),
+        (rtype::TXT, 16, "TXT"),
+        (rtype::AAAA, 28, "AAAA"),
+        (rtype::SRV, 33, "SRV"),
+        (rtype::NSEC, 47, "NSEC"),
+        (rtype::ANY, 255, "ANY"),
+    ] {
+        assert_eq!(constant, code, "{name}");
+        assert_eq!(rtype_name(constant), Some(name));
+        assert_eq!(rtype_from_str(name), Some(constant));
+    }
+    // Named in code but never given a mnemonic: out of scope as rows.
+    assert_eq!(rtype::SOA, 6);
+    assert_eq!(rtype_name(rtype::SOA), None);
+    assert_eq!(rtype::OPT, 41);
+    assert_eq!(rtype_name(rtype::OPT), None);
 }
 
 #[test]
@@ -534,7 +561,7 @@ fn walk_records_skips_questions_and_rejects_truncation() {
     assert_eq!(
         records.answer,
         vec![WireRecord {
-            rtype: 1,
+            rtype: rtype::A,
             rdlength: 4
         }]
     );
@@ -823,7 +850,7 @@ fn ns_and_cname_targets_get_their_own_field() {
 #[test]
 fn inconsistent_record_wire_is_one_whole_field() {
     let whole = |wire: &[u8]| {
-        let fields = record_fields(wire, 5);
+        let fields = record_fields(wire, rtype::CNAME);
         assert_eq!(fields.len(), 1, "got {fields:?}");
         assert_eq!(
             (fields[0].label.as_str(), fields[0].start, fields[0].end),
@@ -831,12 +858,15 @@ fn inconsistent_record_wire_is_one_whole_field() {
         );
     };
     // RDATA length disagrees with the bytes present.
-    whole(&name_record_wire(5, 8));
+    whole(&name_record_wire(rtype::CNAME, 8));
     // Header cut off after the owner name and type.
-    whole(&name_record_wire(5, 9)[..11]);
+    whole(&name_record_wire(rtype::CNAME, 9)[..11]);
     // Owner name never terminates.
     whole(&[3, b'a', b'b']);
-    assert!(record_fields(&[], 5).is_empty(), "nothing to show");
+    assert!(
+        record_fields(&[], rtype::CNAME).is_empty(),
+        "nothing to show"
+    );
 }
 
 fn parse_response(msg: &Packet<'_>) -> Event {
@@ -904,13 +934,13 @@ fn opt_then_ptr_in_answers(flags: u16) -> Vec<u8> {
     }
     // OPT: root owner, type 41, UDP size 1232, TTL 0, no options.
     wire.push(0);
-    wire.extend_from_slice(&OPT_TYPE.to_be_bytes());
+    wire.extend_from_slice(&rtype::OPT.to_be_bytes());
     wire.extend_from_slice(&1232u16.to_be_bytes());
     wire.extend_from_slice(&0u32.to_be_bytes());
     wire.extend_from_slice(&0u16.to_be_bytes());
     // PTR svc.local. -> inst.local.
     wire.extend_from_slice(b"\x03svc\x05local\x00");
-    wire.extend_from_slice(&12u16.to_be_bytes());
+    wire.extend_from_slice(&rtype::PTR.to_be_bytes());
     wire.extend_from_slice(&1u16.to_be_bytes());
     wire.extend_from_slice(&120u32.to_be_bytes());
     let target = b"\x04inst\x05local\x00";
@@ -953,7 +983,7 @@ fn aaaa_rdata_gets_an_ipv6_address_field() {
         }),
     );
     let wire = record_wire(&rec);
-    let field = record_fields(&wire, 28).pop().unwrap();
+    let field = record_fields(&wire, rtype::AAAA).pop().unwrap();
     assert_eq!(field.label, "IPv6 address");
     assert_eq!(field.end - field.start, 16);
     assert_eq!(field.end, wire.len());
@@ -1020,7 +1050,7 @@ fn txt_strings_overrunning_the_rdata_get_no_fields() {
     );
     let wire = record_wire(&rec);
     let labels = |w: &[u8]| -> Vec<String> {
-        record_fields(w, 16)
+        record_fields(w, rtype::TXT)
             .into_iter()
             .map(|f| f.label)
             .filter(|l| l.starts_with("TXT string"))
@@ -1104,14 +1134,14 @@ fn presentation_name_helpers_round_trip() {
     assert_eq!(instance_name("a.b", "_x._tcp.local"), "a\\.b._x._tcp.local");
     // Only rdata that holds a name is unescaped for views.
     assert_eq!(
-        display_rdata(12, "a\\.b._x._tcp.local."),
+        display_rdata(rtype::PTR, "a\\.b._x._tcp.local."),
         "a.b._x._tcp.local."
     );
     assert_eq!(
-        display_rdata(33, "0 0 80 h\\.x.local."),
+        display_rdata(rtype::SRV, "0 0 80 h\\.x.local."),
         "0 0 80 h.x.local."
     );
-    assert_eq!(display_rdata(16, "k=a\\.b"), "k=a\\.b");
+    assert_eq!(display_rdata(rtype::TXT, "k=a\\.b"), "k=a\\.b");
 }
 
 #[test]
@@ -1231,8 +1261,12 @@ fn a_query_s_additional_records_are_kept_apart_not_filed() {
     assert_eq!(
         rows(&query.query_additional),
         vec![
-            (33, srv.to_string(), RecordSection::Additional),
-            (6, "rdlength=3".to_string(), RecordSection::Additional),
+            (rtype::SRV, srv.to_string(), RecordSection::Additional),
+            (
+                rtype::SOA,
+                "rdlength=3".to_string(),
+                RecordSection::Additional
+            ),
         ],
         "both OPTs dropped, the out-of-scope record opaque"
     );
@@ -1247,8 +1281,12 @@ fn a_query_s_additional_records_are_kept_apart_not_filed() {
     assert_eq!(
         rows(&response.answers),
         vec![
-            (33, srv.to_string(), RecordSection::Additional),
-            (6, "rdlength=3".to_string(), RecordSection::Additional),
+            (rtype::SRV, srv.to_string(), RecordSection::Additional),
+            (
+                rtype::SOA,
+                "rdlength=3".to_string(),
+                RecordSection::Additional
+            ),
         ]
     );
 }
@@ -1286,7 +1324,7 @@ fn response_with_extended_rcode(extended: u8) -> Vec<u8> {
         wire.extend_from_slice(&field.to_be_bytes());
     }
     wire.extend_from_slice(b"\x04host\x05local\x00");
-    wire.extend_from_slice(&1u16.to_be_bytes());
+    wire.extend_from_slice(&rtype::A.to_be_bytes());
     wire.extend_from_slice(&1u16.to_be_bytes());
     wire.extend_from_slice(&120u32.to_be_bytes());
     wire.extend_from_slice(&4u16.to_be_bytes());
@@ -1294,7 +1332,7 @@ fn response_with_extended_rcode(extended: u8) -> Vec<u8> {
     // OPT: root owner, type 41, UDP size 1232, TTL = extended RCODE,
     // version 0, flags 0; no options.
     wire.push(0);
-    wire.extend_from_slice(&OPT_TYPE.to_be_bytes());
+    wire.extend_from_slice(&rtype::OPT.to_be_bytes());
     wire.extend_from_slice(&1232u16.to_be_bytes());
     wire.extend_from_slice(&[extended, 0, 0, 0]);
     wire.extend_from_slice(&0u16.to_be_bytes());

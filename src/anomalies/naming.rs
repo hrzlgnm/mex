@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 pub(super) fn check_type_format(svc: &ServiceView, service_id: &str, out: &mut Vec<Anomaly>) {
     let st = svc.service_type.trim_end_matches('.');
@@ -235,8 +236,8 @@ pub(crate) fn is_mdns_domain(name: &str) -> bool {
 /// messages so users see observed vs recommended values.
 pub(super) fn expected_base(rtype: u16, name: &str) -> u32 {
     match rtype {
-        12 if is_reverse_ptr(name) => 120,
-        12 | 16 => 4500,
+        rtype::PTR if is_reverse_ptr(name) => 120,
+        rtype::PTR | rtype::TXT => 4500,
         _ => 120,
     }
 }

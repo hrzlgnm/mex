@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 /// TTLs below this are churn risks; above this are stale-cache risks.
 /// The band between covers both observed bases (120s for SRV/A/AAAA and
@@ -93,7 +94,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     if let Some((severity, reason, rfc, requirement)) =
         unicast_style_verdict(rec.rtype, rec.section, is_mdns_domain(&rec.name))
     {
-        let message = if rec.rtype == 255 {
+        let message = if rec.rtype == rtype::ANY {
             format!("ANY record in {section} section ({reason}){unicast}")
         } else {
             format!(
@@ -127,7 +128,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // the bitmap list the types that exist, so read literally it claims
     // the instance has only A/AAAA, contradicting its SRV/TXT. mex treats
     // it as a denial (#245); flag the inversion as an observation.
-    if rec.rtype == 47
+    if rec.rtype == rtype::NSEC
         && rec
             .name
             .trim_end_matches('.')
@@ -160,7 +161,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // Enumeration rows share one owner, so the message names the target
     // for the same reason as ttl-mismatch: both renderers show the
     // message verbatim there.
-    if rec.rtype == 12 && rec.flush_bit && !is_reverse_ptr(&rec.name) {
+    if rec.rtype == rtype::PTR && rec.flush_bit && !is_reverse_ptr(&rec.name) {
         let message = if service_id == ENUMERATION_SERVICE {
             format!(
                 "shared PTR record {} has cache-flush bit set",
@@ -195,7 +196,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // Authority/known-answer rows stay Info with no requirement level.
     // Scoped to SRV/TXT: omitting the bit on A/AAAA is universal practice
     // across embedded stacks, so flagging it is pure noise (removed).
-    if matches!(rec.rtype, 33 | 16) && !rec.flush_bit {
+    if matches!(rec.rtype, rtype::SRV | rtype::TXT) && !rec.flush_bit {
         let confirmed = matches!(
             rec.section,
             crate::browse::RecordSection::Answer | crate::browse::RecordSection::Additional
@@ -286,7 +287,8 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // This is a SHOULD-level deviation (RFC 6762 §10), not a violation:
     // Info, since 60/120s values are common in real implementations and
     // only increase cache-refresh traffic.
-    if !ttl_is_remaining && rec.rtype == 12 && rec.ttl <= 120 && !is_reverse_ptr(&rec.name) {
+    if !ttl_is_remaining && rec.rtype == rtype::PTR && rec.ttl <= 120 && !is_reverse_ptr(&rec.name)
+    {
         // Enumeration rows all share the owner name, so name the
         // enumerated type: otherwise every finding reads identically.
         // The announcer is appended centrally below.
@@ -320,7 +322,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     }
 
     // SRV target shape. Port is never checked: port 0 is valid.
-    if rec.rtype == 33 {
+    if rec.rtype == rtype::SRV {
         check_srv_target(service_id, rec, out);
     }
 
@@ -329,7 +331,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // name + header) nor the lossy `; `-joined display string. Valueless
     // keys, keys without `=`, and empty payloads are all valid and never
     // flagged.
-    if rec.rtype == 16 {
+    if rec.rtype == rtype::TXT {
         // The row shows the payload; the overlay has no record columns,
         // so the message repeats the observed length. Rows without a
         // wire encoding fall back to the display length.
@@ -459,7 +461,10 @@ pub(super) fn check_ttl_stable(
             continue;
         }
         // Only track types where a stable base matters.
-        if !matches!(rec.rtype, 12 | 33 | 16 | 1 | 28) {
+        if !matches!(
+            rec.rtype,
+            rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA
+        ) {
             continue;
         }
         bases

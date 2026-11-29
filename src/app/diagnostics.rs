@@ -265,27 +265,27 @@ impl App {
                 self.diagnostics.records_total,
                 self.diagnostics
                     .records_by_type
-                    .get(&12)
+                    .get(&rtype::PTR)
                     .copied()
                     .unwrap_or(0),
                 self.diagnostics
                     .records_by_type
-                    .get(&33)
+                    .get(&rtype::SRV)
                     .copied()
                     .unwrap_or(0),
                 self.diagnostics
                     .records_by_type
-                    .get(&16)
+                    .get(&rtype::TXT)
                     .copied()
                     .unwrap_or(0),
                 self.diagnostics
                     .records_by_type
-                    .get(&1)
+                    .get(&rtype::A)
                     .copied()
                     .unwrap_or(0),
                 self.diagnostics
                     .records_by_type
-                    .get(&28)
+                    .get(&rtype::AAAA)
                     .copied()
                     .unwrap_or(0),
                 self.other_records_total(),
@@ -565,7 +565,12 @@ impl App {
         self.diagnostics
             .records_by_type
             .iter()
-            .filter(|(t, _)| !matches!(**t, 12 | 33 | 16 | 1 | 28))
+            .filter(|(t, _)| {
+                !matches!(
+                    **t,
+                    rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA
+                )
+            })
             .map(|(_, c)| *c)
             .sum()
     }

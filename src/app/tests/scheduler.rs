@@ -25,7 +25,7 @@ fn seeded(name: &str, rtype: u16, interval: Duration, now: Instant) -> Scheduler
 #[test]
 fn continuous_backoff_doubles_to_the_hourly_cap() {
     let now = Instant::now();
-    let k = key("_http._tcp.local", 12);
+    let k = key("_http._tcp.local", rtype::PTR);
     let mut s = seeded(&k.0, k.1, Duration::from_secs(1), now);
     let mut waits = Vec::new();
     for _ in 0..14 {
@@ -42,9 +42,9 @@ fn continuous_backoff_doubles_to_the_hourly_cap() {
 #[test]
 fn refresh_postpones_the_stream_or_starts_one() {
     let now = Instant::now();
-    let k = key("_http._tcp.local", 12);
+    let k = key("_http._tcp.local", rtype::PTR);
     let mut s = seeded(&k.0, k.1, Duration::from_secs(8), now);
-    s.postpone_continuous_for_refresh(&key("_HTTP._tcp.local", 12), now);
+    s.postpone_continuous_for_refresh(&key("_HTTP._tcp.local", rtype::PTR), now);
     assert_eq!(
         s.continuous()[&k].next_due,
         now + Duration::from_secs(8),
@@ -52,7 +52,7 @@ fn refresh_postpones_the_stream_or_starts_one() {
     );
 
     let mut fresh = Scheduler::default();
-    let host = key("printer.local", 1);
+    let host = key("printer.local", rtype::A);
     fresh.postpone_continuous_for_refresh(&host, now);
     let entry = &fresh.continuous()[&Scheduler::continuous_key(&host.0, host.1)];
     assert_eq!(entry.next_due, now + Duration::from_secs(1));
@@ -61,10 +61,10 @@ fn refresh_postpones_the_stream_or_starts_one() {
 
 #[test]
 fn overheard_question_suppresses_our_duplicate_once() {
-    let q = raw_record("_ipp._tcp.local.", 12, "PTR", "", 0);
+    let q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
     let ka = raw_record(
         "_ipp._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "printer._ipp._tcp.local.",
         4500,
@@ -76,7 +76,7 @@ fn overheard_question_suppresses_our_duplicate_once() {
         ttl: 4500,
         iface: String::new(),
     }];
-    let k = key("_ipp._tcp.local", 12);
+    let k = key("_ipp._tcp.local", rtype::PTR);
     assert!(s.suppressed_by_overheard(&k, &local), "remote KAs ⊆ ours");
     assert!(
         !s.suppressed_by_overheard(&k, &local),
@@ -86,10 +86,22 @@ fn overheard_question_suppresses_our_duplicate_once() {
 
 #[test]
 fn overheard_question_with_extra_known_answers_does_not_suppress() {
-    let q = raw_record("_ipp._tcp.local.", 12, "PTR", "", 0);
+    let q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
     let kas = [
-        raw_record("_ipp._tcp.local.", 12, "PTR", "a._ipp._tcp.local.", 4500),
-        raw_record("_ipp._tcp.local.", 12, "PTR", "b._ipp._tcp.local.", 4500),
+        raw_record(
+            "_ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "a._ipp._tcp.local.",
+            4500,
+        ),
+        raw_record(
+            "_ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "b._ipp._tcp.local.",
+            4500,
+        ),
     ];
     let mut s = Scheduler::default();
     s.note_overheard(&q, &kas);
@@ -98,12 +110,12 @@ fn overheard_question_with_extra_known_answers_does_not_suppress() {
         ttl: 4500,
         iface: String::new(),
     }];
-    assert!(!s.suppressed_by_overheard(&key("_ipp._tcp.local", 12), &local));
+    assert!(!s.suppressed_by_overheard(&key("_ipp._tcp.local", rtype::PTR), &local));
 }
 
 #[test]
 fn response_names_the_question_sent_just_before_it() {
-    let answer = raw_record("printer.local.", 1, "A", "192.168.1.9", 120);
+    let answer = raw_record("printer.local.", rtype::A, "A", "192.168.1.9", 120);
     let sent = answer
         .received_at
         .checked_sub(Duration::from_millis(300))
@@ -111,7 +123,7 @@ fn response_names_the_question_sent_just_before_it() {
     let mut s = Scheduler::default();
     s.note_query(
         "printer.local",
-        28,
+        rtype::AAAA,
         OwnQuery::Transmitted,
         sent,
         "eth0".into(),
@@ -129,7 +141,7 @@ fn response_names_the_question_sent_just_before_it() {
     let mut stale = Scheduler::default();
     stale.note_query(
         "printer.local",
-        28,
+        rtype::AAAA,
         OwnQuery::Transmitted,
         late,
         "eth0".into(),
@@ -142,9 +154,9 @@ fn refresh_postpones_the_stream_of_the_same_name_only() {
     // RFC 6762 §16: A-Z fold, other bytes compare exactly. A refresh in
     // another ASCII case postpones the stream of its name...
     let now = Instant::now();
-    let stream = Scheduler::continuous_key("\u{00C9}clair._http._tcp.local", 33);
+    let stream = Scheduler::continuous_key("\u{00C9}clair._http._tcp.local", rtype::SRV);
     let mut s = seeded(&stream.0, stream.1, Duration::from_secs(8), now);
-    s.postpone_continuous_for_refresh(&key("\u{00C9}CLAIR._HTTP._tcp.local", 33), now);
+    s.postpone_continuous_for_refresh(&key("\u{00C9}CLAIR._HTTP._tcp.local", rtype::SRV), now);
     assert_eq!(
         s.continuous()[&stream].next_due,
         now + Duration::from_secs(8),
@@ -158,7 +170,7 @@ fn refresh_postpones_the_stream_of_the_same_name_only() {
     // ...while `é` (U+00E9) is another name: its own stream starts,
     // and the `É` stream keeps its time.
     let later = now + Duration::from_secs(30);
-    s.postpone_continuous_for_refresh(&key("\u{00E9}clair._http._tcp.local", 33), later);
+    s.postpone_continuous_for_refresh(&key("\u{00E9}clair._http._tcp.local", rtype::SRV), later);
     assert_eq!(s.continuous().len(), 2);
     assert_eq!(
         s.continuous()[&stream].next_due,
@@ -174,15 +186,15 @@ fn eviction_keeps_refresh_summaries_of_live_names_by_ascii_case_only() {
     let now = Instant::now();
     let mut s = Scheduler::default();
     s.requeries_mut()
-        .insert(key("\u{00C9}CLAIR._HTTP._tcp.local", 33), (now, 1));
+        .insert(key("\u{00C9}CLAIR._HTTP._tcp.local", rtype::SRV), (now, 1));
     s.requeries_mut()
-        .insert(key("\u{00E9}clair._http._tcp.local", 33), (now, 1));
+        .insert(key("\u{00E9}clair._http._tcp.local", rtype::SRV), (now, 1));
     s.evict(HashSet::from([Scheduler::continuous_key(
         "\u{00C9}clair._http._tcp.local",
-        33,
+        rtype::SRV,
     )]));
     let left: Vec<_> = s.requeries().keys().cloned().collect();
-    assert_eq!(left, [key("\u{00C9}CLAIR._HTTP._tcp.local", 33)]);
+    assert_eq!(left, [key("\u{00C9}CLAIR._HTTP._tcp.local", rtype::SRV)]);
 }
 
 #[test]
@@ -190,7 +202,7 @@ fn enumeration_goodbye_drops_the_known_answer_but_keeps_the_type() {
     let mut s = Scheduler::default();
     let mut rec = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_ipp._tcp.local.",
         4500,
@@ -212,19 +224,25 @@ fn stale_overheard_question_suppresses_nothing() {
         return; // host clock too young to backdate
     };
     let mut s = Scheduler::default();
-    let q = raw_record("_ipp._tcp.local.", 12, "PTR", "", 0);
+    let q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
     s.note_overheard(&q, &[]);
     for (seen, _, _) in s.overheard_mut().values_mut() {
         *seen = old;
     }
-    assert!(!s.suppressed_by_overheard(&key("_ipp._tcp.local", 12), &[]));
+    assert!(!s.suppressed_by_overheard(&key("_ipp._tcp.local", rtype::PTR), &[]));
 }
 
 #[test]
 fn overheard_known_answers_only_count_on_their_own_link() {
-    let mut q = raw_record("_ipp._tcp.local.", 12, "PTR", "", 0);
+    let mut q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
     q.iface = "eth0".to_string();
-    let ka = raw_record("_ipp._tcp.local.", 12, "PTR", "P._ipp._tcp.local.", 4500);
+    let ka = raw_record(
+        "_ipp._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "P._ipp._tcp.local.",
+        4500,
+    );
     let local = |iface: &str| {
         vec![browse::KnownAnswer {
             target: "P._ipp._tcp.local".to_string(),
@@ -232,7 +250,7 @@ fn overheard_known_answers_only_count_on_their_own_link() {
             iface: iface.to_string(),
         }]
     };
-    let k = key("_ipp._tcp.local", 12);
+    let k = key("_ipp._tcp.local", rtype::PTR);
     let mut s = Scheduler::default();
     s.note_overheard(&q, std::slice::from_ref(&ka));
     // The remote querier listed P; we know P only from another link,
@@ -247,10 +265,10 @@ fn advancing_or_postponing_keeps_existing_deadlines_honest() {
     let now = Instant::now();
     // No stream for the key: advancing creates none.
     let mut s = Scheduler::default();
-    s.advance_continuous(&key("_ipp._tcp.local", 12), now);
+    s.advance_continuous(&key("_ipp._tcp.local", rtype::PTR), now);
     assert!(s.continuous().is_empty());
     // A stream already due later than the refresh floor keeps its time.
-    let k = key("_http._tcp.local", 12);
+    let k = key("_http._tcp.local", rtype::PTR);
     let mut s = seeded(&k.0, k.1, Duration::from_secs(8), now);
     let later = now + Duration::from_secs(3600);
     s.continuous_mut().get_mut(&k).unwrap().next_due = later;
@@ -263,13 +281,14 @@ fn eviction_drops_refresh_summaries_of_dead_interests() {
     let now = Instant::now();
     let mut s = Scheduler::default();
     s.requeries_mut()
-        .insert(key("_HTTP._tcp.local", 12), (now, 1));
-    s.requeries_mut().insert(key("gone.local", 1), (now, 1));
-    s.evict(HashSet::from([key("_http._tcp.local", 12)]));
+        .insert(key("_HTTP._tcp.local", rtype::PTR), (now, 1));
+    s.requeries_mut()
+        .insert(key("gone.local", rtype::A), (now, 1));
+    s.evict(HashSet::from([key("_http._tcp.local", rtype::PTR)]));
     let left: Vec<_> = s.requeries().keys().cloned().collect();
     assert_eq!(
         left,
-        [key("_HTTP._tcp.local", 12)],
+        [key("_HTTP._tcp.local", rtype::PTR)],
         "matched case-insensitively"
     );
 }

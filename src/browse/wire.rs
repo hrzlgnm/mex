@@ -111,7 +111,7 @@ pub(crate) fn unescape_name(name: &str) -> String {
 /// `unescape_name`; any other rdata (TXT text) exactly as stored.
 pub(crate) fn display_rdata(rtype: u16, rdata: &str) -> String {
     match rtype {
-        2 | 5 | 12 | 33 | 47 => unescape_name(rdata),
+        rtype::NS | rtype::CNAME | rtype::PTR | rtype::SRV | rtype::NSEC => unescape_name(rdata),
         _ => rdata.to_string(),
     }
 }
@@ -164,7 +164,7 @@ pub(crate) fn parse_packet_at(
     // `Packet::parse` moves the first OPT pseudo-record out of the
     // Additional section into the header; drop its walked entry too, so
     // walked and parsed records stay aligned.
-    if let Some(i) = wire.additional.iter().position(|w| w.rtype == OPT_TYPE) {
+    if let Some(i) = wire.additional.iter().position(|w| w.rtype == rtype::OPT) {
         wire.additional.remove(i);
     }
     let dst_is_multicast = mdns_multicast_dest(&dst);
@@ -437,10 +437,43 @@ pub(super) struct WireRecord {
     pub(super) rdlength: u16,
 }
 
-/// EDNS0 OPT pseudo-record (RFC 6891): carries options such as Apple's
-/// Owner option, not data about any name, so it is never a row or a
-/// sighting.
-pub(super) const OPT_TYPE: u16 = 41;
+/// DNS TYPE / QTYPE codes mex names (IANA DNS parameters registry): the
+/// in-scope answer and question types (`anomalies::is_mdns_answer_type`
+/// / `is_mdns_question_type`), plus SOA and OPT, which mex recognises
+/// without ever filing them as rows. Raw `u16`s, as `RawRecord::rtype`
+/// holds them; simple-dns exposes no public `const` codes.
+///
+/// Use them qualified (`rtype::SRV`) or imported by name: in a pattern
+/// an uppercase identifier that is not in scope is a catch-all binding.
+pub mod rtype {
+    /// Host address, IPv4 (RFC 1035).
+    pub const A: u16 = 1;
+    /// Authoritative name server (RFC 1035).
+    pub const NS: u16 = 2;
+    /// Canonical name (RFC 1035).
+    pub const CNAME: u16 = 5;
+    /// Start of a zone of authority (RFC 1035): unicast-style, never in
+    /// scope.
+    pub const SOA: u16 = 6;
+    /// Domain name pointer (RFC 1035).
+    pub const PTR: u16 = 12;
+    /// Host information (RFC 1035).
+    pub const HINFO: u16 = 13;
+    /// Text strings (RFC 1035).
+    pub const TXT: u16 = 16;
+    /// Host address, IPv6 (RFC 3596).
+    pub const AAAA: u16 = 28;
+    /// Service location (RFC 2782).
+    pub const SRV: u16 = 33;
+    /// EDNS0 OPT pseudo-record (RFC 6891): carries options such as
+    /// Apple's Owner option, not data about any name, so it is never a
+    /// row or a sighting.
+    pub const OPT: u16 = 41;
+    /// Next secure record (RFC 4034; mDNS negative answers, RFC 6762 §6.1).
+    pub const NSEC: u16 = 47;
+    /// QTYPE-only wildcard, every type (RFC 1035 §3.2.3).
+    pub const ANY: u16 = 255;
+}
 
 /// Private-use type (RFC 6895 §3.1) that out-of-scope records are
 /// relabelled to before parsing, so the parser keeps their rdata as
@@ -449,7 +482,7 @@ pub(super) const OPAQUE_TYPE: u16 = 65280;
 
 /// Whether a parsed record is the OPT pseudo-record.
 pub(super) fn is_opt(rec: &ResourceRecord<'_>, wire: Option<WireRecord>) -> bool {
-    wire.map_or_else(|| u16::from(rec.rdata.type_code()), |w| w.rtype) == OPT_TYPE
+    wire.map_or_else(|| u16::from(rec.rdata.type_code()), |w| w.rtype) == rtype::OPT
 }
 
 /// Walked record headers per section, in wire order.
@@ -499,7 +532,7 @@ pub(super) fn walk_records(raw: &[u8]) -> Option<(Vec<u8>, WalkedSections)> {
         if offset > raw.len() {
             return None;
         }
-        if rtype != OPT_TYPE && !crate::anomalies::is_mdns_answer_type(rtype) {
+        if rtype != rtype::OPT && !crate::anomalies::is_mdns_answer_type(rtype) {
             bytes[type_at..type_at + 2].copy_from_slice(&OPAQUE_TYPE.to_be_bytes());
         }
         let section = if index < answers {
@@ -507,7 +540,7 @@ pub(super) fn walk_records(raw: &[u8]) -> Option<(Vec<u8>, WalkedSections)> {
         } else if index < answers + authority {
             &mut out.authority
         } else {
-            if rtype == OPT_TYPE && !out.additional.iter().any(|w| w.rtype == OPT_TYPE) {
+            if rtype == rtype::OPT && !out.additional.iter().any(|w| w.rtype == rtype::OPT) {
                 out.extended_rcode = raw[type_at + 4];
             }
             &mut out.additional
@@ -545,20 +578,20 @@ pub fn record_fields(wire: &[u8], rtype: u16) -> Vec<RecordField> {
     ];
 
     let data_fields = match rtype {
-        1 if rdata_len == 4 => vec![record_field("IPv4 address", length_end, rdata_end)],
-        28 if rdata_len == 16 => vec![record_field("IPv6 address", length_end, rdata_end)],
-        2 | 5 | 12 => wire_name_end(wire, length_end)
+        rtype::A if rdata_len == 4 => vec![record_field("IPv4 address", length_end, rdata_end)],
+        rtype::AAAA if rdata_len == 16 => vec![record_field("IPv6 address", length_end, rdata_end)],
+        rtype::NS | rtype::CNAME | rtype::PTR => wire_name_end(wire, length_end)
             .filter(|end| *end == rdata_end)
             .map(|end| {
                 let label = match rtype {
-                    2 => "Name server",
-                    5 => "Canonical name",
+                    rtype::NS => "Name server",
+                    rtype::CNAME => "Canonical name",
                     _ => "PTR target",
                 };
                 vec![record_field(label, length_end, end)]
             })
             .unwrap_or_default(),
-        33 if rdata_len >= 7 => {
+        rtype::SRV if rdata_len >= 7 => {
             let target_start = length_end + 6;
             wire_name_end(wire, target_start)
                 .filter(|end| *end == rdata_end)
@@ -572,7 +605,7 @@ pub fn record_fields(wire: &[u8], rtype: u16) -> Vec<RecordField> {
                 })
                 .unwrap_or_default()
         }
-        16 => txt_string_fields(wire, length_end, rdata_end),
+        rtype::TXT => txt_string_fields(wire, length_end, rdata_end),
         _ => Vec::new(),
     };
     fields.extend(data_fields);
@@ -708,11 +741,11 @@ pub(super) fn txt_string_fields(wire: &[u8], start: usize, end: usize) -> Vec<Re
 /// codes such as ANY (255), which have no `TYPE` counterpart.
 pub fn record_type_from_u16(rtype: u16) -> Option<TYPE> {
     match rtype {
-        12 => Some(TYPE::PTR),
-        33 => Some(TYPE::SRV),
-        16 => Some(TYPE::TXT),
-        1 => Some(TYPE::A),
-        28 => Some(TYPE::AAAA),
+        rtype::PTR => Some(TYPE::PTR),
+        rtype::SRV => Some(TYPE::SRV),
+        rtype::TXT => Some(TYPE::TXT),
+        rtype::A => Some(TYPE::A),
+        rtype::AAAA => Some(TYPE::AAAA),
         _ => None,
     }
 }
@@ -764,16 +797,16 @@ pub(crate) fn is_local_name(name: &str) -> bool {
 /// so mex never names a type it does not support. Single source for
 /// both directions of the mapping.
 pub(super) const RTYPE_NAMES: &[(u16, &str)] = &[
-    (1, "A"),
-    (2, "NS"),
-    (5, "CNAME"),
-    (12, "PTR"),
-    (13, "HINFO"),
-    (16, "TXT"),
-    (28, "AAAA"),
-    (33, "SRV"),
-    (47, "NSEC"),
-    (255, "ANY"),
+    (rtype::A, "A"),
+    (rtype::NS, "NS"),
+    (rtype::CNAME, "CNAME"),
+    (rtype::PTR, "PTR"),
+    (rtype::HINFO, "HINFO"),
+    (rtype::TXT, "TXT"),
+    (rtype::AAAA, "AAAA"),
+    (rtype::SRV, "SRV"),
+    (rtype::NSEC, "NSEC"),
+    (rtype::ANY, "ANY"),
 ];
 
 /// Mnemonic for a numeric type, if it has one in `RTYPE_NAMES`.
@@ -809,7 +842,7 @@ pub(crate) fn nsec_address_types(rdata: &str) -> (Vec<u16>, bool) {
     };
     for t in bitmap.split_whitespace().filter_map(rtype_from_str) {
         match t {
-            1 | 28 => address.push(t),
+            rtype::A | rtype::AAAA => address.push(t),
             _ => other = true,
         }
     }

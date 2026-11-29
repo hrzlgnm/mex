@@ -49,7 +49,7 @@ fn more_than_ten_queriers_inside_the_window_all_stay() {
 #[test]
 fn self_rows_follow_the_same_window() {
     let mut app = test_service_app();
-    app.route_own_question("Test._http._tcp.local.", 16, false);
+    app.route_own_question("Test._http._tcp.local.", rtype::TXT, false);
     assert_eq!(dumped_sources(&app), vec![SELF_SOURCE_LABEL.to_string()]);
     // Re-sent at the normal cadence: the row stays.
     age_questions(&mut app, SELF_SOURCE, QUESTION_WINDOW.as_secs() - 60);
@@ -67,7 +67,7 @@ fn enumeration_questions_age_out_too() {
     let q = querier(1);
     app.ingest_event(&query_event(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -92,7 +92,7 @@ fn promotion_keeps_parked_rows_and_carries_cap_drops() {
     // PTR without SRV: a pending instance. Only our own sends file
     // question rows there.
     ingest(&mut app, &ptr_record(4500));
-    app.route_own_question("Test._http._tcp.local.", 16, false);
+    app.route_own_question("Test._http._tcp.local.", rtype::TXT, false);
     assert_eq!(app.pending_instances[0].questions.len(), 1);
     age_questions(&mut app, SELF_SOURCE, 600);
     // Cap drops recorded while parked carry over on promotion.

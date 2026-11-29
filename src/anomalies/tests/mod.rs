@@ -54,7 +54,7 @@ fn rec_with(
             .split('.')
             .map(|label| label.as_bytes().to_vec())
             .collect(),
-        ptr_target_labels: (rtype == 12).then(|| {
+        ptr_target_labels: (rtype == rtype::PTR).then(|| {
             rdata
                 .trim_end_matches('.')
                 .split('.')

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 impl App {
     /// Live TXT pairs, deduped and sorted by key (expired and goodbye
@@ -16,7 +17,7 @@ impl App {
             .records
             .instance_rows(&service_key(&svc.instance, &svc.service_type))
         {
-            if rec.rtype != 16 || rec.ttl == 0 {
+            if rec.rtype != rtype::TXT || rec.ttl == 0 {
                 continue;
             }
             if rec.received_at.elapsed().as_secs() as u32 > rec.ttl {
@@ -52,9 +53,9 @@ impl App {
             ttl_remaining: Self::remaining_ttl(rec),
             // High-entropy TXT values and public IPv6 literals are
             // redacted for safe sharing.
-            rdata: if rec.rtype == 16 {
+            rdata: if rec.rtype == rtype::TXT {
                 dump::redact_txt_rdata(&rec.rdata)
-            } else if rec.rtype == 28 {
+            } else if rec.rtype == rtype::AAAA {
                 dump::redact_ip_literal(&rec.rdata)
             } else {
                 rec.rdata.clone()
@@ -180,11 +181,11 @@ impl App {
         diagnostics.insert("bytes_total".to_string(), diag.bytes_total);
         diagnostics.insert("records_total".to_string(), diag.records_total);
         for (t, label) in [
-            (12, "ptr"),
-            (33, "srv"),
-            (16, "txt"),
-            (1, "a"),
-            (28, "aaaa"),
+            (rtype::PTR, "ptr"),
+            (rtype::SRV, "srv"),
+            (rtype::TXT, "txt"),
+            (rtype::A, "a"),
+            (rtype::AAAA, "aaaa"),
         ] {
             diagnostics.insert(
                 format!("records_{label}"),
@@ -477,8 +478,8 @@ impl App {
                         // Reuse the safe-sharing redaction policy: TXT pairs
                         // redacted, public IPv6 literals masked.
                         rdata: a.rdata.clone().map(|d| match a.rtype {
-                            Some(16) => dump::redact_txt_rdata(&d),
-                            Some(28) => dump::redact_ip_literal(&d),
+                            Some(rtype::TXT) => dump::redact_txt_rdata(&d),
+                            Some(rtype::AAAA) => dump::redact_ip_literal(&d),
                             _ => d,
                         }),
                         source: a.source.clone(),

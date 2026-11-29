@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::browse::rtype;
 
 impl App {
     /// Nerd Font level icon for an anomaly severity, shown in place of the
@@ -112,7 +113,7 @@ impl App {
                     .instance_rows(&service_key(&service.instance, &service.service_type))
                     .into_iter()
                     .filter(|rec| {
-                        rec.rtype == 33
+                        rec.rtype == rtype::SRV
                             && rec.ttl > 0
                             && rec.received_at.elapsed().as_secs() <= u64::from(rec.ttl)
                     })
@@ -123,18 +124,20 @@ impl App {
                 }
                 targets.into_iter().flat_map(move |hostname| {
                     let service_id = service_id.clone();
-                    [1, 28].into_iter().filter_map(move |rtype| {
-                        self.scheduler
-                            .history(&Scheduler::provenance_key(&hostname, rtype))
-                            .and_then(|state| state.transmitted.map(|at| (state, at)))
-                            .map(|(state, transmitted_at)| anomalies::AddressQueryView {
-                                service: service_id.clone(),
-                                hostname: hostname.clone(),
-                                rtype,
-                                transmitted_at,
-                                interfaces: state.transmitted_interfaces.clone(),
-                            })
-                    })
+                    [rtype::A, rtype::AAAA]
+                        .into_iter()
+                        .filter_map(move |rtype| {
+                            self.scheduler
+                                .history(&Scheduler::provenance_key(&hostname, rtype))
+                                .and_then(|state| state.transmitted.map(|at| (state, at)))
+                                .map(|(state, transmitted_at)| anomalies::AddressQueryView {
+                                    service: service_id.clone(),
+                                    hostname: hostname.clone(),
+                                    rtype,
+                                    transmitted_at,
+                                    interfaces: state.transmitted_interfaces.clone(),
+                                })
+                        })
                 })
             })
             .collect();

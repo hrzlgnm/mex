@@ -46,7 +46,7 @@ fn app_with_sections(srv: browse::RecordSection, a: browse::RecordSection) -> Ap
     let ptr = ptr_record(120);
     let mut srv_rec = srv_record(120);
     srv_rec.section = srv;
-    let mut a_rec = raw_record("test.local.", 1, "A", "192.168.1.2", 120);
+    let mut a_rec = raw_record("test.local.", rtype::A, "A", "192.168.1.2", 120);
     a_rec.flush_bit = true;
     a_rec.section = a;
     ingest_packet(&mut app, packet(vec![ptr, srv_rec, a_rec]));
@@ -117,7 +117,13 @@ fn sourced_finding_rows_keep_source_and_message_columns() {
     service_with_txt(&mut app, "a=1; b=2");
     ingest(
         &mut app,
-        &raw_record("router.fritz.box.", 6, "TYPE6", "rdlength=30", 4500),
+        &raw_record(
+            "router.fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=30",
+            4500,
+        ),
     );
     let pos = app
         .display_items()

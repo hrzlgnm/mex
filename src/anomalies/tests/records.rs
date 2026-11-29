@@ -7,7 +7,7 @@ use super::*;
 fn port_zero_never_flagged() {
     let answers = vec![rec(
         "My._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 0 myhost.local.",
         120,
@@ -21,7 +21,7 @@ fn port_zero_never_flagged() {
 fn srv_target_outside_local_is_info() {
     let answers = vec![rec(
         "My._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 example.com.",
         120,
@@ -43,9 +43,23 @@ fn srv_target_outside_local_is_info() {
 #[test]
 fn txt_valueless_empty_and_missing_equals_quiet() {
     let answers = vec![
-        rec("X._http._tcp.local.", 16, "TXT", "flag-only", 120, true),
-        rec("X._http._tcp.local.", 16, "TXT", "", 120, true),
-        rec("X._http._tcp.local.", 16, "TXT", "k=v; bare", 120, true),
+        rec(
+            "X._http._tcp.local.",
+            rtype::TXT,
+            "TXT",
+            "flag-only",
+            120,
+            true,
+        ),
+        rec("X._http._tcp.local.", rtype::TXT, "TXT", "", 120, true),
+        rec(
+            "X._http._tcp.local.",
+            rtype::TXT,
+            "TXT",
+            "k=v; bare",
+            120,
+            true,
+        ),
     ];
     let found = analyze_service("X", "_http._tcp.local", "", &answers);
     assert!(!found.iter().any(|a| a.kind == AnomalyKind::TxtOversize));
@@ -54,7 +68,14 @@ fn txt_valueless_empty_and_missing_equals_quiet() {
 #[test]
 fn txt_oversize_flagged() {
     let big = "k=".to_string() + &"x".repeat(1400);
-    let answers = vec![rec("X._http._tcp.local.", 16, "TXT", &big, 120, true)];
+    let answers = vec![rec(
+        "X._http._tcp.local.",
+        rtype::TXT,
+        "TXT",
+        &big,
+        120,
+        true,
+    )];
     let found = analyze_service("X", "_http._tcp.local", "", &answers);
     assert!(found.iter().any(|a| a.kind == AnomalyKind::TxtOversize));
 }
@@ -67,7 +88,7 @@ fn txt_oversize_measures_wire_rdata() {
     let strings: Vec<&[u8]> = vec![&value; 5];
     let mut small = rec(
         "X._http._tcp.local.",
-        16,
+        rtype::TXT,
         "TXT",
         &"\u{fffd}".repeat(1200),
         4500,
@@ -86,7 +107,7 @@ fn txt_oversize_measures_wire_rdata() {
     let strings: Vec<&[u8]> = vec![&short; 330];
     let mut big = rec(
         "X._http._tcp.local.",
-        16,
+        rtype::TXT,
         "TXT",
         &vec!["k=v"; 330].join("; ")[..1290],
         4500,
@@ -104,7 +125,14 @@ fn txt_oversize_measures_wire_rdata() {
 #[test]
 fn srv_root_target_is_service_unavailable_note() {
     // RFC 2782: "." means the service is decidedly not available.
-    let answers = vec![rec("X._http._tcp.local.", 33, "SRV", "0 0 0 .", 120, true)];
+    let answers = vec![rec(
+        "X._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 0 .",
+        120,
+        true,
+    )];
     let found = analyze_service("X", "_http._tcp.local", "", &answers);
     let item = found
         .iter()
@@ -122,7 +150,7 @@ fn srv_root_target_is_service_unavailable_note() {
 fn srv_rejects_non_numeric_fields() {
     let answers = vec![rec(
         "My._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "fast quick 80 myhost.local.",
         120,
@@ -136,7 +164,7 @@ fn srv_rejects_non_numeric_fields() {
 fn srv_rejects_empty_dns_label_in_target() {
     let answers = vec![rec(
         "My._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 80 foo..local.",
         120,
@@ -148,7 +176,7 @@ fn srv_rejects_empty_dns_label_in_target() {
 
 #[test]
 fn txt_wire_overhead_alone_is_quiet() {
-    let mut r = rec("X._http._tcp.local.", 16, "TXT", "k=v", 120, true);
+    let mut r = rec("X._http._tcp.local.", rtype::TXT, "TXT", "k=v", 120, true);
     r.wire = vec![0u8; 1400];
     let found = analyze_service("X", "_http._tcp.local", "", &[r]);
     assert!(!found.iter().any(|a| a.kind == AnomalyKind::TxtOversize));

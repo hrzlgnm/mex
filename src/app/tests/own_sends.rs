@@ -9,7 +9,7 @@ use super::*;
 fn own(at: Instant, name: &str, iface: &str) -> browse::OwnSend {
     browse::OwnSend {
         known_answers: Vec::new(),
-        questions: vec![(name.to_string(), 33)],
+        questions: vec![(name.to_string(), rtype::SRV)],
         iface: iface.to_string(),
         ifindex: 2,
         v6: false,
@@ -171,7 +171,7 @@ fn a_responder_answering_our_known_answer_is_flagged() {
     let mut ev = event_for(&ptr);
     ev.received_at = ptr.received_at;
     let mut sent = own(base, "_http._tcp.local", "eth0");
-    sent.questions = vec![("_http._tcp.local".to_string(), 12)];
+    sent.questions = vec![("_http._tcp.local".to_string(), rtype::PTR)];
     sent.known_answers = vec![(
         "_http._tcp.local".to_string(),
         "Test._http._tcp.local".to_string(),

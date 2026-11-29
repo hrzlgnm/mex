@@ -6,6 +6,7 @@
 
 use super::rate::{record_content, QuestionTally};
 use super::*;
+use crate::browse::rtype;
 use crate::browse::Event;
 
 /// One question's queries carrying answers to it in their Additional
@@ -27,7 +28,7 @@ struct Misplaced {
 /// is a known answer (RFC 6762 §7.1); any other suppresses nothing in
 /// either section.
 fn answers(r: &RawRecord, q: &RawRecord) -> bool {
-    r.name.eq_ignore_ascii_case(&q.name) && (q.rtype == 255 || r.rtype == q.rtype)
+    r.name.eq_ignore_ascii_case(&q.name) && (q.rtype == rtype::ANY || r.rtype == q.rtype)
 }
 
 /// `misplaced-known-answer` (#424): a querier listing the answers it

@@ -33,7 +33,7 @@ fn an_expired_srv_keeps_the_header_but_stops_address_queries() {
     ingest(&mut app, &srv_record(120));
     assert!(app
         .desired_continuous()
-        .contains_key(&("test.local".to_string(), 1)));
+        .contains_key(&("test.local".to_string(), rtype::A)));
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn a_dot_target_names_no_host() {
     // RFC 2782: a `.` target means the service isn't offered here, so
     // it names no host and drives no address queries.
     let mut app = service_with_expired_srv();
-    let mut none = raw_record("Test._http._tcp.local.", 33, "SRV", "0 0 0 .", 120);
+    let mut none = raw_record("Test._http._tcp.local.", rtype::SRV, "SRV", "0 0 0 .", 120);
     none.flush_bit = true;
     ingest(&mut app, &none);
     assert!(app.service_live_hosts(&app.services[0]).is_empty());
@@ -50,7 +50,7 @@ fn a_dot_target_names_no_host() {
 
 /// An A record for test.local at 83% of its 120 s TTL: refresh due.
 fn address_due() -> browse::RawRecord {
-    let mut a = raw_record("test.local.", 1, "A", "192.168.1.10", 120);
+    let mut a = raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120);
     a.flush_bit = true;
     a.received_at = Instant::now() - Duration::from_secs(100);
     a
@@ -60,7 +60,7 @@ fn refreshes_address(app: &App) -> bool {
     app.scheduler
         .refresh_rows()
         .keys()
-        .any(|r| r.0 == "test.local" && r.1 == 1)
+        .any(|r| r.0 == "test.local" && r.1 == rtype::A)
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn a_sibling_naming_the_host_keeps_its_address_refreshed() {
     let mut app = service_with_expired_srv();
     let mut ptr = raw_record(
         "_ipp._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "Other._ipp._tcp.local.",
         4500,
@@ -88,7 +88,7 @@ fn a_sibling_naming_the_host_keeps_its_address_refreshed() {
     ingest(&mut app, &ptr);
     let mut srv = raw_record(
         "Other._ipp._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 631 test.local.",
         120,
@@ -111,7 +111,7 @@ fn every_live_host_is_asked_for_its_addresses() {
     ingest(&mut app, &ptr_record(4500));
     let mut alt = raw_record(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 8080 Alt.local.",
         120,
@@ -122,13 +122,13 @@ fn every_live_host_is_asked_for_its_addresses() {
     assert_eq!(app.services[0].hostname, "test.local.");
     let asked = |app: &App, host: &str| {
         let wanted = app.desired_continuous();
-        [1, 28]
+        [rtype::A, rtype::AAAA]
             .iter()
             .all(|t| wanted.contains_key(&(host.to_string(), *t)))
     };
     assert!(asked(&app, "test.local") && asked(&app, "alt.local"));
     assert_eq!(
-        app.desired_continuous()[&("alt.local".to_string(), 1)],
+        app.desired_continuous()[&("alt.local".to_string(), rtype::A)],
         "Alt.local",
         "wire case kept"
     );
@@ -136,7 +136,7 @@ fn every_live_host_is_asked_for_its_addresses() {
         .records
         .instance_rows_mut("Test._http._tcp.local")
         .iter_mut()
-        .filter(|r| r.rtype == 33 && r.rdata.ends_with(" test.local."))
+        .filter(|r| r.rtype == rtype::SRV && r.rdata.ends_with(" test.local."))
     {
         rec.received_at = Instant::now() - Duration::from_secs(200);
     }

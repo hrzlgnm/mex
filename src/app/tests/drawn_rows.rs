@@ -22,12 +22,15 @@ fn answers_click_selects_the_drawn_record_after_a_reorder() {
         .position(|l| l.starts_with("│SRV"))
         .unwrap_or_else(|| panic!("SRV row: {lines:#?}"));
     // An address record lands before the click: it sorts above SRV.
-    ingest(&mut app, &addr(28, "fd00::9", "192.168.1.2:5353"));
+    ingest(&mut app, &addr(rtype::AAAA, "fd00::9", "192.168.1.2:5353"));
     let reordered = app
         .display_detail()
         .map(|d| app.detail_ordered_answers(&d))
         .unwrap();
-    let srv_pos = reordered.iter().position(|r| r.rtype == 33).unwrap();
+    let srv_pos = reordered
+        .iter()
+        .position(|r| r.rtype == rtype::SRV)
+        .unwrap();
     let drawn_pos = lines[..srv]
         .iter()
         .filter(|l| l.contains("192.168.1.2:5353"))
@@ -35,7 +38,7 @@ fn answers_click_selects_the_drawn_record_after_a_reorder() {
     assert_ne!(srv_pos, drawn_pos, "the reorder moves SRV in the list");
     app.click_answers(area.y + srv as u16);
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33, "the drawn SRV"),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV, "the drawn SRV"),
         _ => panic!("cursor on a record"),
     }
 }
@@ -118,10 +121,16 @@ fn click_on_a_question_aged_out_since_the_draw_selects_nothing() {
 fn paging_matches_drawn_records_whatever_their_name_case() {
     // A replacing copy may differ in owner-name case only (#403): the
     // drawn row still counts as that record.
-    let drawn = raw_record("Test._http._tcp.local.", 16, "TXT", "a=1", 120);
+    let drawn = raw_record("Test._http._tcp.local.", rtype::TXT, "TXT", "a=1", 120);
     let mut replaced = drawn.clone();
     replaced.name = "TEST._http._tcp.local.".to_string();
-    let other = raw_record("Test._http._tcp.local.", 33, "SRV", "0 0 80 x.", 120);
+    let other = raw_record(
+        "Test._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 80 x.",
+        120,
+    );
     let rows = DrawnRows::new(
         vec![
             DetailCursorKey::record(&drawn),
@@ -149,14 +158,14 @@ fn row_identities_follow_the_ingest_rules() {
     let other_type = DetailCursorKey::question("Test._http._tcp.local.", "SRV", src);
     assert!(!asked.same_row(&other_type));
     // A record is never a question.
-    let rec = raw_record("Test._http._tcp.local.", 16, "TXT", "a=1", 120);
+    let rec = raw_record("Test._http._tcp.local.", rtype::TXT, "TXT", "a=1", 120);
     assert!(!DetailCursorKey::record(&rec).same_row(&asked));
     assert!(!asked.same_row(&DetailCursorKey::record(&rec)));
     // PTR targets are names: their case folds (enum rows replace by a
     // case-folded target); other rdata, like TXT, compares exactly.
     let ptr = raw_record(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         "_ipp._tcp.local.",
         4500,

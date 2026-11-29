@@ -12,23 +12,26 @@ fn rfc_nsec_with_srv_denies_absent_type_for_that_service_only() {
     app.ingest_event(&packet(vec![
         srv_on_knulp(DACP),
         a_knulp(),
-        raw_record("knulp.local.", 47, "NSEC", "knulp.local. A", 120),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
     ]));
-    assert!(live_rows(&app, DACP).contains(&1), "A stays");
+    assert!(live_rows(&app, DACP).contains(&rtype::A), "A stays");
     assert!(
-        !live_rows(&app, DACP).contains(&28),
+        !live_rows(&app, DACP).contains(&rtype::AAAA),
         "earlier AAAA taken back"
     );
-    assert!(live_rows(&app, SMB).contains(&28), "sibling keeps its AAAA");
+    assert!(
+        live_rows(&app, SMB).contains(&rtype::AAAA),
+        "sibling keeps its AAAA"
+    );
     // A later AAAA is not filed on _dacp either.
     ingest(
         &mut app,
-        &raw_record("knulp.local.", 28, "AAAA", "fd00::2", 120),
+        &raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::2", 120),
     );
-    assert!(!live_rows(&app, DACP).contains(&28));
-    assert!(live_rows(&app, SMB).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
+    assert!(live_rows(&app, SMB).contains(&rtype::AAAA));
     // The NSEC row itself stays visible, and the host still lists v6.
-    assert!(live_rows(&app, DACP).contains(&47));
+    assert!(live_rows(&app, DACP).contains(&rtype::NSEC));
     assert!(app
         .host_addresses("knulp.local")
         .iter()
@@ -40,10 +43,10 @@ fn hostname_nsec_without_srv_in_packet_denies_nothing() {
     let mut app = knulp_app();
     app.ingest_event(&packet(vec![
         a_knulp(),
-        raw_record("knulp.local.", 47, "NSEC", "knulp.local. A", 120),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
     ]));
-    assert!(live_rows(&app, DACP).contains(&28));
-    assert!(live_rows(&app, SMB).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::AAAA));
+    assert!(live_rows(&app, SMB).contains(&rtype::AAAA));
 }
 
 #[test]
@@ -51,10 +54,16 @@ fn legacy_instance_nsec_denies_listed_types_and_is_flagged() {
     let mut app = knulp_app();
     ingest(
         &mut app,
-        &raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 120),
+        &raw_record(
+            DACP,
+            rtype::NSEC,
+            "NSEC",
+            "iTunes_Ctrl._dacp._tcp.local. AAAA",
+            120,
+        ),
     );
-    assert!(!live_rows(&app, DACP).contains(&28));
-    assert!(live_rows(&app, SMB).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
+    assert!(live_rows(&app, SMB).contains(&rtype::AAAA));
     let found: Vec<_> = app
         .anomalies()
         .into_iter()
@@ -72,13 +81,13 @@ fn compliant_instance_nsec_denies_nothing() {
         &mut app,
         &raw_record(
             DACP,
-            47,
+            rtype::NSEC,
             "NSEC",
             "iTunes_Ctrl._dacp._tcp.local. TXT SRV",
             120,
         ),
     );
-    assert!(live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::AAAA));
     assert!(!app
         .anomalies()
         .iter()
@@ -88,16 +97,24 @@ fn compliant_instance_nsec_denies_nothing() {
 #[test]
 fn goodbye_lifts_the_denial_and_the_next_aaaa_files_again() {
     let mut app = knulp_app();
-    let legacy = |ttl| raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", ttl);
+    let legacy = |ttl| {
+        raw_record(
+            DACP,
+            rtype::NSEC,
+            "NSEC",
+            "iTunes_Ctrl._dacp._tcp.local. AAAA",
+            ttl,
+        )
+    };
     ingest(&mut app, &legacy(120));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
     app.ingest_event(&packet(vec![legacy(0)]));
     ingest(
         &mut app,
-        &raw_record("knulp.local.", 28, "AAAA", "fd00::3", 120),
+        &raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::3", 120),
     );
     assert!(
-        live_rows(&app, DACP).contains(&28),
+        live_rows(&app, DACP).contains(&rtype::AAAA),
         "files again after the goodbye"
     );
 }
@@ -105,15 +122,21 @@ fn goodbye_lifts_the_denial_and_the_next_aaaa_files_again() {
 #[test]
 fn expired_denial_stops_applying() {
     let mut app = knulp_app();
-    let mut nsec = raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 1);
+    let mut nsec = raw_record(
+        DACP,
+        rtype::NSEC,
+        "NSEC",
+        "iTunes_Ctrl._dacp._tcp.local. AAAA",
+        1,
+    );
     nsec.received_at = Instant::now() - Duration::from_secs(5);
     app.ingest_event(&packet(vec![nsec]));
     app.evict_expired();
     ingest(
         &mut app,
-        &raw_record("knulp.local.", 28, "AAAA", "fd00::4", 120),
+        &raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::4", 120),
     );
-    assert!(live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::AAAA));
 }
 
 #[test]
@@ -121,19 +144,19 @@ fn denied_type_drives_no_interest_unless_a_sibling_wants_it() {
     let mut app = knulp_app();
     let denial = |inst: &str| {
         let owner = inst.trim_end_matches('.');
-        raw_record(inst, 47, "NSEC", &format!("{owner}. AAAA"), 120)
+        raw_record(inst, rtype::NSEC, "NSEC", &format!("{owner}. AAAA"), 120)
     };
     ingest(&mut app, &denial(DACP));
     let wants_aaaa = |app: &App| {
         app.desired_continuous()
-            .contains_key(&("knulp.local".to_string(), 28))
+            .contains_key(&("knulp.local".to_string(), rtype::AAAA))
     };
     assert!(wants_aaaa(&app), "_smb still wants knulp AAAA");
     ingest(&mut app, &denial(SMB));
     assert!(!wants_aaaa(&app), "no service wants it any more");
     assert!(app
         .desired_continuous()
-        .contains_key(&("knulp.local".to_string(), 1)));
+        .contains_key(&("knulp.local".to_string(), rtype::A)));
 }
 
 #[test]
@@ -142,7 +165,13 @@ fn ipv4_only_service_with_live_a_is_not_unresolved() {
     ingest(&mut app, &a_knulp());
     ingest(
         &mut app,
-        &raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 120),
+        &raw_record(
+            DACP,
+            rtype::NSEC,
+            "NSEC",
+            "iTunes_Ctrl._dacp._tcp.local. AAAA",
+            120,
+        ),
     );
     assert!(!app.anomalies().iter().any(|a| {
         a.kind == anomalies::AnomalyKind::UnresolvedSrvTarget
@@ -155,7 +184,13 @@ fn dump_lists_denials_and_omits_denied_rows() {
     let mut app = knulp_app();
     ingest(
         &mut app,
-        &raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 120),
+        &raw_record(
+            DACP,
+            rtype::NSEC,
+            "NSEC",
+            "iTunes_Ctrl._dacp._tcp.local. AAAA",
+            120,
+        ),
     );
     let dump = app.state_dump();
     let dacp = dump
@@ -163,7 +198,7 @@ fn dump_lists_denials_and_omits_denied_rows() {
         .iter()
         .find(|s| s.instance == "iTunes_Ctrl")
         .expect("dumped");
-    assert!(!dacp.answers.iter().any(|r| r.rtype == 28));
+    assert!(!dacp.answers.iter().any(|r| r.rtype == rtype::AAAA));
     assert_eq!(dacp.address_denials.len(), 1);
     assert_eq!(dacp.address_denials[0].rtype_str, "AAAA");
     assert_eq!(dacp.address_denials[0].form, "legacy");
@@ -180,22 +215,22 @@ fn rfc_goodbye_lifts_without_a_live_srv_in_the_packet() {
     let mut app = knulp_app();
     app.ingest_event(&packet(vec![
         srv_on_knulp(DACP),
-        raw_record("knulp.local.", 47, "NSEC", "knulp.local. A", 120),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
     ]));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
     // A lone NSEC goodbye (no SRV in its packet) still lifts it.
     app.ingest_event(&packet(vec![raw_record(
         "knulp.local.",
-        47,
+        rtype::NSEC,
         "NSEC",
         "knulp.local. A",
         0,
     )]));
     ingest(
         &mut app,
-        &raw_record("knulp.local.", 28, "AAAA", "fd00::5", 120),
+        &raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::5", 120),
     );
-    assert!(live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::AAAA));
 }
 
 #[test]
@@ -204,39 +239,39 @@ fn newer_nsec_bitmap_replaces_the_denial() {
     let nsec = |types: &str| {
         raw_record(
             "knulp.local.",
-            47,
+            rtype::NSEC,
             "NSEC",
             &format!("knulp.local. {types}"),
             120,
         )
     };
     app.ingest_event(&packet(vec![srv_on_knulp(DACP), nsec("A")]));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
     // The host gained IPv6: the new bitmap lists AAAA, lifting it.
     app.ingest_event(&packet(vec![srv_on_knulp(DACP), nsec("A AAAA")]));
     ingest(
         &mut app,
-        &raw_record("knulp.local.", 28, "AAAA", "fd00::6", 120),
+        &raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::6", 120),
     );
-    assert!(live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::AAAA));
     // Legacy form: a compliant instance NSEC lifts its denial too.
     let legacy = |types: &str| {
         raw_record(
             DACP,
-            47,
+            rtype::NSEC,
             "NSEC",
             &format!("iTunes_Ctrl._dacp._tcp.local. {types}"),
             120,
         )
     };
     ingest(&mut app, &legacy("AAAA"));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
     ingest(&mut app, &legacy("TXT SRV"));
     ingest(
         &mut app,
-        &raw_record("knulp.local.", 28, "AAAA", "fd00::7", 120),
+        &raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::7", 120),
     );
-    assert!(live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::AAAA));
 }
 
 #[test]
@@ -245,10 +280,10 @@ fn same_packet_additional_is_never_filed_on_a_denying_service() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
-    let key = ("knulp.local".to_string(), 28);
+    let key = ("knulp.local".to_string(), rtype::AAAA);
     let undamped = Duration::from_secs(4);
     app.scheduler.continuous_mut().insert(
         key.clone(),
@@ -263,10 +298,16 @@ fn same_packet_additional_is_never_filed_on_a_denying_service() {
     aaaa.flush_bit = true;
     app.ingest_event(&packet(vec![
         srv_on_knulp(DACP),
-        raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 120),
+        raw_record(
+            DACP,
+            rtype::NSEC,
+            "NSEC",
+            "iTunes_Ctrl._dacp._tcp.local. AAAA",
+            120,
+        ),
         aaaa,
     ]));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
     // Never filed, so its cache-flush bit didn't damp the stream.
     assert_eq!(
         app.scheduler.continuous().get(&key).unwrap().interval,
@@ -280,18 +321,24 @@ fn pending_instance_picks_up_a_legacy_denial_on_promotion() {
     // PTR seen, SRV not yet: the instance is pending.
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(
         &mut app,
-        &raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 120),
+        &raw_record(
+            DACP,
+            rtype::NSEC,
+            "NSEC",
+            "iTunes_Ctrl._dacp._tcp.local. AAAA",
+            120,
+        ),
     );
     // AAAA arrives before the SRV (pending address), then the SRV.
     ingest(&mut app, &aaaa_knulp());
     ingest(&mut app, &a_knulp());
     ingest(&mut app, &srv_on_knulp(DACP));
-    assert!(live_rows(&app, DACP).contains(&1));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::A));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
 }
 
 #[test]
@@ -302,7 +349,13 @@ fn denials_from_several_responders_collapse() {
         "[fd00::d250:99ff:fe3b:8ce1]:5353",
         "172.17.0.1:5353",
     ] {
-        let mut nsec = raw_record(DACP, 47, "NSEC", "iTunes_Ctrl._dacp._tcp.local. AAAA", 120);
+        let mut nsec = raw_record(
+            DACP,
+            rtype::NSEC,
+            "NSEC",
+            "iTunes_Ctrl._dacp._tcp.local. AAAA",
+            120,
+        );
         nsec.source = source.parse().unwrap();
         ingest(&mut app, &nsec);
     }
@@ -322,11 +375,11 @@ fn rfc_denial_is_host_scoped_in_query_interest() {
     app.ingest_event(&packet(vec![
         srv_on_knulp(DACP),
         srv_on_knulp(SMB),
-        raw_record("knulp.local.", 47, "NSEC", "knulp.local. A", 120),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
     ]));
     let desired = app.desired_continuous();
-    assert!(!desired.contains_key(&("knulp.local".to_string(), 28)));
-    assert!(desired.contains_key(&("knulp.local".to_string(), 1)));
+    assert!(!desired.contains_key(&("knulp.local".to_string(), rtype::AAAA)));
+    assert!(desired.contains_key(&("knulp.local".to_string(), rtype::A)));
 }
 
 // Follow-ups from the #245 review (#255).
@@ -336,10 +389,10 @@ fn withheld_address_of_an_alternate_target_stays_in_the_header() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
-    let mut alt = raw_record(DACP, 33, "SRV", "0 0 3689 other.local.", 120);
+    let mut alt = raw_record(DACP, rtype::SRV, "SRV", "0 0 3689 other.local.", 120);
     alt.flush_bit = true;
     alt.source = "192.168.178.9:5353".parse().unwrap();
     ingest(&mut app, &alt);
@@ -353,8 +406,11 @@ fn withheld_address_of_an_alternate_target_stays_in_the_header() {
     } else {
         "knulp.local."
     };
-    ingest(&mut app, &raw_record(other, 28, "AAAA", "fd00::a", 120));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    ingest(
+        &mut app,
+        &raw_record(other, rtype::AAAA, "AAAA", "fd00::a", 120),
+    );
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
     assert!(
         app.host_addresses(&selected).iter().any(|a| a == "fd00::a"),
         "withheld AAAA of the alternate target {other} still listed"
@@ -366,12 +422,12 @@ fn legacy_denial_for_an_instance_first_seen_in_the_same_packet() {
     let mut app = App::new().unwrap();
     // PTR and instance NSEC together, no SRV yet.
     app.ingest_event(&packet(vec![
-        raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
         legacy_aaaa_denial(),
     ]));
     ingest(&mut app, &aaaa_knulp());
     ingest(&mut app, &srv_on_knulp(DACP));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
 }
 
 #[test]
@@ -382,7 +438,7 @@ fn expired_nsec_never_removes_live_rows() {
     stale.received_at = Instant::now() - Duration::from_secs(5);
     app.ingest_event(&packet(vec![stale]));
     assert!(
-        live_rows(&app, DACP).contains(&28),
+        live_rows(&app, DACP).contains(&rtype::AAAA),
         "no evict needed: never removed"
     );
 }
@@ -411,20 +467,20 @@ fn new_sibling_backfills_an_address_only_held_as_withheld() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
     ingest(&mut app, &legacy_aaaa_denial());
     ingest(&mut app, &aaaa_knulp());
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
     // _smb appears on the same host without that denial.
     ingest(
         &mut app,
-        &raw_record("_smb._tcp.local.", 12, "PTR", SMB, 4500),
+        &raw_record("_smb._tcp.local.", rtype::PTR, "PTR", SMB, 4500),
     );
     ingest(&mut app, &srv_on_knulp(SMB));
-    assert!(live_rows(&app, SMB).contains(&28));
-    assert!(!live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, SMB).contains(&rtype::AAAA));
+    assert!(!live_rows(&app, DACP).contains(&rtype::AAAA));
 }
 
 #[test]
@@ -433,11 +489,14 @@ fn nsec_rows_survive_promotion_and_srv_order() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &legacy_aaaa_denial());
     ingest(&mut app, &srv_on_knulp(DACP));
-    assert!(live_rows(&app, DACP).contains(&47), "NSEC row carried over");
+    assert!(
+        live_rows(&app, DACP).contains(&rtype::NSEC),
+        "NSEC row carried over"
+    );
     assert!(app
         .anomalies()
         .iter()
@@ -446,14 +505,14 @@ fn nsec_rows_survive_promotion_and_srv_order() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     app.ingest_event(&packet(vec![
-        raw_record("knulp.local.", 47, "NSEC", "knulp.local. A", 120),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
         srv_on_knulp(DACP),
         a_knulp(),
     ]));
-    assert!(live_rows(&app, DACP).contains(&47));
+    assert!(live_rows(&app, DACP).contains(&rtype::NSEC));
 }
 
 #[test]
@@ -486,17 +545,17 @@ fn hostname_nsec_row_kept_for_an_alternate_srv_target() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
-    let mut srv_b = raw_record(DACP, 33, "SRV", "0 0 3689 other.local.", 120);
+    let mut srv_b = raw_record(DACP, rtype::SRV, "SRV", "0 0 3689 other.local.", 120);
     srv_b.flush_bit = true;
     srv_b.source = "192.168.178.9:5353".parse().unwrap();
     app.ingest_event(&packet(vec![
         srv_on_knulp(DACP),
-        raw_record("knulp.local.", 47, "NSEC", "knulp.local. A", 120),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
         srv_b,
     ]));
-    assert!(live_rows(&app, DACP).contains(&47));
+    assert!(live_rows(&app, DACP).contains(&rtype::NSEC));
 }
 
 #[test]
@@ -504,17 +563,20 @@ fn backfill_keeps_the_hosts_withheld_copy() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
     ingest(&mut app, &legacy_aaaa_denial());
     ingest(&mut app, &aaaa_knulp());
     ingest(
         &mut app,
-        &raw_record("_smb._tcp.local.", 12, "PTR", SMB, 4500),
+        &raw_record("_smb._tcp.local.", rtype::PTR, "PTR", SMB, 4500),
     );
     ingest(&mut app, &srv_on_knulp(SMB));
-    assert!(live_rows(&app, SMB).contains(&28), "sibling backfilled");
+    assert!(
+        live_rows(&app, SMB).contains(&rtype::AAAA),
+        "sibling backfilled"
+    );
     // The sibling goes away: the host still lists its live AAAA.
     app.services.retain(|s| s.instance != "KNULP");
     assert!(app
@@ -541,12 +603,12 @@ fn evicted_owner_takes_its_denial_in_the_same_pass() {
     // It returns before any later pass: no stale denial.
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
     ingest(
         &mut app,
-        &raw_record("knulp.local.", 28, "AAAA", "fd00::b", 120),
+        &raw_record("knulp.local.", rtype::AAAA, "AAAA", "fd00::b", 120),
     );
-    assert!(live_rows(&app, DACP).contains(&28));
+    assert!(live_rows(&app, DACP).contains(&rtype::AAAA));
 }

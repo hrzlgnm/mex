@@ -6,6 +6,7 @@
 //! A/AAAA records; never feeds the analyzer, so finding identity stays
 //! keyed on raw source strings.
 
+use crate::browse::rtype;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
@@ -65,7 +66,7 @@ impl AddressBook {
 
     /// Take a record into the book if it is a live A/AAAA announcement.
     pub fn add(&mut self, rec: &RawRecord) {
-        if !matches!(rec.rtype, 1 | 28) || rec.ttl == 0 {
+        if !matches!(rec.rtype, rtype::A | rtype::AAAA) || rec.ttl == 0 {
             return;
         }
         if rec.received_at.elapsed().as_secs() > u64::from(rec.ttl) {

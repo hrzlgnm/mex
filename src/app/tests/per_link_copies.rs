@@ -17,7 +17,7 @@ fn one_source_on_two_links_keeps_a_row_per_link() {
     let ifaces: Vec<&str> = dump.services[0]
         .answers
         .iter()
-        .filter(|r| r.rtype == 1)
+        .filter(|r| r.rtype == rtype::A)
         .map(|r| r.iface.as_str())
         .collect();
     assert_eq!(ifaces.len(), 2, "{ifaces:?}");
@@ -86,14 +86,14 @@ fn withheld_address_survives_a_goodbye_on_the_other_link() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
-        &raw_record("_dacp._tcp.local.", 12, "PTR", DACP, 4500),
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
     ingest(&mut app, &legacy_aaaa_denial());
     ingest(&mut app, &on_link(aaaa_knulp(), "eth0", 2));
     ingest(&mut app, &on_link(aaaa_knulp(), "wlan0", 3));
     assert!(
-        !live_rows(&app, DACP).contains(&28),
+        !live_rows(&app, DACP).contains(&rtype::AAAA),
         "denied on the service"
     );
     let mut bye = on_link(aaaa_knulp(), "eth0", 2);
@@ -134,7 +134,7 @@ fn conflict_on_a_second_link_is_not_hidden_by_an_overwrite() {
 }
 
 fn a_on(host: &str, addr: &str, iface: &str, ifindex: u32, ttl: u32) -> browse::RawRecord {
-    on_link(raw_record(host, 1, "A", addr, ttl), iface, ifindex)
+    on_link(raw_record(host, rtype::A, "A", addr, ttl), iface, ifindex)
 }
 
 fn two_link_service() -> App {

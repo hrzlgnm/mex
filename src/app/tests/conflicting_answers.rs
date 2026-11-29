@@ -12,7 +12,7 @@ fn mesh_repeater_disagreeing_on_aaaa_is_one_info_finding() {
     assert_eq!(found.len(), 1, "AAAA only, no A finding: {found:?}");
     let c = &found[0];
     assert_eq!(c.service, "fritz.box", "owned by the host");
-    assert_eq!(c.rtype, Some(28));
+    assert_eq!(c.rtype, Some(rtype::AAAA));
     assert_eq!(
         c.severity,
         anomalies::Severity::Info,
@@ -86,14 +86,14 @@ fn local_hostname_or_flush_bit_makes_it_a_warning() {
     ingest(
         &mut app,
         &from(
-            raw_record("test.local.", 1, "A", "192.168.1.10", 120),
+            raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120),
             "192.168.1.2:5353",
         ),
     );
     ingest(
         &mut app,
         &from(
-            raw_record("test.local.", 1, "A", "192.168.1.11", 120),
+            raw_record("test.local.", rtype::A, "A", "192.168.1.11", 120),
             "192.168.1.3:5353",
         ),
     );
@@ -130,7 +130,10 @@ fn goodbye_or_expiry_of_the_repeater_ends_the_conflict() {
     for addr in [REP_ULA, REP_GUA] {
         ingest(
             &mut app,
-            &from(raw_record("fritz.box.", 28, "AAAA", addr, 0), REPEATER),
+            &from(
+                raw_record("fritz.box.", rtype::AAAA, "AAAA", addr, 0),
+                REPEATER,
+            ),
         );
     }
     assert!(conflicts(&app).is_empty(), "goodbye ends it");
@@ -154,7 +157,7 @@ fn conflict_shows_in_every_sibling_host_block_and_badges_once() {
         &from(
             raw_record(
                 "_tr064._tcp.local.",
-                12,
+                rtype::PTR,
                 "PTR",
                 "Fritzel._tr064._tcp.local.",
                 4500,
@@ -164,7 +167,7 @@ fn conflict_shows_in_every_sibling_host_block_and_badges_once() {
     );
     let mut srv = raw_record(
         "Fritzel._tr064._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 49000 fritz.box.",
         120,
@@ -266,7 +269,7 @@ fn conflict_leaves_address_rows_unchanged() {
     let aaaa_rows = app
         .service_answers(service_of(&app, "Fritzel"))
         .iter()
-        .filter(|r| r.rtype == 28)
+        .filter(|r| r.rtype == rtype::AAAA)
         .count();
     // Box: 2 addresses x 2 sources, repeater: 2.
     assert_eq!(aaaa_rows, 6);
@@ -343,7 +346,7 @@ fn a_shared_address_lives_once_not_per_service() {
         &from(
             raw_record(
                 "_tr064._tcp.local.",
-                12,
+                rtype::PTR,
                 "PTR",
                 "Fritzel._tr064._tcp.local.",
                 4500,
@@ -353,7 +356,7 @@ fn a_shared_address_lives_once_not_per_service() {
     );
     let mut srv = raw_record(
         "Fritzel._tr064._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         "0 0 49000 fritz.box.",
         120,
@@ -367,7 +370,7 @@ fn a_shared_address_lives_once_not_per_service() {
         assert!(
             app.service_answers(service_of(&app, instance))
                 .iter()
-                .any(|r| r.rtype == 28 && r.source == repeater),
+                .any(|r| r.rtype == rtype::AAAA && r.source == repeater),
             "{instance} shows the host's rows"
         );
     }
@@ -375,7 +378,7 @@ fn a_shared_address_lives_once_not_per_service() {
         app.records
             .host_rows("fritz.box")
             .iter()
-            .filter(|r| r.rtype == 28 && r.source == repeater)
+            .filter(|r| r.rtype == rtype::AAAA && r.source == repeater)
             .count(),
         2,
         "the repeater's two rows live once, not once per service"
@@ -408,7 +411,7 @@ pub(super) fn disagreeing_mesh() -> App {
         ingest(
             &mut app,
             &from(
-                raw_record("fritz.box.", 1, "A", "192.168.178.1", 120),
+                raw_record("fritz.box.", rtype::A, "A", "192.168.178.1", 120),
                 source,
             ),
         );

@@ -7,7 +7,7 @@ use super::*;
 fn own_questions_filed_on_type_full_and_host() {
     let mut app = two_group_app();
     // Type-level: only the _http service matches.
-    app.route_own_question("_http._tcp.local.", 12, false);
+    app.route_own_question("_http._tcp.local.", rtype::PTR, false);
     assert_eq!(app.services[0].questions.len(), 1);
     assert!(app.services[1].questions.is_empty());
     let q = &app.services[0].questions[0];
@@ -16,14 +16,14 @@ fn own_questions_filed_on_type_full_and_host() {
     assert_eq!(q.2, SELF_SOURCE);
     assert!(browse::question_fields(&q.4, &q.0, &q.1).is_some());
     // Full instance name and host name file further rows.
-    app.route_own_question("Test._http._tcp.local.", 33, false);
-    app.route_own_question("test.local.", 1, false);
+    app.route_own_question("Test._http._tcp.local.", rtype::SRV, false);
+    app.route_own_question("test.local.", rtype::A, false);
     assert_eq!(app.services[0].questions.len(), 3);
     // Re-sending refreshes instead of duplicating.
-    app.route_own_question("_http._tcp.local.", 12, false);
+    app.route_own_question("_http._tcp.local.", rtype::PTR, false);
     assert_eq!(app.services[0].questions.len(), 3);
     // Enumeration files on its own row, unknown types file nothing.
-    app.route_own_question("_services._dns-sd._udp.local.", 12, false);
+    app.route_own_question("_services._dns-sd._udp.local.", rtype::PTR, false);
     app.route_own_question("_http._tcp.local.", 99, false);
     assert_eq!(app.services[0].questions.len(), 3);
     assert!(app.services[1].questions.is_empty());
@@ -34,7 +34,7 @@ fn own_questions_filed_on_type_full_and_host() {
 #[test]
 fn own_question_packet_preserves_qu_bit() {
     let mut app = two_group_app();
-    app.route_own_question("Shell._ssh._tcp.local.", 12, true);
+    app.route_own_question("Shell._ssh._tcp.local.", rtype::PTR, true);
     let question = app
         .services
         .iter()
@@ -58,7 +58,7 @@ fn discovery_self_question_survives_promotion() {
     assert!(app.services.is_empty());
     assert_eq!(app.pending_instances.len(), 1);
     // Our continuous stream asks for the pending SRV: parked, not dropped.
-    app.route_own_question("Test._http._tcp.local.", 33, false);
+    app.route_own_question("Test._http._tcp.local.", rtype::SRV, false);
     assert!(app.services.is_empty());
     assert_eq!(app.pending_instances[0].questions.len(), 1);
     // The SRV reply promotes the service with the question kept.
@@ -100,7 +100,7 @@ fn unsupported_question_routes_as_info_with_display_key() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
-    let mut q = raw_record("test.local.", 6, "TYPE6", "", 120);
+    let mut q = raw_record("test.local.", rtype::SOA, "TYPE6", "", 120);
     q.source = querier;
     app.ingest_event(&browse::Event {
         answers: Vec::new(),
@@ -144,7 +144,7 @@ fn enum_questions_observed_and_own() {
     let mut app = App::new().unwrap();
     let ev = query_event(
         "_services._dns-sd._udp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -153,7 +153,7 @@ fn enum_questions_observed_and_own() {
     app.ingest_event(&ev);
     assert_eq!(app.enum_entries[0].questions.len(), 1);
     assert!(app.services.iter().all(|s| s.questions.is_empty()));
-    app.route_own_question("_services._dns-sd._udp.local.", 12, false);
+    app.route_own_question("_services._dns-sd._udp.local.", rtype::PTR, false);
     assert_eq!(app.enum_entries[0].questions.len(), 2);
     assert_eq!(app.enum_entries[0].questions[1].2, SELF_SOURCE);
 }
@@ -182,7 +182,7 @@ fn questions_pane_shows_last_and_due() {
     // An observed PTR question from a peer.
     let ev = query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -191,7 +191,7 @@ fn questions_pane_shows_last_and_due() {
     app.ingest_event(&ev);
     // An observed-only question for a type we never schedule: no
     // local demand exists, so DUE must stay blank, not "expired".
-    let mut soa = raw_record("test.local.", 6, "TYPE6", "", 120);
+    let mut soa = raw_record("test.local.", rtype::SOA, "TYPE6", "", 120);
     soa.source = remote_source();
     app.ingest_event(&browse::Event {
         answers: Vec::new(),
@@ -209,7 +209,7 @@ fn questions_pane_shows_last_and_due() {
     if let Some(s) = app
         .scheduler
         .query_history_mut()
-        .get_mut(&("test._http._tcp.local".to_string(), 33))
+        .get_mut(&("test._http._tcp.local".to_string(), rtype::SRV))
     {
         s.transmitted = Some(Instant::now() - Duration::from_secs(4000));
     }
@@ -244,14 +244,14 @@ fn questions_pane_last_self_suppressed() {
     // Overhear a peer's SRV question so the next refresh is suppressed.
     let ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),
         remote_source(),
     );
     app.ingest_event(&ev);
-    make_refresh_due(&mut app, "Test._http._tcp.local", 33);
+    make_refresh_due(&mut app, "Test._http._tcp.local", rtype::SRV);
     app.requery_expiring();
     let text = questions_pane_text(&app);
     assert!(
@@ -267,7 +267,7 @@ fn questions_pane_last_self_no_provenance() {
     ingest(&mut app, &srv_record(120));
     select_instance(&mut app, "Test");
     // File a self row without recording provenance: LAST must be blank.
-    app.route_own_question("_http._tcp.local.", 12, false);
+    app.route_own_question("_http._tcp.local.", rtype::PTR, false);
     let text = questions_pane_text(&app);
     assert!(text.contains("—"), "blank LAST shown:\n{text}");
     assert!(text.contains("PTR"), "ptr row shown:\n{text}");
@@ -281,7 +281,7 @@ fn questions_pane_last_foreign_observed() {
     select_instance(&mut app, "Test");
     let ev = query_event(
         "_http._tcp.local.",
-        12,
+        rtype::PTR,
         "PTR",
         false,
         Vec::new(),
@@ -371,7 +371,7 @@ fn querier_repeating_a_question_gets_a_rate_finding_on_its_row() {
     for _ in 0..4 {
         let mut ev = query_event(
             "Test._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             false,
             Vec::new(),
@@ -412,7 +412,7 @@ fn querier_setting_the_aa_bit_gets_a_finding_on_its_row() {
     let querier: SocketAddr = "192.168.1.70:5353".parse().unwrap();
     let mut ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),
@@ -450,7 +450,7 @@ fn querier_misplacing_a_known_answer_gets_a_finding_on_its_row() {
     let querier: SocketAddr = "192.168.1.70:5353".parse().unwrap();
     let mut ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),

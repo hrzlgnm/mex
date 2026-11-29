@@ -87,7 +87,7 @@ fn aa_findings(rows: Vec<QuestionView<'_>>, events: &[Event]) -> Vec<Anomaly> {
 
 #[test]
 fn a_query_with_the_aa_bit_is_flagged() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let found = aa_findings(vec![row(SERVICE, &q)], &queries(&q, 3, 3));
     assert_eq!(found.len(), 1, "{found:#?}");
     let f = &found[0];
@@ -96,7 +96,7 @@ fn a_query_with_the_aa_bit_is_flagged() {
     assert_eq!(f.requirement, "MUST");
     assert_eq!(f.service, SERVICE);
     assert_eq!(f.record_name.as_deref(), Some(NAME));
-    assert_eq!(f.rtype, Some(33));
+    assert_eq!(f.rtype, Some(rtype::SRV));
     assert_eq!(f.source.as_deref(), Some("192.168.1.70:5353"));
     assert_eq!(
         f.message,
@@ -108,7 +108,7 @@ fn a_query_with_the_aa_bit_is_flagged() {
 
 #[test]
 fn a_mix_counts_only_the_aa_queries() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let found = aa_findings(vec![row(SERVICE, &q)], &queries(&q, 5, 2));
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(
@@ -126,7 +126,7 @@ fn a_mix_counts_only_the_aa_queries() {
 
 #[test]
 fn queries_without_the_aa_bit_stay_quiet() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     assert!(aa_findings(vec![row(SERVICE, &q)], &queries(&q, 4, 0)).is_empty());
 }
 
@@ -134,7 +134,7 @@ fn queries_without_the_aa_bit_stay_quiet() {
 fn a_response_with_the_aa_bit_raises_nothing() {
     // Responses set AA as they must (§18.4); even one that wrongly
     // carried a question is no query.
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let events = vec![packet(QR | AA, vec![q.clone()])];
     assert!(aa_findings(vec![row(SERVICE, &q)], &events).is_empty());
 }
@@ -142,13 +142,18 @@ fn a_response_with_the_aa_bit_raises_nothing() {
 #[test]
 fn one_shot_queriers_and_probes_are_held_to_it() {
     // §18.4 binds every query message.
-    let one_shot = question(NAME, 33, "SRV", "192.168.1.70:49152".parse().unwrap());
+    let one_shot = question(
+        NAME,
+        rtype::SRV,
+        "SRV",
+        "192.168.1.70:49152".parse().unwrap(),
+    );
     let found = aa_findings(vec![row(SERVICE, &one_shot)], &queries(&one_shot, 1, 1));
     assert_eq!(found.len(), 1, "{found:#?}");
 
-    let q = question(NAME, 255, "ANY", querier());
+    let q = question(NAME, rtype::ANY, "ANY", querier());
     let mut probe = packet(AA, vec![q.clone()]);
-    let mut proposed = rec(NAME, 33, "SRV", "0 0 80 host.local.", 120, false);
+    let mut proposed = rec(NAME, rtype::SRV, "SRV", "0 0 80 host.local.", 120, false);
     proposed.source = querier();
     probe.query_authority = vec![proposed];
     assert!(probe.is_probe());
@@ -158,8 +163,8 @@ fn one_shot_queriers_and_probes_are_held_to_it() {
 
 #[test]
 fn every_question_of_the_query_is_marked() {
-    let srv = question(NAME, 33, "SRV", querier());
-    let txt = question(NAME, 16, "TXT", querier());
+    let srv = question(NAME, rtype::SRV, "SRV", querier());
+    let txt = question(NAME, rtype::TXT, "TXT", querier());
     let events = vec![packet(AA, vec![srv.clone(), txt.clone()])];
     let found = aa_findings(vec![row(SERVICE, &srv), row(SERVICE, &txt)], &events);
     let mut types: Vec<_> = found.iter().filter_map(|f| f.rtype).collect();
@@ -169,7 +174,7 @@ fn every_question_of_the_query_is_marked() {
 
 #[test]
 fn a_question_twice_in_one_query_counts_once() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let events = vec![packet(AA, vec![q.clone(), q.clone()])];
     let found = aa_findings(vec![row(SERVICE, &q)], &events);
     assert!(
@@ -182,29 +187,34 @@ fn a_question_twice_in_one_query_counts_once() {
 #[test]
 fn names_fold_ascii_case_only() {
     // RFC 6762 §16: the queries asked in upper case land on the row.
-    let row_q = question(NAME, 33, "SRV", querier());
-    let upper = question(&NAME.to_ascii_uppercase(), 33, "SRV", querier());
+    let row_q = question(NAME, rtype::SRV, "SRV", querier());
+    let upper = question(&NAME.to_ascii_uppercase(), rtype::SRV, "SRV", querier());
     let found = aa_findings(vec![row(SERVICE, &row_q)], &queries(&upper, 2, 2));
     assert_eq!(found.len(), 1, "{found:#?}");
 
     // `É` and `é` are two names: no finding on the other row.
-    let accented = question("Écran._http._tcp.local.", 33, "SRV", querier());
-    let other = question("écran._http._tcp.local.", 33, "SRV", querier());
+    let accented = question("Écran._http._tcp.local.", rtype::SRV, "SRV", querier());
+    let other = question("écran._http._tcp.local.", rtype::SRV, "SRV", querier());
     let found = aa_findings(vec![row(SERVICE, &accented)], &queries(&other, 2, 2));
     assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]
 fn other_queriers_are_not_blamed() {
-    let q = question(NAME, 33, "SRV", querier());
-    let other = question(NAME, 33, "SRV", "192.168.1.71:5353".parse().unwrap());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
+    let other = question(
+        NAME,
+        rtype::SRV,
+        "SRV",
+        "192.168.1.71:5353".parse().unwrap(),
+    );
     let found = aa_findings(vec![row(SERVICE, &q)], &queries(&other, 2, 2));
     assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]
 fn an_enumeration_question_is_flagged_there() {
-    let q = question(ENUM_SERVICE, 12, "PTR", querier());
+    let q = question(ENUM_SERVICE, rtype::PTR, "PTR", querier());
     let found = aa_findings(vec![row(ENUMERATION_SERVICE, &q)], &queries(&q, 1, 1));
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].service, ENUMERATION_SERVICE);
@@ -231,7 +241,7 @@ fn sighting(q: &RawRecord) -> QuestionView<'_> {
 /// while a Questions row (no link) counts every link's.
 #[test]
 fn a_link_labelled_row_counts_its_own_link() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let eth0 = on_link(&q, "eth0", 2);
     let wlan0 = on_link(&q, "wlan0", 3);
     let mut events = queries(&eth0, 2, 2);
@@ -265,7 +275,7 @@ fn a_link_labelled_row_counts_its_own_link() {
 /// UPDATE) is ignored, not judged as a query.
 #[test]
 fn a_nonzero_opcode_message_raises_no_aa_finding() {
-    let q = question(NAME, 33, "SRV", querier());
+    let q = question(NAME, rtype::SRV, "SRV", querier());
     let update = 5 << 3;
     let events: Vec<_> = (0..3)
         .map(|_| packet(AA | update, vec![q.clone()]))

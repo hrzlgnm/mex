@@ -72,13 +72,13 @@ fn a_unique_answer_on_one_link_dampens_that_link_only() {
     let (mut app, rx) = two_link_app();
     ingest(&mut app, &srv_on("eth0", 2));
     assert!(
-        interval(&app, 33) < MAX_CONTINUOUS_INTERVAL,
+        interval(&app, rtype::SRV) < MAX_CONTINUOUS_INTERVAL,
         "wlan0 still asks"
     );
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn answers_on_every_link_dampen_the_stream() {
     let (mut app, _rx) = two_link_app();
     ingest(&mut app, &srv_on("eth0", 2));
     ingest(&mut app, &srv_on("wlan0", 3));
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn an_answer_on_a_link_without_a_resolved_name_covers_it_by_index() {
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["eth0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["eth0".to_string()]));
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_single_link_app_dampens_as_before() {
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     ingest(&mut app, &srv_on("eth0", 2));
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
 }
 
 #[test]
@@ -119,10 +119,10 @@ fn an_answer_cached_on_one_link_starts_the_stream_on_the_others() {
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_on("eth0", 2));
     app.send_queries(); // the SRV stream is created now
-    assert!(interval(&app, 33) < MAX_CONTINUOUS_INTERVAL);
+    assert!(interval(&app, rtype::SRV) < MAX_CONTINUOUS_INTERVAL);
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn a_query_overheard_on_one_link_stands_in_for_ours_there_only() {
     let (mut app, rx) = two_link_app();
     let mut ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),
@@ -145,7 +145,7 @@ fn a_query_overheard_on_one_link_stands_in_for_ours_there_only() {
     let suppressed = app.diagnostics.suppressed_continuous;
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
     assert_eq!(app.diagnostics.suppressed_continuous, suppressed);
 }
 
@@ -201,7 +201,7 @@ fn an_overheard_query_skips_its_link_among_the_uncovered_ones() {
     ingest(&mut app, &srv_on("eth0", 2));
     let mut ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),
@@ -213,7 +213,7 @@ fn an_overheard_query_skips_its_link_among_the_uncovered_ones() {
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["usb0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["usb0".to_string()]));
 }
 
 #[test]
@@ -226,14 +226,14 @@ fn an_interface_selection_limits_the_links_to_cover() {
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     ingest(&mut app, &srv_on("eth0", 2));
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
 }
 
 /// A remote query for the instance's SRV, overheard on `iface`.
 fn overhear_srv(app: &mut App, iface: &str, ifindex: u32) {
     let mut ev = query_event(
         "Test._http._tcp.local.",
-        33,
+        rtype::SRV,
         "SRV",
         false,
         Vec::new(),
@@ -255,12 +255,12 @@ fn a_query_overheard_on_a_covered_link_leaves_ours_in_place() {
     let suppressed = app.diagnostics.suppressed_continuous;
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
     assert_eq!(app.diagnostics.suppressed_continuous, suppressed);
     assert!(app
         .scheduler
         .overheard()
-        .contains_key(&(INSTANCE.to_string(), 33)));
+        .contains_key(&(INSTANCE.to_string(), rtype::SRV)));
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_refresh_overheard_on_one_link_still_goes_out_on_the_others() {
     );
     app.requery_expiring();
     app.flush_outbox();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
     assert_eq!(app.diagnostics.q_sent_refresh, sent + 1);
     assert_eq!(app.diagnostics.suppressed_refresh, suppressed);
 }
@@ -295,12 +295,12 @@ fn capped_backoff_on_an_unanswered_link_is_kept() {
     let entry = app
         .scheduler
         .continuous_mut()
-        .get_mut(&(INSTANCE.to_string(), 33))
+        .get_mut(&(INSTANCE.to_string(), rtype::SRV))
         .unwrap();
     entry.interval = MAX_CONTINUOUS_INTERVAL;
     entry.next_due = later;
     app.send_queries();
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn a_scoped_query_records_only_its_links() {
     app.send_queries();
     let state = app
         .scheduler
-        .history(&Scheduler::provenance_key(INSTANCE, 33))
+        .history(&Scheduler::provenance_key(INSTANCE, rtype::SRV))
         .expect("sent");
     assert_eq!(state.transmitted_interfaces, "wlan0");
 }
@@ -352,22 +352,22 @@ fn a_link_appearing_later_is_asked_alone_on_a_dampened_stream() {
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     ingest(&mut app, &srv_on("eth0", 2));
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
     pin_links(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     assert_eq!(
-        interval(&app, 33),
+        interval(&app, rtype::SRV),
         MAX_CONTINUOUS_INTERVAL,
         "eth0 keeps its schedule"
     );
     assert_eq!(
-        link_stream(&mut app, INSTANCE, 33, "wlan0"),
+        link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"),
         Some(Duration::from_secs(1))
     );
     rx.try_iter().count();
     link_streams_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
@@ -380,11 +380,11 @@ fn a_reconnecting_link_never_restarts_browsing_on_the_others() {
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     let browse = "_http._tcp.local";
-    park(&mut app, browse, 12);
+    park(&mut app, browse, rtype::PTR);
     pin_links(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     assert_eq!(
-        app.scheduler.continuous()[&(browse.to_string(), 12)].interval,
+        app.scheduler.continuous()[&(browse.to_string(), rtype::PTR)].interval,
         MAX_CONTINUOUS_INTERVAL
     );
     rx.try_iter().count();
@@ -406,16 +406,16 @@ fn a_link_that_comes_back_is_asked_again_alone() {
     let (mut app, rx) = two_link_app();
     ingest(&mut app, &srv_on("eth0", 2));
     ingest(&mut app, &srv_on("wlan0", 3));
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
     pin_links(&mut app, &["eth0"]);
     app.send_queries();
     pin_links(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
     rx.try_iter().count();
     link_streams_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
@@ -428,7 +428,8 @@ fn a_link_stream_starts_at_the_startup_delay() {
     pin_links(&mut app, &["eth0", "wlan0"]);
     let before = Instant::now();
     app.send_queries();
-    let next = app.scheduler.link_streams_mut()[&((INSTANCE.to_string(), 33), "wlan0".to_string())]
+    let next = app.scheduler.link_streams_mut()
+        [&((INSTANCE.to_string(), rtype::SRV), "wlan0".to_string())]
         .next_due;
     assert!(next <= before + Duration::from_millis(200), "startup delay");
 }
@@ -438,7 +439,7 @@ fn a_new_link_leaves_the_other_links_schedule_alone() {
     let (mut app, _rx) = two_link_app();
     all_due(&mut app);
     app.send_queries();
-    let key = (INSTANCE.to_string(), 33);
+    let key = (INSTANCE.to_string(), rtype::SRV);
     let (due, step) = {
         let e = &app.scheduler.continuous()[&key];
         (e.next_due, e.interval)
@@ -459,13 +460,13 @@ fn an_answer_on_an_unknown_link_still_lets_a_new_link_be_asked() {
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     ingest(&mut app, &srv_on("", 0));
-    assert_eq!(interval(&app, 33), MAX_CONTINUOUS_INTERVAL);
+    assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
     pin_links(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     rx.try_iter().count();
     link_streams_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["wlan0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
@@ -481,7 +482,7 @@ fn a_link_stream_joins_the_stream_once_caught_up() {
     let entry = app
         .scheduler
         .continuous_mut()
-        .get_mut(&(browse.to_string(), 12))
+        .get_mut(&(browse.to_string(), rtype::PTR))
         .unwrap();
     entry.interval = Duration::from_secs(4);
     entry.next_due = Instant::now() + MAX_CONTINUOUS_INTERVAL;
@@ -491,12 +492,16 @@ fn a_link_stream_joins_the_stream_once_caught_up() {
         link_streams_due(&mut app);
         app.send_queries();
     }
-    assert_eq!(link_stream(&mut app, browse, 12, "wlan0"), None, "joined");
+    assert_eq!(
+        link_stream(&mut app, browse, rtype::PTR, "wlan0"),
+        None,
+        "joined"
+    );
     rx.try_iter().count();
     let entry = app
         .scheduler
         .continuous_mut()
-        .get_mut(&(browse.to_string(), 12))
+        .get_mut(&(browse.to_string(), rtype::PTR))
         .unwrap();
     entry.next_due = Instant::now() - Duration::from_millis(1);
     app.send_queries();
@@ -518,9 +523,9 @@ fn an_answer_on_the_new_link_ends_its_stream() {
     app.send_queries();
     pin_links(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
-    assert!(link_stream(&mut app, INSTANCE, 33, "wlan0").is_some());
+    assert!(link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0").is_some());
     ingest(&mut app, &srv_on("wlan0", 3));
-    assert_eq!(link_stream(&mut app, INSTANCE, 33, "wlan0"), None);
+    assert_eq!(link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"), None);
 }
 
 #[test]
@@ -530,7 +535,7 @@ fn a_query_overheard_on_the_new_link_stands_in_for_its_stream_send() {
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
-    park(&mut app, INSTANCE, 33);
+    park(&mut app, INSTANCE, rtype::SRV);
     pin_links(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     overhear_srv(&mut app, "wlan0", 3);
@@ -538,10 +543,10 @@ fn a_query_overheard_on_the_new_link_stands_in_for_its_stream_send() {
     let suppressed = app.diagnostics.suppressed_continuous;
     link_streams_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), None, "no SRV sent");
+    assert_eq!(links_of(&rx, rtype::SRV), None, "no SRV sent");
     assert_eq!(app.diagnostics.suppressed_continuous, suppressed + 1);
     assert_eq!(
-        link_stream(&mut app, INSTANCE, 33, "wlan0"),
+        link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"),
         Some(Duration::from_secs(2)),
         "the stream still doubles"
     );
@@ -564,7 +569,7 @@ fn the_question_s_stream_skips_a_link_on_its_own_stream() {
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), Some(vec!["eth0".to_string()]));
+    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["eth0".to_string()]));
 }
 
 #[test]
@@ -582,8 +587,8 @@ fn with_every_link_covered_or_streaming_the_question_s_stream_only_advances() {
     }
     rx.try_iter().count();
     all_due(&mut app);
-    let before = app.scheduler.continuous()[&(INSTANCE.to_string(), 33)].interval;
+    let before = app.scheduler.continuous()[&(INSTANCE.to_string(), rtype::SRV)].interval;
     app.send_queries();
-    assert_eq!(links_of(&rx, 33), None, "no SRV this round");
-    assert!(app.scheduler.continuous()[&(INSTANCE.to_string(), 33)].interval > before);
+    assert_eq!(links_of(&rx, rtype::SRV), None, "no SRV this round");
+    assert!(app.scheduler.continuous()[&(INSTANCE.to_string(), rtype::SRV)].interval > before);
 }

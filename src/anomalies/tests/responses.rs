@@ -8,8 +8,8 @@ fn unicast_style_response_soa_for_global_name_is_info() {
     // A router answering a query for its own unicast zone over mDNS:
     // §12 does not cover fritz.box, so this is an observation only.
     let answers = vec![
-        rec("fritz.box.", 2, "NS", "fritz.box.", 10, false),
-        rec("fritz.box.", 6, "TYPE6", "rdlength=49", 10, false),
+        rec("fritz.box.", rtype::NS, "NS", "fritz.box.", 10, false),
+        rec("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 10, false),
     ];
     let found = analyze_service("Fritzel", "_fbox._tcp.local", "fritz.box.", &answers);
     let found_rows: Vec<_> = found
@@ -18,7 +18,7 @@ fn unicast_style_response_soa_for_global_name_is_info() {
         .collect();
     assert_eq!(found_rows.len(), 1);
     for item in found_rows {
-        assert_eq!(item.rtype, Some(6));
+        assert_eq!(item.rtype, Some(rtype::SOA));
         assert_eq!(item.severity, Severity::Info);
         assert_eq!(item.rfc, "RFC 6762 §3");
         assert_eq!(item.requirement, "");
@@ -29,7 +29,14 @@ fn unicast_style_response_soa_for_global_name_is_info() {
         );
     }
     // The same SOA owned by a .local name: mDNS zones have none (§12).
-    let answers = vec![rec("host.local.", 6, "TYPE6", "rdlength=22", 120, false)];
+    let answers = vec![rec(
+        "host.local.",
+        rtype::SOA,
+        "TYPE6",
+        "rdlength=22",
+        120,
+        false,
+    )];
     let found = analyze_service("My", "_http._tcp.local", "host.local.", &answers);
     let item = found
         .iter()
@@ -41,7 +48,7 @@ fn unicast_style_response_soa_for_global_name_is_info() {
 
 #[test]
 fn unicast_style_response_flags_any_as_error() {
-    let answers = vec![rec("host.local.", 255, "ANY", "", 120, false)];
+    let answers = vec![rec("host.local.", rtype::ANY, "ANY", "", 120, false)];
     let found = analyze_service("My", "_http._tcp.local", "host.local.", &answers);
     let item = found
         .iter()
@@ -54,7 +61,7 @@ fn unicast_style_response_flags_any_as_error() {
 fn enumeration_soa_response_names_service_and_source() {
     let enum_rec = rec(
         "_services._dns-sd._udp.local.",
-        6,
+        rtype::SOA,
         "SOA",
         "host.local. admin 1794425867 21600 1800 43200 10",
         120,
@@ -89,10 +96,24 @@ fn unicast_style_response_keeps_one_finding_per_source() {
     // Out-of-scope records have no Answers row listing their
     // responders: each source keeps its own finding, whatever the
     // rdata length.
-    let mut second = rec("host.local.", 6, "TYPE6", "rdlength=24", 120, false);
+    let mut second = rec(
+        "host.local.",
+        rtype::SOA,
+        "TYPE6",
+        "rdlength=24",
+        120,
+        false,
+    );
     second.source = "192.168.1.9:5353".parse().unwrap();
     let answers = vec![
-        rec("host.local.", 6, "TYPE6", "rdlength=22", 120, false),
+        rec(
+            "host.local.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=22",
+            120,
+            false,
+        ),
         second,
     ];
     let found = analyze_service("My", "_http._tcp.local", "host.local.", &answers);
@@ -109,8 +130,15 @@ fn unicast_style_response_keeps_one_finding_per_source() {
 #[test]
 fn unicast_style_response_flags_soa_not_ns() {
     let answers = vec![
-        rec("host.local.", 6, "TYPE6", "rdlength=22", 120, false),
-        rec("host.local.", 2, "NS", "host.local.", 120, false),
+        rec(
+            "host.local.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=22",
+            120,
+            false,
+        ),
+        rec("host.local.", rtype::NS, "NS", "host.local.", 120, false),
     ];
     let found = analyze_service("My", "_http._tcp.local", "host.local.", &answers);
     let flagged: Vec<_> = found
@@ -124,7 +152,7 @@ fn unicast_style_response_flags_soa_not_ns() {
         .collect();
     // SOA: mDNS zones have none (§12). NS is in scope: no finding.
     assert_eq!(flagged.len(), 1, "{flagged:?}");
-    assert_eq!(flagged[0].rtype, Some(6));
+    assert_eq!(flagged[0].rtype, Some(rtype::SOA));
     assert_eq!(flagged[0].kind, AnomalyKind::UnicastStyleResponse);
     assert_eq!(flagged[0].severity, Severity::Warning);
 }
@@ -136,9 +164,30 @@ fn unsupported_type_flags_mx_but_not_in_scope_types() {
     let answers = vec![
         rec("host.local.", 15, "TYPE15", "rdlength=9", 120, false),
         rec("host.local.", 99, "TYPE99", "rdlength=4", 120, false),
-        rec("host.local.", 5, "CNAME", "alias.local.", 120, false),
-        rec("host.local.", 13, "HINFO", "X86_64 LINUX", 120, false),
-        rec("host.local.", 47, "NSEC", "host.local. A", 120, false),
+        rec(
+            "host.local.",
+            rtype::CNAME,
+            "CNAME",
+            "alias.local.",
+            120,
+            false,
+        ),
+        rec(
+            "host.local.",
+            rtype::HINFO,
+            "HINFO",
+            "X86_64 LINUX",
+            120,
+            false,
+        ),
+        rec(
+            "host.local.",
+            rtype::NSEC,
+            "NSEC",
+            "host.local. A",
+            120,
+            false,
+        ),
     ];
     let found = analyze_service("My", "_http._tcp.local", "host.local.", &answers);
     let unsupported: Vec<_> = found
@@ -188,7 +237,7 @@ fn unicast_style_response_names_section_and_unicast_reply() {
     ] {
         let mut soa = rec_with(
             "host.local.",
-            6,
+            rtype::SOA,
             "SOA",
             "host.local. admin 1 2 3 4 5",
             120,
@@ -231,7 +280,7 @@ fn soa_serial_churn_dedups_to_one_finding() {
     let answers = vec![
         rec(
             "host.local.",
-            6,
+            rtype::SOA,
             "SOA",
             "host.local. admin 1794425867 21600 1800 43200 10",
             4500,
@@ -239,7 +288,7 @@ fn soa_serial_churn_dedups_to_one_finding() {
         ),
         rec(
             "host.local.",
-            6,
+            rtype::SOA,
             "SOA",
             "host.local. admin 1794425874 21600 1800 43200 10",
             4500,
@@ -262,7 +311,7 @@ fn unicast_soa_expired_and_goodbye_never_flagged() {
     let old = aged(
         rec(
             "host.local.",
-            6,
+            rtype::SOA,
             "SOA",
             "host.local. admin 1794425867 21600 1800 43200 10",
             120,
@@ -272,7 +321,7 @@ fn unicast_soa_expired_and_goodbye_never_flagged() {
     );
     let gone = rec(
         "host.local.",
-        6,
+        rtype::SOA,
         "SOA",
         "host.local. admin 1794425874 21600 1800 43200 10",
         0,
@@ -293,7 +342,7 @@ fn multicast_types_and_cname_stay_quiet_for_unicast_style() {
     let answers = vec![
         rec(
             "_http._tcp.local.",
-            12,
+            rtype::PTR,
             "PTR",
             "X._http._tcp.local.",
             4500,
@@ -301,16 +350,23 @@ fn multicast_types_and_cname_stay_quiet_for_unicast_style() {
         ),
         rec(
             "X._http._tcp.local.",
-            33,
+            rtype::SRV,
             "SRV",
             "0 0 80 h.local.",
             120,
             true,
         ),
-        rec("X._http._tcp.local.", 16, "TXT", "k=v", 4500, true),
-        rec("h.local.", 1, "A", "192.168.1.1", 120, true),
-        rec("h.local.", 28, "AAAA", "fe80::1", 120, true),
-        rec("alias.local.", 5, "CNAME", "h.local.", 120, false),
+        rec("X._http._tcp.local.", rtype::TXT, "TXT", "k=v", 4500, true),
+        rec("h.local.", rtype::A, "A", "192.168.1.1", 120, true),
+        rec("h.local.", rtype::AAAA, "AAAA", "fe80::1", 120, true),
+        rec(
+            "alias.local.",
+            rtype::CNAME,
+            "CNAME",
+            "h.local.",
+            120,
+            false,
+        ),
     ];
     let found = analyze_service("X", "_http._tcp.local", "h.local.", &answers);
     assert!(

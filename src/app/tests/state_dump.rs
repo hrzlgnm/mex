@@ -171,11 +171,17 @@ fn dump_redacts_public_ipv6_addresses() {
     service_with_txt(&mut app, "a=1");
     ingest(
         &mut app,
-        &raw_record("test.local.", 28, "AAAA", "2003:e8:bf10:9500::1", 120),
+        &raw_record(
+            "test.local.",
+            rtype::AAAA,
+            "AAAA",
+            "2003:e8:bf10:9500::1",
+            120,
+        ),
     );
     ingest(
         &mut app,
-        &raw_record("test.local.", 28, "AAAA", "fd00::1", 120),
+        &raw_record("test.local.", rtype::AAAA, "AAAA", "fd00::1", 120),
     );
     app.send_queries();
     let dump = app.state_dump();
@@ -207,7 +213,7 @@ fn dump_reports_interest_query_state_and_truncation() {
     let srv = dump
         .interests
         .iter()
-        .find(|i| i.rtype == 33)
+        .find(|i| i.rtype == rtype::SRV)
         .expect("srv interest");
     assert_eq!(srv.timer, "refresh");
     assert_eq!(srv.status, "transmitted");
@@ -225,7 +231,14 @@ fn dump_reports_interest_query_state_and_truncation() {
         let src: std::net::SocketAddr = format!("192.168.{}.{}:5353", 1 + i / 200, 10 + i % 200)
             .parse()
             .unwrap();
-        let mut ev = query_event("_http._tcp.local.", 12, "PTR", false, Vec::new(), src);
+        let mut ev = query_event(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            false,
+            Vec::new(),
+            src,
+        );
         ev.questions[0].iface = "br0".to_string();
         app.ingest_event(&ev);
     }
@@ -238,7 +251,7 @@ fn dump_reports_interest_query_state_and_truncation() {
     let ptr = dump
         .interests
         .iter()
-        .find(|i| i.name == "_http._tcp.local" && i.rtype == 12)
+        .find(|i| i.name == "_http._tcp.local" && i.rtype == rtype::PTR)
         .expect("ptr interest");
     assert_eq!(ptr.last_origin.as_deref(), Some("observed"));
     assert!(ptr.last_observed_age_secs.is_some());
@@ -262,14 +275,14 @@ fn dump_lists_answer_only_interests() {
     let ptr = dump
         .interests
         .iter()
-        .find(|i| i.name == "_http._tcp.local" && i.rtype == 12)
+        .find(|i| i.name == "_http._tcp.local" && i.rtype == rtype::PTR)
         .expect("ptr interest listed");
     assert_eq!(ptr.status, "answered");
     assert!(ptr.last_origin.is_none());
     let srv = dump
         .interests
         .iter()
-        .find(|i| i.name == "test._http._tcp.local" && i.rtype == 33)
+        .find(|i| i.name == "test._http._tcp.local" && i.rtype == rtype::SRV)
         .expect("srv interest listed");
     assert_eq!(srv.status, "answered");
 }
@@ -281,14 +294,14 @@ fn dump_lists_unmatched_address_interests() {
     let mut app = App::new_with(true, None).unwrap();
     ingest(
         &mut app,
-        &raw_record("lonely.local.", 1, "A", "192.168.1.9", 120),
+        &raw_record("lonely.local.", rtype::A, "A", "192.168.1.9", 120),
     );
 
     let dump = app.state_dump();
     let a = dump
         .interests
         .iter()
-        .find(|i| i.name == "lonely.local" && i.rtype == 1)
+        .find(|i| i.name == "lonely.local" && i.rtype == rtype::A)
         .expect("lonely A interest listed");
     assert_eq!(a.status, "answered");
 }
