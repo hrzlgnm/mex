@@ -288,6 +288,14 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   becomes usable, gets a link stream only for the questions it is a
   candidate of; the stream dampens once every candidate is covered.
   Refresh and manual refresh are unscoped.
+* A covered link stays covered after its answer expires or says goodbye
+  (announcements and PTR additionals revive a returning device). The one
+  re-arm (#516, `App::rearm_instance_questions`): a live PTR naming an
+  instance, on a link still covered for its SRV (or TXT) with no live
+  record of that type there, uncovers that link and starts a link stream
+  on it; on an unknown link, only with no live record anywhere, on every
+  covered candidate. A link left uncovered is never re-armed, so a device
+  that answers PTR but not SRV keeps its backoff.
 * While no family can transmit (`browse::TransmitState`, set by the
   listener's pause/resume), both schedules hold: nothing is counted as
   sent, discovery doesn't back off, refresh attempts aren't used (records

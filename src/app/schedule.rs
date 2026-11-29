@@ -120,6 +120,18 @@ impl Scheduler {
         candidates.is_empty() || candidates.is_subset(cover)
     }
 
+    /// Drop `link` from `key`'s covered links (#516).
+    fn uncover(&mut self, key: &(String, u16), link: &str) {
+        if let Some(cover) = self.covered.get_mut(key) {
+            cover.remove(link);
+        }
+    }
+
+    /// Whether `link` is covered for `key`'s stream.
+    fn is_covered(&self, key: &(String, u16), link: &str) -> bool {
+        self.covered.get(key).is_some_and(|c| c.contains(link))
+    }
+
     /// Start `key`'s link stream on `link` (#441): the startup schedule
     /// there alone, first due at `at`.
     fn start_link_stream(&mut self, key: (String, u16), link: String, at: Instant) {
@@ -1665,6 +1677,66 @@ impl App {
                 let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
                 self.scheduler
                     .start_link_stream(key.clone(), link, now + delay);
+            }
+        }
+    }
+
+    /// Re-arm an instance's SRV and TXT questions on the link a live PTR
+    /// naming it just came in on (#516). A link stays covered after the
+    /// answer that covered it expires or says goodbye; a returning
+    /// device that answers our PTR browse with a bare PTR, without
+    /// announcing, would then never be asked for its SRV/TXT. So where
+    /// that link is still covered with no live record of the type on
+    /// it, the cover goes and the link restarts the startup schedule
+    /// there alone (a link stream). A PTR on an unknown link re-arms only
+    /// when no live record of the type is cached anywhere, and then on
+    /// every covered candidate link. A link left uncovered is never
+    /// re-armed, so a device that answers PTR but not SRV keeps its
+    /// backoff.
+    pub(super) fn rearm_instance_questions(
+        &mut self,
+        instance: &str,
+        service_type: &str,
+        ptr: &browse::RawRecord,
+    ) {
+        if ptr.ttl == 0 {
+            return;
+        }
+        let usable = self.query_links();
+        let full = crate::browse::instance_name(instance, service_type);
+        let on = self.answer_link(ptr);
+        let now = Instant::now();
+        for rt in [rtype::SRV, rtype::TXT] {
+            let key = Scheduler::continuous_key(&full, rt);
+            if !self.scheduler.continuous.contains_key(&key) {
+                continue;
+            }
+            // The links a live record of the type is on; `None` for an
+            // unknown link, which counts for every link.
+            let live: Vec<Option<String>> = self
+                .records
+                .instance_rows(&service_key(instance, service_type))
+                .into_iter()
+                .filter(|r| r.rtype == rt && r.ttl > 0 && Self::remaining_ttl(r) > 0)
+                .map(|r| self.answer_link(r))
+                .collect();
+            let candidates = self.candidate_links(&key, &usable);
+            let links: Vec<String> = match &on {
+                Some(link) if live.iter().any(|l| l.as_ref().is_none_or(|l| l == link)) => {
+                    continue;
+                }
+                Some(link) => vec![link.clone()],
+                None if !live.is_empty() => continue,
+                None => candidates.iter().cloned().collect(),
+            };
+            for link in links {
+                if !candidates.contains(&link) || !self.scheduler.is_covered(&key, &link) {
+                    continue;
+                }
+                log::debug!("mex: {} seen again on {link}; asking there", key.0);
+                self.scheduler.uncover(&key, &link);
+                self.scheduler
+                    .start_link_stream(key.clone(), link, now + rand_range(20, 120));
             }
         }
     }

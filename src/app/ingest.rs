@@ -270,6 +270,7 @@ impl App {
                 // The row itself is the cache's already (#462); only its
                 // filing effects remain.
                 self.note_filed_record(idx, rec);
+                self.rearm_instance_questions(instance, &svc_type, rec);
                 return;
             }
             let pi = self.ensure_pending(instance, &svc_type);
@@ -280,6 +281,7 @@ impl App {
             {
                 self.pending_instances[pi].subtypes.push(subtype);
             }
+            self.rearm_instance_questions(instance, &svc_type, rec);
             return;
         }
 
@@ -299,11 +301,15 @@ impl App {
             // The row itself is the cache's already (#462); only its
             // filing effects remain.
             self.note_filed_record(idx, rec);
+            // A fresh PTR for an instance whose SRV/TXT went away asks
+            // for them again on its link (#516).
+            self.rearm_instance_questions(instance, st, rec);
             return;
         }
         // No service yet: the row waits in the cache as a pending
         // instance's PTR (PTR seen, SRV not yet, #462).
         self.ensure_pending(instance, st);
+        self.rearm_instance_questions(instance, st, rec);
     }
 
     /// (instance, service type) a PTR target names under the browsed

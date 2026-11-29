@@ -40,6 +40,7 @@ mod own_sends;
 mod per_link;
 mod per_link_copies;
 mod per_nic_answers;
+mod ptr_rearm;
 mod question_window;
 mod questions;
 mod reverse_ptrs;
