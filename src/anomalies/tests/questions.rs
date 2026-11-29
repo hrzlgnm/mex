@@ -442,6 +442,7 @@ fn analyze_questions(questions: &[QuestionView]) -> Vec<Anomaly> {
         pending_hosts: HashSet::new(),
         questions: questions.to_vec(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };

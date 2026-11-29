@@ -7,12 +7,10 @@ skipped 0
 complete true
 truncated false
 
-findings 8
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | A/1 | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 17 times in 27.28 s, as little as 0.51 s apart | - | -
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | A/1 | 192.168.0.60 | 192.168.0.60:5353@capture | multicast 5 times in 8.18 s, as little as 0.54 s apart | - | -
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | AAAA/28 | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 17 times in 27.28 s, as little as 0.51 s apart | - | -
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | AAAA/28 | fe80::928d:78ff:fedd:d60 | 192.168.0.60:5353@capture | multicast 5 times in 8.18 s, as little as 0.54 s apart | - | -
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | A/1 | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 17 times in 27.28 s, as little as 0.51 s apart | - | -
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | A/1 | 192.168.0.60 | 192.168.0.60:5353@capture | multicast 5 times in 8.18 s, as little as 0.54 s apart | - | -
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | AAAA/28 | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 17 times in 27.28 s, as little as 0.51 s apart | - | -
-multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | AAAA/28 | fe80::928d:78ff:fedd:d60 | 192.168.0.60:5353@capture | multicast 5 times in 8.18 s, as little as 0.54 s apart | - | -
+findings 6
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | dch.local | dch.local. | A/1 | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 17 times in 27.28 s, as little as 0.51 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | dch.local | dch.local. | A/1 | 192.168.0.60 | 192.168.0.60:5353@capture | multicast 5 times in 8.18 s, as little as 0.54 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | dch.local | dch.local. | AAAA/28 | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 17 times in 27.28 s, as little as 0.51 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | dch.local | dch.local. | AAAA/28 | fe80::928d:78ff:fedd:d60 | 192.168.0.60:5353@capture | multicast 5 times in 8.18 s, as little as 0.54 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | unattributed | dch0D60.local. | A/1 | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 11 times in 26 s, as little as 0.51 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | unattributed | dch0D60.local. | AAAA/28 | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 11 times in 25.99 s, as little as 0.51 s apart | - | -

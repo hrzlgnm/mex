@@ -102,6 +102,7 @@ fn enumeration_subtype_target_flags_new_kind() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -134,6 +135,7 @@ fn enumeration_subtype_target_flags_new_kind() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -161,6 +163,7 @@ fn enumeration_ptr_with_bad_type_flags_row() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -194,6 +197,7 @@ fn enumeration_ptr_with_good_type_stays_quiet() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -238,6 +242,7 @@ fn enumeration_subtype_validates_raw_octets_not_lossy_display() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -269,6 +274,7 @@ fn enumeration_ptr_with_valid_subtype_stays_quiet() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -294,6 +300,7 @@ fn enumeration_ptr_with_overlong_subtype_flags_row() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
@@ -323,6 +330,7 @@ fn enumeration_findings(target: &str, wire: Option<Option<Vec<Vec<u8>>>>) -> Vec
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };

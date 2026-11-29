@@ -37,6 +37,7 @@ fn enumeration_shared_flush_names_target() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };

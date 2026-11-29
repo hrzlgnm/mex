@@ -17,6 +17,7 @@ fn conflicts(records: &[RawRecord]) -> Vec<Anomaly> {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: vec![HostAddressView {
             host: "h.local".to_string(),
             records: records.iter().collect(),

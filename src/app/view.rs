@@ -314,6 +314,69 @@ impl App {
             .collect()
     }
 
+    /// The cache's host store for the rate check (#478): every host with
+    /// all its rows, the host header its findings go on, and whether a
+    /// service claims it. Reverse-mapping names are skipped: the store
+    /// files their NSECs, but their PTRs never enter the cache, so they
+    /// are not hosts of their own.
+    pub(super) fn host_rows_views(&self) -> Vec<anomalies::HostRowsView<'_>> {
+        let headers = self.host_headers();
+        let mut hosts: Vec<&String> = self
+            .records
+            .host_owners()
+            .filter(|host| !anomalies::is_reverse_ptr(host))
+            .collect();
+        hosts.sort();
+        hosts
+            .into_iter()
+            .map(|host| anomalies::HostRowsView {
+                host: headers.get(host).unwrap_or(host).clone(),
+                records: self.records.host_rows(host),
+                claimed: headers.contains_key(host),
+            })
+            .collect()
+    }
+
+    /// The services-pane header each claimed host's findings go on
+    /// (#484). Headers are the services' displayed hostnames, and each
+    /// stands for itself. A host only a live SRV names (an alternate
+    /// target) has no header of its own: it goes on the header of a
+    /// service that names it, the first by name when several do. A
+    /// service with no hostname yet heads nothing, so a host only it
+    /// claims is in no header.
+    pub(super) fn host_headers(&self) -> HashMap<String, String> {
+        let header_of = |svc: &ServiceEntry| Self::host_key(&svc.hostname);
+        let mut headers: HashMap<String, String> = self
+            .services
+            .iter()
+            .map(header_of)
+            .filter(|h| !h.is_empty())
+            .map(|h| (h.clone(), h))
+            .collect();
+        let mut alternates: HashMap<String, String> = HashMap::new();
+        for svc in &self.services {
+            let header = header_of(svc);
+            if header.is_empty() {
+                continue;
+            }
+            for host in self.service_hosts(svc) {
+                if headers.contains_key(&host) {
+                    continue;
+                }
+                alternates
+                    .entry(host)
+                    .and_modify(|h| {
+                        if header < *h {
+                            h.clone_from(&header);
+                        }
+                    })
+                    .or_insert_with(|| header.clone());
+            }
+        }
+        headers.extend(alternates);
+        headers
+    }
+
     /// Device names for source addresses (#246), from live A/AAAA
     /// records: every address lives once per host in the cache (#460).
     /// Rebuilt on demand; never cached.
@@ -631,8 +694,9 @@ impl App {
 
     /// The Answers table for `target`, line by line (#248): derived info
     /// rows, then the `service` block (findings of this owner with no row
-    /// of their own), one `host <name>` block per live SRV-target host
-    /// with host-owned findings, then every record row followed by its
+    /// of their own), one `host <name>` block per host the service shows
+    /// (live SRV targets and the last-known hostname) with host-owned
+    /// findings no row carries, then every record row followed by its
     /// findings and (expanded) TXT pairs. Gone rows carry no findings.
     /// The unattributed view groups its findings by name instead.
     pub fn answers_layout(
@@ -691,6 +755,35 @@ impl App {
         let answers = self.detail_ordered_answers(target);
         let questions = target.ordered_questions();
         let mut placed = vec![false; own.len()];
+        // Findings owned by one of this service's hosts (#478): the host
+        // rows shown here carry them too, so each sibling service marks
+        // the row; the rest stay in the host block below.
+        // The hosts this service shows, and each host finding's place
+        // among them (`pane_host`): a rate finding re-homed onto a header
+        // (an alternate SRV target's, #484) belongs to the host its record
+        // names and shows only where that host is shown; every other host
+        // finding shows where its owner is.
+        let (host_ids, headers) = match target {
+            DetailTarget::Service(svc) => (self.service_hosts(svc), self.host_headers()),
+            _ => (Vec::new(), HashMap::new()),
+        };
+        let pane_host = |a: &anomalies::Anomaly| -> Option<String> {
+            let record_host = a.record_name.as_deref().map(anomalies::host_id);
+            match record_host {
+                Some(host) if host != a.service && headers.get(&host) == Some(&a.service) => {
+                    host_ids.contains(&host).then_some(host)
+                }
+                _ => host_ids.contains(&a.service).then(|| a.service.clone()),
+            }
+        };
+        // An SRV naming its own instance gives a host id equal to the
+        // service id: such findings are the service's, placed above.
+        let (host_owned, host_of): (Vec<&anomalies::Anomaly>, Vec<String>) = found
+            .iter()
+            .filter(|a| a.service != id)
+            .filter_map(|a| pane_host(a).map(|host| (a, host)))
+            .unzip();
+        let mut host_placed = vec![false; host_owned.len()];
         let mut row_findings: Vec<Vec<anomalies::Anomaly>> = vec![Vec::new(); answers.len()];
         for (i, rec) in answers.iter().enumerate() {
             if record_liveness(rec) != RecordLiveness::Live {
@@ -700,6 +793,12 @@ impl App {
                 if !a.kind.is_question() && finding_matches_record(a, rec) {
                     row_findings[i].push((*a).clone());
                     placed[j] = true;
+                }
+            }
+            for (k, a) in host_owned.iter().enumerate() {
+                if !a.kind.is_question() && finding_matches_record(a, rec) {
+                    row_findings[i].push((*a).clone());
+                    host_placed[k] = true;
                 }
             }
         }
@@ -727,22 +826,28 @@ impl App {
                 record: None,
             }));
         }
-        if let DetailTarget::Service(svc) = target {
-            for host in self.service_live_hosts(svc) {
-                let host_findings: Vec<&anomalies::Anomaly> =
-                    found.iter().filter(|a| a.service == host).collect();
-                if host_findings.is_empty() {
-                    continue;
-                }
-                lines.push(AnswerLine::Block(format!(
-                    "host {}",
-                    Self::short_hostname(&host)
-                )));
-                lines.extend(host_findings.into_iter().map(|a| AnswerLine::Finding {
-                    anomaly: Box::new(a.clone()),
-                    record: None,
-                }));
+        // The hosts whose rows this service shows: its live SRV targets
+        // and its last-known hostname, so a device gone quiet keeps its
+        // host findings in the pane along with its rows (#484).
+        for host in &host_ids {
+            let host_findings: Vec<&anomalies::Anomaly> = host_owned
+                .iter()
+                .zip(&host_of)
+                .zip(&host_placed)
+                .filter(|((_, of), placed)| *of == host && !**placed)
+                .map(|((a, _), _)| *a)
+                .collect();
+            if host_findings.is_empty() {
+                continue;
             }
+            lines.push(AnswerLine::Block(format!(
+                "host {}",
+                Self::short_hostname(host)
+            )));
+            lines.extend(host_findings.into_iter().map(|a| AnswerLine::Finding {
+                anomaly: Box::new(a.clone()),
+                record: None,
+            }));
         }
         for (i, rec) in answers.iter().enumerate() {
             lines.push(AnswerLine::Record(i));
