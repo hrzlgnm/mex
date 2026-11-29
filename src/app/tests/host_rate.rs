@@ -359,3 +359,90 @@ fn a_reverse_mapping_nsec_is_no_host_of_its_own() {
     assert!(owners(&app).is_empty(), "{:#?}", rate_findings(&app));
     assert!(!app.has_unattributed());
 }
+
+/// An SRV of `instance` naming `target`.
+fn srv_to(instance: &'static str, target: &'static str, ttl: u32) -> ResourceRecord<'static> {
+    unique(ResourceRecord::new(
+        Name::new_unchecked(instance),
+        CLASS::IN,
+        ttl,
+        rdata::RData::SRV(rdata::SRV {
+            priority: 0,
+            weight: 0,
+            port: 80,
+            target: Name::new_unchecked(target),
+        }),
+    ))
+}
+
+/// Rate findings shown in `instance`'s Answers pane: under a row
+/// (`Some(type)`) or in a block (`None`).
+fn pane_rate_findings(app: &mut App, instance: &str) -> Vec<Option<u16>> {
+    select_instance(app, instance);
+    let target = app.display_detail().unwrap();
+    let rows = app.detail_ordered_answers(&target);
+    shown(app)
+        .into_iter()
+        .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastRateLimit)
+        .map(|(_, row)| row.map(|r| rows[r].rtype))
+        .collect()
+}
+
+#[test]
+fn an_srv_naming_its_own_instance_shows_its_finding_once() {
+    // The target folds to the service id: a service-owned finding must
+    // not be placed again as a host-owned one.
+    let me = "a._http._tcp.local";
+    let announce = || response(vec![ptr(me), srv_to(me, me, 120)]);
+    let mut app = replay(&[(0, HOST, announce()), (100, HOST, announce())], true);
+    let mut placed = pane_rate_findings(&mut app, "a");
+    placed.sort();
+    assert_eq!(placed, [Some(rtype::PTR), Some(rtype::SRV)], "each once");
+}
+
+#[test]
+fn a_last_known_hosts_rowless_finding_stays_in_the_pane() {
+    // The hostname NSEC arriving with the SRV denies AAAA to the
+    // service (#245), so host.local's repeated AAAA has no row there; the
+    // SRV (TTL 1 s) has long expired, leaving host.local the last-known
+    // host. Its finding still shows, in the host block.
+    let deny_aaaa = unique(ResourceRecord::new(
+        Name::new_unchecked("host.local"),
+        CLASS::IN,
+        120,
+        rdata::RData::NSEC(rdata::NSEC {
+            next_name: Name::new_unchecked("host.local"),
+            type_bit_maps: vec![rdata::NsecTypeBitMap {
+                window_block: 0,
+                bitmap: vec![0x40].into(),
+            }],
+        }),
+    ));
+    let mut app = replay(
+        &[
+            (
+                0,
+                HOST,
+                response(vec![
+                    ptr("A._http._tcp.local"),
+                    srv("A._http._tcp.local", 1),
+                    a("host.local", HOST, 120),
+                    deny_aaaa,
+                ]),
+            ),
+            (100, HOST, response(vec![aaaa("host.local", 120)])),
+            (200, HOST, response(vec![aaaa("host.local", 120)])),
+            (5000, QUERIER, query("other.local", TYPE::A)),
+        ],
+        true,
+    );
+    assert_eq!(
+        owners(&app),
+        [("host.local".into(), "host.local.".into(), "AAAA".into())]
+    );
+    assert_eq!(
+        pane_rate_findings(&mut app, "A"),
+        [None],
+        "in the host block"
+    );
+}

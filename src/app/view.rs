@@ -652,8 +652,9 @@ impl App {
 
     /// The Answers table for `target`, line by line (#248): derived info
     /// rows, then the `service` block (findings of this owner with no row
-    /// of their own), one `host <name>` block per live SRV-target host
-    /// with host-owned findings, then every record row followed by its
+    /// of their own), one `host <name>` block per host the service shows
+    /// (live SRV targets and the last-known hostname) with host-owned
+    /// findings no row carries, then every record row followed by its
     /// findings and (expanded) TXT pairs. Gone rows carry no findings.
     /// The unattributed view groups its findings by name instead.
     pub fn answers_layout(
@@ -719,9 +720,11 @@ impl App {
             DetailTarget::Service(svc) => self.service_hosts(svc),
             _ => Vec::new(),
         };
+        // An SRV naming its own instance gives a host id equal to the
+        // service id: such findings are the service's, placed above.
         let host_owned: Vec<&anomalies::Anomaly> = found
             .iter()
-            .filter(|a| host_ids.contains(&a.service))
+            .filter(|a| a.service != id && host_ids.contains(&a.service))
             .collect();
         let mut host_placed = vec![false; host_owned.len()];
         let mut row_findings: Vec<Vec<anomalies::Anomaly>> = vec![Vec::new(); answers.len()];
@@ -766,26 +769,27 @@ impl App {
                 record: None,
             }));
         }
-        if let DetailTarget::Service(svc) = target {
-            for host in self.service_live_hosts(svc) {
-                let host_findings: Vec<&anomalies::Anomaly> = host_owned
-                    .iter()
-                    .zip(&host_placed)
-                    .filter(|(a, placed)| a.service == host && !**placed)
-                    .map(|(a, _)| *a)
-                    .collect();
-                if host_findings.is_empty() {
-                    continue;
-                }
-                lines.push(AnswerLine::Block(format!(
-                    "host {}",
-                    Self::short_hostname(&host)
-                )));
-                lines.extend(host_findings.into_iter().map(|a| AnswerLine::Finding {
-                    anomaly: Box::new(a.clone()),
-                    record: None,
-                }));
+        // The hosts whose rows this service shows: its live SRV targets
+        // and its last-known hostname, so a device gone quiet keeps its
+        // host findings in the pane along with its rows (#484).
+        for host in &host_ids {
+            let host_findings: Vec<&anomalies::Anomaly> = host_owned
+                .iter()
+                .zip(&host_placed)
+                .filter(|(a, placed)| a.service == *host && !**placed)
+                .map(|(a, _)| *a)
+                .collect();
+            if host_findings.is_empty() {
+                continue;
             }
+            lines.push(AnswerLine::Block(format!(
+                "host {}",
+                Self::short_hostname(host)
+            )));
+            lines.extend(host_findings.into_iter().map(|a| AnswerLine::Finding {
+                anomaly: Box::new(a.clone()),
+                record: None,
+            }));
         }
         for (i, rec) in answers.iter().enumerate() {
             lines.push(AnswerLine::Record(i));
