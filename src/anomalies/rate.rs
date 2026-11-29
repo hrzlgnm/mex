@@ -536,18 +536,14 @@ impl<'a> MulticastIndex<'a> {
     /// one-second floor (RFC 6762 §6, §8.2, §9).
     fn probe_conflicts(&self, probe: &Probe<'a>, rec: &RawRecord) -> bool {
         let name = rec.name.to_ascii_lowercase();
-        let proposed: Vec<&'a RawRecord> = probe
-            .authority
-            .iter()
-            .copied()
-            .filter(|r| r.rtype != rtype::OPT && r.name.to_ascii_lowercase() == name)
-            .collect();
-        // Proposes nothing for the name: conflict, as before.
-        if proposed.is_empty() {
-            return true;
-        }
         let link = (rec.iface.clone(), rec.ifindex);
-        for pr in proposed {
+        // First, see whether the probe proposes anything for this name.
+        let mut proposed_any = false;
+        for pr in probe.authority.iter().copied() {
+            if pr.rtype == rtype::OPT || pr.name.to_ascii_lowercase() != name {
+                continue;
+            }
+            proposed_any = true;
             let key = (
                 name.clone(),
                 pr.rtype,
@@ -560,6 +556,10 @@ impl<'a> MulticastIndex<'a> {
             if !self.sends.contains_key(&key) {
                 return true;
             }
+        }
+        // Proposes nothing for the name: conflict, as before.
+        if !proposed_any {
+            return true;
         }
         false
     }
