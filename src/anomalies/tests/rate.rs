@@ -196,7 +196,7 @@ fn a_gap_just_under_a_second_never_reads_as_one() {
     let rate = rate_findings(&found);
     assert_eq!(rate.len(), 1, "{found:#?}");
     assert!(
-        rate[0].message.contains("as little as 0.99 s apart"),
+        rate[0].message.contains("as little as 0.999 s apart"),
         "{}",
         rate[0].message
     );
@@ -963,7 +963,7 @@ fn a_probe_answer_still_counts_as_the_last_multicast() {
     let flood = multicast_findings(&found);
     assert_eq!(flood.len(), 1, "{found:#?}");
     assert!(
-        flood[0].message.contains("as little as 0.75 s apart"),
+        flood[0].message.contains("as little as 0.751 s apart"),
         "{}",
         flood[0].message
     );
@@ -1401,7 +1401,7 @@ fn bursts_for_two_queries_within_a_second_keep_the_row_finding() {
     assert!(
         flood[0]
             .message
-            .starts_with("multicast 6 times in 0.26 s, as little as 0.25 s apart"),
+            .starts_with("multicast 6 times in 0.264 s, as little as 0.25 s apart"),
         "{}",
         flood[0].message
     );

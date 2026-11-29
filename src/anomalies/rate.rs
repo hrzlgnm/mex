@@ -72,8 +72,9 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
 /// Truncated, never rounded up: a 999 ms gap reads `0.99`, not `1`,
 /// which would look like it kept the one-second floor.
 pub(super) fn fmt_secs(d: Duration) -> String {
-    let centis = d.as_millis() / 10;
-    let s = format!("{}.{:02}", centis / 100, centis % 100);
+    // Millisecond precision so a 4 ms gap reads as 0.004 s instead of 0 s.
+    let ms = d.as_millis();
+    let s = format!("{}.{:03}", ms / 1000, ms % 1000);
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
