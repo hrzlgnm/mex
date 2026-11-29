@@ -526,14 +526,43 @@ fn a_capture_cut_mid_record_says_so() {
         .ends_with("; capture ends mid-record"));
 }
 
+/// A capture that serves its 24-byte global header (read by
+/// `capture::start` on the caller's thread), then holds every record
+/// back until the test opens `gate`, so the test can set the stage
+/// before the replay thread reads its first packet.
+struct GatedReader {
+    bytes: std::io::Cursor<Vec<u8>>,
+    gate: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl std::io::Read for GatedReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        const HEADER: u64 = 24;
+        let pos = self.bytes.position();
+        if pos < HEADER {
+            let n = buf.len().min((HEADER - pos) as usize);
+            return self.bytes.read(&mut buf[..n]);
+        }
+        if let Some(gate) = self.gate.take() {
+            // A dropped sender opens the gate too: never block forever.
+            let _ = gate.recv();
+        }
+        self.bytes.read(buf)
+    }
+}
+
 #[test]
 fn a_replay_stops_once_the_app_is_gone() {
     for speed in [0.0, 1.0] {
+        let (open, gate) = std::sync::mpsc::channel();
         let replay = capture::start(
-            Box::new(std::io::Cursor::new(pcap(&[
-                (at(0), mdns_frame(&announcement("A"))),
-                (at(1), mdns_frame(&announcement("B"))),
-            ]))),
+            Box::new(GatedReader {
+                bytes: std::io::Cursor::new(pcap(&[
+                    (at(0), mdns_frame(&announcement("A"))),
+                    (at(1), mdns_frame(&announcement("B"))),
+                ])),
+                gate: Some(gate),
+            }),
             "test.pcap".to_string(),
             capture::Options {
                 speed,
@@ -542,7 +571,11 @@ fn a_replay_stops_once_the_app_is_gone() {
         )
         .unwrap();
         let info = replay.info.clone();
+        // The app goes before the replay reads a packet. Without the
+        // gate a fast replay could deliver both packets (and a paced one
+        // the second, 1 ms later) before this drop: a flaky `parsed 2`.
         drop(replay.events);
+        open.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !info.summary().complete && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
