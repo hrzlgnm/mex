@@ -1022,18 +1022,19 @@ impl<'a> MulticastIndex<'a> {
     /// Whether the gap between two sends of the same record is a
     /// WiFi-compensation repetition (#500): either below the dampening
     /// threshold, or byte-identical frames within a few milliseconds.
+    /// Byte-identical repeats count as compensation even when the ms
+    /// threshold is raised, but a zero threshold disables all dampening.
     fn is_compensation(&self, gap: Duration, prev_packet: usize, cur_packet: usize) -> bool {
         if self.dampen_threshold.is_zero() {
             return false;
         }
-        if gap < self.dampen_threshold {
+        if gap < BYTE_IDENTICAL_BOUND
+            && self.events.get(prev_packet).map(|e| &e.raw_bytes)
+                == self.events.get(cur_packet).map(|e| &e.raw_bytes)
+        {
             return true;
         }
-        if gap < BYTE_IDENTICAL_BOUND {
-            return self.events.get(prev_packet).map(|e| &e.raw_bytes)
-                == self.events.get(cur_packet).map(|e| &e.raw_bytes);
-        }
-        false
+        gap < self.dampen_threshold
     }
 
     pub fn check(&self, service: &str, rec: &RawRecord, out: &mut Vec<Anomaly>) {

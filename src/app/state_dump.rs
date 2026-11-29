@@ -522,7 +522,7 @@ impl App {
                             .sends
                             .iter()
                             .map(|send| dump::DumpSend {
-                                received_at: dump::instant_to_iso(send.received_at),
+                                ts_ms: dump::instant_to_epoch_ms(send.received_at),
                                 gap_ms: send.gap.map(|g| g.as_millis() as u64),
                                 verdict: send.verdict.to_string(),
                             })
