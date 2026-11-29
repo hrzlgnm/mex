@@ -1626,7 +1626,8 @@ impl App {
     /// a usable link the question's interest has just been seen on gets
     /// a link stream, the startup schedule there alone, as a link that
     /// became usable does (#441). A question seen for the first time
-    /// only learns its candidates.
+    /// only learns its candidates, recorded before its stream exists so
+    /// the next poll still sees a link it joins in between.
     fn follow_candidate_changes(
         &mut self,
         usable: &BTreeSet<String>,
@@ -1636,13 +1637,13 @@ impl App {
     ) {
         let previous = std::mem::take(&mut self.scheduler.candidates);
         for (key, cands) in candidates {
-            if !self.scheduler.continuous.contains_key(key) {
-                continue;
-            }
             self.scheduler.candidates.insert(key.clone(), cands.clone());
             let Some(before) = previous.get(key) else {
                 continue;
             };
+            if !self.scheduler.continuous.contains_key(key) {
+                continue;
+            }
             let covered = self.scheduler.covered.get(key);
             let joined: Vec<String> = cands
                 .difference(before)
@@ -1668,9 +1669,10 @@ impl App {
     /// instance's SRV/TXT: the links its PTR rows and its own SRV/TXT
     /// rows arrived on. A host's A/AAAA: the links the SRV rows naming
     /// it and its own address rows arrived on. Only live rows place it:
-    /// a goodbye or an expired row doesn't. Every usable link for any
-    /// other question, for one nothing places, and when a placing row's
-    /// link is unknown (as an unknown link covers every link, #441).
+    /// a goodbye or an expired row doesn't, and a question no live row
+    /// places is asked nowhere. Every usable link for any other
+    /// question, and when a placing row's link is unknown (as an unknown
+    /// link covers every link, #441).
     pub(super) fn candidate_links(
         &self,
         key: &(String, u16),
@@ -1690,9 +1692,6 @@ impl App {
                 }
                 None => return usable.clone(),
             }
-        }
-        if links.is_empty() {
-            return usable.clone();
         }
         links.retain(|l| usable.contains(l));
         links

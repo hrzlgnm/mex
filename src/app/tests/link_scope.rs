@@ -163,3 +163,35 @@ fn a_link_whose_rows_expired_is_no_longer_asked() {
     let sent = send_due(&mut app, &rx);
     assert_eq!(links(&sent, INSTANCE, rtype::SRV), eth0());
 }
+
+#[test]
+fn a_link_seen_right_after_the_stream_started_gets_a_link_stream() {
+    // The SRV stream starts dampened (eth0 answered, eth0 its only
+    // candidate); a PTR on wlan0 before the next poll must still be
+    // asked there, not wait for the hourly tick.
+    let (mut app, _rx) = app_on(&["eth0", "wlan0"]);
+    ingest(&mut app, &on_link(ptr_record(4500), "eth0", 2));
+    ingest(&mut app, &on_link(srv_record(120), "eth0", 2));
+    app.send_queries();
+    ingest(&mut app, &on_link(ptr_record(4500), "wlan0", 3));
+    app.send_queries();
+    assert!(link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"));
+}
+
+#[test]
+fn expired_placing_rows_never_widen_to_every_link() {
+    let (mut app, rx) = app_on(&["eth0", "wlan0"]);
+    ingest(&mut app, &on_link(ptr_record(120), "eth0", 2));
+    app.send_queries();
+    // The PTR runs out but is still held, so the interest lives on.
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
+        rec.received_at -= Duration::from_secs(130);
+    }
+    let sent = send_due(&mut app, &rx);
+    let srv = links(&sent, INSTANCE, rtype::SRV);
+    assert!(
+        !srv.as_ref()
+            .is_some_and(|l| l.is_empty() || l.contains(&"wlan0".to_string())),
+        "SRV asked on {srv:?}"
+    );
+}

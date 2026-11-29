@@ -282,8 +282,8 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   `App::candidate_links`): an instance's SRV/TXT on the links its live
   PTR or own SRV/TXT rows came in on, a host's A/AAAA on those of the
   live SRVs naming it and its own live address rows; a goodbye or an
-  expired row places nothing, an unknown link (or nothing placing it)
-  makes every usable link a candidate. PTR and enumeration browse every
+  expired row places nothing (no live row: asked nowhere), an unknown
+  link makes every usable link a candidate. PTR and enumeration browse every
   usable link. A candidate link that appears later, or a link that
   becomes usable, gets a link stream only for the questions it is a
   candidate of; the stream dampens once every candidate is covered.
