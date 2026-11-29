@@ -878,6 +878,8 @@ pub struct App {
     /// queries still trigger most of them (#451). Off, the check's
     /// findings are dropped from every view and dump.
     multicast_rate_findings: bool,
+    /// Dampening threshold for WiFi-compensation repetitions (#500).
+    multicast_rate_dampen_threshold: Duration,
     /// Explicit interface selection (`-i/--interfaces`): `None` browses
     /// all usable links; `Some` restricts joins, queries, and ingress to
     /// the named links. Local-address detection stays global.
@@ -1209,6 +1211,13 @@ impl App {
         self.touch();
     }
 
+    /// Set the dampening threshold for WiFi-compensation repetitions
+    /// (`--multicast-rate-limit-dampen-ms`, #500).
+    pub fn set_multicast_rate_dampen_threshold(&mut self, threshold: Duration) {
+        self.multicast_rate_dampen_threshold = threshold;
+        self.touch();
+    }
+
     /// `passive` listens only: no QU batch, no continuous stream, no
     /// TTL refreshes. Everything else (ingest, expiry, display) runs
     /// as usual, so the view shows recently heard traffic decaying by
@@ -1282,6 +1291,7 @@ impl App {
             layout: Layout::default(),
             passive,
             multicast_rate_findings: false,
+            multicast_rate_dampen_threshold: Duration::from_millis(30),
             interfaces,
             services: Vec::new(),
             packet_count: 0,

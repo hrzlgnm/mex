@@ -23,7 +23,12 @@ No codegen, no external commands. Multicast sockets need no root.
 Headless run (no TTY) logs to stderr.
 `multicast-rate-limit` findings are opt-in (`--multicast-rate-limit`,
 `App::set_multicast_rate_findings`); app tests that expect them turn
-them on.
+them on. Dampening (#500): repeats closer than a configurable threshold
+(default 30 ms, `--multicast-rate-limit-dampen-ms`, 0 disables) are
+classified as WiFi-compensation repetitions and excluded from the
+violation count; byte-identical repeats within 5 ms count as compensation
+regardless of the threshold. The threshold is a heuristic, not a standard
+(RFC 9119 defines no such interval; RFC 6762 §6 keeps the 1 s floor).
 
 ## Layout
 

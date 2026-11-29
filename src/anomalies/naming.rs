@@ -18,6 +18,7 @@ pub(super) fn check_type_format(svc: &ServiceView, service_id: &str, out: &mut V
     if let Some(reason) = service_type_problem(st) {
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::TypeFormat,
             severity: Severity::Warning,
             service: service_id.to_string(),
@@ -197,6 +198,7 @@ pub(super) fn check_subtypes(svc: &ServiceView, service_id: &str, out: &mut Vec<
         if let Some(reason) = subtype_problem(sub) {
             out.push(Anomaly {
                 host: None,
+                sends: Vec::new(),
                 kind: AnomalyKind::TypeFormat,
                 severity: Severity::Warning,
                 service: service_id.to_string(),

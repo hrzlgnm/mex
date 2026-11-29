@@ -15,6 +15,17 @@ use crate::browse::{Event, OwnSend};
 /// The RFC floor between two sends of the same thing on one link.
 pub(crate) const MIN_GAP: Duration = Duration::from_secs(1);
 
+/// Default dampening threshold for WiFi-compensation repetitions (#500):
+/// repeats closer than this are treated as AP/capture compensation, not
+/// violations. A heuristic, not a standard (RFC 9119 defines no such
+/// interval).
+#[allow(dead_code)]
+pub(crate) const DEFAULT_DAMPEN_THRESHOLD: Duration = Duration::from_millis(30);
+
+/// Byte-identical repeats closer than this are compensation regardless of
+/// the configured threshold (#500).
+const BYTE_IDENTICAL_BOUND: Duration = Duration::from_millis(5);
+
 /// The reply delay RFC 6762 §6 lets a responder add (a random 20–120 ms),
 /// used as a tolerance when judging its answers (#442): queries this close
 /// together are one round, and answers to queries a second apart may land
@@ -205,6 +216,7 @@ pub(super) fn check_query_rate(
         };
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::QueryRateLimit,
             severity: Severity::Warning,
             service: q.service.clone(),
@@ -364,6 +376,8 @@ pub(super) struct MulticastIndex<'a> {
     ignored: Vec<(&'a RawRecord, usize)>,
     /// Device names behind source addresses, for naming a trigger.
     device_names: &'a HashMap<IpAddr, DeviceLabel>,
+    /// Dampening threshold for WiFi-compensation repetitions (#500).
+    dampen_threshold: Duration,
     /// Each device's display name, by identity: an exact match's name
     /// beats an inferred (`~`) one, so the name doesn't depend on which
     /// address asked last.
@@ -390,10 +404,11 @@ fn display_names(devices: &HashMap<IpAddr, DeviceLabel>) -> HashMap<&str, &str> 
 }
 
 impl<'a> MulticastIndex<'a> {
-    pub fn new(
+    pub fn with_threshold(
         events: &'a [Event],
         own_sends: &'a [OwnSend],
         device_names: &'a HashMap<IpAddr, DeviceLabel>,
+        dampen_threshold: Duration,
     ) -> Self {
         let mut sends: HashMap<SendKey, Vec<(Instant, usize)>> = HashMap::new();
         // One record per identity, for grouping its copies below.
@@ -466,6 +481,7 @@ impl<'a> MulticastIndex<'a> {
             device_display: display_names(device_names),
             device_names,
             device_askers,
+            dampen_threshold,
         };
         // Each copy's trigger is found once here, not again for every row
         // that shows the record and for the responder findings.
@@ -769,6 +785,7 @@ impl<'a> MulticastIndex<'a> {
             let rows = if r.rows == 1 { "record" } else { "records" };
             out.push(Anomaly {
                 host: None,
+                sends: Vec::new(),
                 kind: AnomalyKind::MulticastRateLimit,
                 severity: Severity::Warning,
                 service: owner,
@@ -933,6 +950,7 @@ impl<'a> MulticastIndex<'a> {
             let rows = if r.rows == 1 { "record" } else { "records" };
             out.push(Anomaly {
                 host: None,
+                sends: Vec::new(),
                 kind: AnomalyKind::KnownAnswerIgnored,
                 severity: Severity::Warning,
                 service: owner,
@@ -1046,6 +1064,24 @@ impl<'a> MulticastIndex<'a> {
         asked
     }
 
+    /// Whether the gap between two sends of the same record is a
+    /// WiFi-compensation repetition (#500): either below the dampening
+    /// threshold, or byte-identical frames within a few milliseconds.
+    /// Byte-identical repeats count as compensation even when the ms
+    /// threshold is raised, but a zero threshold disables all dampening.
+    fn is_compensation(&self, gap: Duration, prev_packet: usize, cur_packet: usize) -> bool {
+        if self.dampen_threshold.is_zero() {
+            return false;
+        }
+        if gap < BYTE_IDENTICAL_BOUND
+            && self.events.get(prev_packet).map(|e| &e.raw_bytes)
+                == self.events.get(cur_packet).map(|e| &e.raw_bytes)
+        {
+            return true;
+        }
+        gap < self.dampen_threshold
+    }
+
     pub fn check(&self, service: &str, rec: &RawRecord, out: &mut Vec<Anomaly>) {
         // Sent once (or never): nothing repeats.
         let key = send_key(rec);
@@ -1054,23 +1090,72 @@ impl<'a> MulticastIndex<'a> {
         else {
             return;
         };
-        // A probe answer may come early, but it is still a multicast:
-        // the next copy must wait a second after it (RFC 6762 §6).
-        let sends = copies.iter().zip(probed).map(|((at, _), p)| (*at, *p));
-        let Some(rep) = repeats_except(sends.collect()) else {
+        // Classify each send's gap for dampening (#500): a gap below the
+        // threshold, or a byte-identical repeat within a few milliseconds,
+        // is a WiFi-compensation repetition and is not judged.
+        let mut verdicts: Vec<&'static str> = vec!["ok"; copies.len()];
+        let mut compensation_count: usize = 0;
+        let mut judged_min: Option<Duration> = None;
+        for i in 1..copies.len() {
+            let gap = copies[i].0 - copies[i - 1].0;
+            if probed[i] {
+                continue; // probe answer: exempted, not judged
+            }
+            if self.is_compensation(gap, copies[i - 1].1, copies[i].1) {
+                verdicts[i] = "compensation";
+                compensation_count += 1;
+                continue;
+            }
+            if gap < MIN_GAP {
+                verdicts[i] = "violation";
+                judged_min = Some(match judged_min {
+                    Some(m) => m.min(gap),
+                    None => gap,
+                });
+            }
+        }
+        if judged_min.is_none() {
             return;
-        };
+        }
         // Repeats only because the responder answers each query several
         // times: one finding for the responder (`check_bursts`), none
         // per row (#442).
-        let Some(min_gap) = bursts.unexplained else {
+        let Some(burst_min) = bursts.unexplained else {
             return;
         };
-        // The row stands for repeats across queries: their shortest gap,
-        // not one inside a burst, which the copies-per-query count names.
-        let rep = Repeats { min_gap, ..rep };
+        // Reported gap is the inter-round one (as before); dampening only
+        // gates whether any non-compensation violation gap exists.
+        let min_gap = burst_min;
+        let rep = Repeats {
+            count: copies.len(),
+            span: copies[copies.len() - 1].0 - copies[0].0,
+            min_gap,
+        };
+        // Per-send timing for the dump (#500).
+        let mut sends_vec: Vec<RateSend> = Vec::with_capacity(copies.len());
+        for i in 0..copies.len() {
+            let gap = if i == 0 {
+                None
+            } else {
+                Some(copies[i].0 - copies[i - 1].0)
+            };
+            sends_vec.push(RateSend {
+                received_at: copies[i].0,
+                gap,
+                verdict: verdicts[i],
+            });
+        }
         let per_query = if bursts.per_query > 1 {
             format!(", up to {} copies per query", bursts.per_query)
+        } else {
+            String::new()
+        };
+        let comp_msg = if compensation_count > 0 {
+            format!(
+                ", {} compensation repetitions under {} ms",
+                compensation_count,
+                self.dampen_threshold.as_millis()
+            )
         } else {
             String::new()
         };
@@ -1114,11 +1199,15 @@ impl<'a> MulticastIndex<'a> {
             rtype_str: Some(rec.rtype_str.clone()),
             rdata: Some(rec.rdata.clone()),
             source: Some(rec.source_label()),
-            message: format!("{}{per_query}{caused}{trigger}", rep.describe("multicast")),
+            message: format!(
+                "{}{per_query}{comp_msg}{caused}{trigger}",
+                rep.describe("multicast")
+            ),
             rfc: "RFC 6762 §6",
             requirement: "MUST NOT",
             response: None,
             responders: Vec::new(),
+            sends: sends_vec,
         });
     }
 }

@@ -191,6 +191,19 @@ pub struct DumpAnomaly {
     /// caused itself can be filtered out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_response_to_own: Option<bool>,
+    /// Per-send timings for `multicast-rate-limit` findings (#500);
+    /// omitted for other kinds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<DumpSend>,
+}
+
+/// One multicast send behind a `multicast-rate-limit` finding (#500).
+#[derive(serde::Serialize)]
+pub struct DumpSend {
+    /// Receive time in milliseconds since the Unix epoch.
+    pub ts_ms: u64,
+    pub gap_ms: Option<u64>,
+    pub verdict: String,
 }
 
 /// The capture a replayed state came from (`--capture`, #471). Record
@@ -271,6 +284,22 @@ pub struct StateDump {
 
 /// Wall-clock ISO8601 (`%Y-%m-%dT%H:%M:%S%.6fZ`) for an `Instant` by
 /// subtracting its elapsed time from now. Falls back to now on underflow.
+/// Milliseconds since the Unix epoch for an `Instant`, by subtracting its
+/// elapsed time from now (future instants, as in capture replay, are
+/// projected forward). Falls back to now on underflow.
+pub fn instant_to_epoch_ms(at: Instant) -> u64 {
+    let (now, wall) = (Instant::now(), SystemTime::now());
+    let st = if at > now {
+        wall.checked_add(at - now)
+    } else {
+        wall.checked_sub(now - at)
+    };
+    let st = st.unwrap_or(wall);
+    st.duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub fn instant_to_iso(at: Instant) -> String {
     let (now, wall) = (Instant::now(), SystemTime::now());
     // A first-anchored capture replay stamps later packets ahead of now

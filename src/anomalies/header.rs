@@ -55,6 +55,7 @@ pub(super) fn check_query_aa_bit(
         };
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::QueryAaBit,
             severity: Severity::Warning,
             service: q.service.clone(),

@@ -58,6 +58,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     if rec.invalid_utf8 {
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::NonUtf8,
             severity: Severity::Warning,
             service: service_id.to_string(),
@@ -93,6 +94,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // (`address@iface`), one finding per source and link.
     let response_finding = |kind, severity, message, rfc, requirement| Anomaly {
         host: None,
+        sends: Vec::new(),
         kind,
         severity,
         service: service_id.to_string(),
@@ -157,6 +159,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         if !address.is_empty() && !other {
             out.push(Anomaly {
                 host: None,
+                sends: Vec::new(),
                 kind: AnomalyKind::NsecInvertedBitmap,
                 severity: Severity::Info,
                 service: service_id.to_string(),
@@ -192,6 +195,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         };
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::SharedFlush,
             severity: Severity::Error,
             service: service_id.to_string(),
@@ -229,6 +233,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         };
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::NoFlush,
             severity: if confirmed {
                 Severity::Warning
@@ -261,6 +266,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     } else if rec.ttl < TTL_LOW {
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::TtlLow,
             severity: Severity::Warning,
             service: service_id.to_string(),
@@ -282,6 +288,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     } else if rec.ttl > TTL_HIGH {
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::TtlHigh,
             severity: Severity::Warning,
             service: service_id.to_string(),
@@ -330,6 +337,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         };
         out.push(Anomaly {
             host: None,
+            sends: Vec::new(),
             kind: AnomalyKind::TtlMismatch,
             severity: Severity::Info,
             service: service_id.to_string(),
@@ -364,6 +372,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         if payload_len > TXT_MAX {
             out.push(Anomaly {
                 host: None,
+                sends: Vec::new(),
                 kind: AnomalyKind::TxtOversize,
                 severity: Severity::Warning,
                 service: service_id.to_string(),
@@ -442,6 +451,7 @@ pub(super) fn check_srv_target(service_id: &str, rec: &RawRecord, out: &mut Vec<
 pub(super) fn srv_anomaly_info(service_id: &str, rec: &RawRecord, message: &str) -> Anomaly {
     Anomaly {
         host: None,
+        sends: Vec::new(),
         kind: AnomalyKind::SrvTarget,
         severity: Severity::Info,
         service: service_id.to_string(),
@@ -461,6 +471,7 @@ pub(super) fn srv_anomaly_info(service_id: &str, rec: &RawRecord, message: &str)
 pub(super) fn srv_anomaly(service_id: &str, rec: &RawRecord, message: &str) -> Anomaly {
     Anomaly {
         host: None,
+        sends: Vec::new(),
         kind: AnomalyKind::SrvTarget,
         severity: Severity::Warning,
         service: service_id.to_string(),
@@ -519,6 +530,7 @@ pub(super) fn check_ttl_stable(
                 .map(|r| r.rtype_str.clone());
             out.push(Anomaly {
                 host: None,
+                sends: Vec::new(),
                 kind: AnomalyKind::TtlUnstable,
                 severity: Severity::Warning,
                 service: owner.to_string(),
