@@ -300,6 +300,11 @@ pub struct Snapshot<'a> {
     /// Live A/AAAA announcements per hostname that a live service points
     /// at (selected host or live SRV target), for `conflicting-answers`.
     pub host_addresses: Vec<HostAddressView<'a>>,
+    /// The cache's host store as filed (#478): every host with its rows
+    /// (A/AAAA, host NSEC, HINFO, …), each held once, whether or not a
+    /// service claims the host. The rate check reads host-owned records
+    /// here, once per host, instead of once per service that shows them.
+    pub host_rows: Vec<HostRowsView<'a>>,
     /// Devices behind responder and querier IPs (#246), for finding
     /// messages only: never part of a finding's identity.
     pub device_names: HashMap<std::net::IpAddr, DeviceLabel>,
@@ -319,6 +324,17 @@ pub struct DeviceLabel {
 pub struct HostAddressView<'a> {
     pub host: String,
     pub records: Vec<&'a RawRecord>,
+}
+
+/// One host's rows in the cache's host store (#478): the host (host id
+/// form), every row it owns whatever its liveness, and whether a
+/// service claims it (live SRV target or last-known hostname), which
+/// decides whether its findings go on its host header or under
+/// `unattributed`.
+pub struct HostRowsView<'a> {
+    pub host: String,
+    pub records: Vec<&'a RawRecord>,
+    pub claimed: bool,
 }
 
 /// One observed question for analysis: borrows the row, owns the small
@@ -563,6 +579,27 @@ pub fn analyze_observations(
     // Likewise responders that answer what the query already listed (#443).
     multicasts.check_known_answers(&hosts, &mut out);
 
+    // Host-owned records are rate-checked once per host, from the host
+    // store (#478): a host with several services isn't reported once per
+    // service, and a host with none is still checked. Findings go on
+    // the host header when a service claims the host, else under
+    // `unattributed`. The services' views hold the same rows by
+    // reference, so they skip them for the rate check only.
+    let mut host_store_rows: HashSet<*const RawRecord> = HashSet::new();
+    for view in &snap.host_rows {
+        let owner = if view.claimed {
+            view.host.as_str()
+        } else {
+            UNATTRIBUTED_SERVICE
+        };
+        for &rec in &view.records {
+            host_store_rows.insert(std::ptr::from_ref(rec));
+            if is_live(rec, now) {
+                multicasts.check(owner, rec, &mut out);
+            }
+        }
+    }
+
     for svc in &snap.services {
         let service_id = service_id(svc.instance, svc.service_type);
         check_unresolved_srv_target(svc, &service_id, &address_evidence, &mut out);
@@ -575,7 +612,9 @@ pub fn analyze_observations(
                 continue;
             }
             check_record(&service_id, rec, &mut out);
-            multicasts.check(&service_id, rec, &mut out);
+            if !host_store_rows.contains(&std::ptr::from_ref(*rec)) {
+                multicasts.check(&service_id, rec, &mut out);
+            }
         }
         check_ttl_stable(svc, &service_id, now, &mut out);
     }

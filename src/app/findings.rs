@@ -193,6 +193,7 @@ impl App {
             }
         }
         let host_addresses = self.host_address_views();
+        let host_rows = self.host_rows_views();
         let book = self.address_book();
         // Responders behind the address records, and every querier in the
         // retained packets (a rate finding names what its repeats answered).
@@ -204,6 +205,7 @@ impl App {
         let device_names = host_addresses
             .iter()
             .flat_map(|v| v.records.iter())
+            .chain(host_rows.iter().flat_map(|v| v.records.iter()))
             .map(|r| r.source.ip())
             .chain(queriers)
             .collect::<HashSet<_>>()
@@ -225,6 +227,7 @@ impl App {
             questions,
             sightings,
             host_addresses,
+            host_rows,
             device_names,
         };
         let mut found = anomalies::analyze_observations(

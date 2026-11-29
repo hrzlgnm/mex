@@ -314,6 +314,27 @@ impl App {
             .collect()
     }
 
+    /// The cache's host store for the rate check (#478): every host with
+    /// all its rows, and whether a service claims it. Reverse-mapping
+    /// names are skipped: the store files their NSECs, but their PTRs
+    /// never enter the cache, so they are not hosts of their own.
+    pub(super) fn host_rows_views(&self) -> Vec<anomalies::HostRowsView<'_>> {
+        let mut hosts: Vec<&String> = self
+            .records
+            .host_owners()
+            .filter(|host| !anomalies::is_reverse_ptr(host))
+            .collect();
+        hosts.sort();
+        hosts
+            .into_iter()
+            .map(|host| anomalies::HostRowsView {
+                host: host.clone(),
+                records: self.records.host_rows(host),
+                claimed: self.host_claimed(host),
+            })
+            .collect()
+    }
+
     /// Device names for source addresses (#246), from live A/AAAA
     /// records: every address lives once per host in the cache (#460).
     /// Rebuilt on demand; never cached.
@@ -691,6 +712,18 @@ impl App {
         let answers = self.detail_ordered_answers(target);
         let questions = target.ordered_questions();
         let mut placed = vec![false; own.len()];
+        // Findings owned by one of this service's hosts (#478): the host
+        // rows shown here carry them too, so each sibling service marks
+        // the row; the rest stay in the host block below.
+        let host_ids = match target {
+            DetailTarget::Service(svc) => self.service_hosts(svc),
+            _ => Vec::new(),
+        };
+        let host_owned: Vec<&anomalies::Anomaly> = found
+            .iter()
+            .filter(|a| host_ids.contains(&a.service))
+            .collect();
+        let mut host_placed = vec![false; host_owned.len()];
         let mut row_findings: Vec<Vec<anomalies::Anomaly>> = vec![Vec::new(); answers.len()];
         for (i, rec) in answers.iter().enumerate() {
             if record_liveness(rec) != RecordLiveness::Live {
@@ -700,6 +733,12 @@ impl App {
                 if !a.kind.is_question() && finding_matches_record(a, rec) {
                     row_findings[i].push((*a).clone());
                     placed[j] = true;
+                }
+            }
+            for (k, a) in host_owned.iter().enumerate() {
+                if !a.kind.is_question() && finding_matches_record(a, rec) {
+                    row_findings[i].push((*a).clone());
+                    host_placed[k] = true;
                 }
             }
         }
@@ -729,8 +768,12 @@ impl App {
         }
         if let DetailTarget::Service(svc) = target {
             for host in self.service_live_hosts(svc) {
-                let host_findings: Vec<&anomalies::Anomaly> =
-                    found.iter().filter(|a| a.service == host).collect();
+                let host_findings: Vec<&anomalies::Anomaly> = host_owned
+                    .iter()
+                    .zip(&host_placed)
+                    .filter(|(a, placed)| a.service == host && !**placed)
+                    .map(|(a, _)| *a)
+                    .collect();
                 if host_findings.is_empty() {
                     continue;
                 }

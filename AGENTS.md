@@ -177,6 +177,13 @@ them on.
   query sections responders ignore), `scope`
   (finding display scopes). Tests live in `src/anomalies/tests/`, one file
   per topic.
+  Host-owned records (A/AAAA, host NSEC, HINFO, …) are rate-checked once
+  per host from the snapshot's `host_rows` (the cache's host store, #478),
+  not through each service's answers: a claimed host's findings go on its
+  host header and sit under the matching row in every sibling service's
+  Answers pane; a host no service claims files them under
+  `unattributed`. Reverse-mapping names are not hosts. Every other check
+  still reads host rows through the services.
 * `src/ui.rs` — ratatui rendering only. It reads focus, selection and
   pane splits through `App::view_state()` (`app::ViewState`, changed only
   by input). The only state draw writes is

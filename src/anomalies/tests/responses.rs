@@ -73,6 +73,7 @@ fn enumeration_soa_response_names_service_and_source() {
         pending_hosts: HashSet::new(),
         questions: Vec::new(),
         sightings: Vec::new(),
+        host_rows: Vec::new(),
         host_addresses: Vec::new(),
         device_names: HashMap::new(),
     };
