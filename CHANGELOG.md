@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.28.1](https://github.com/hrzlgnm/mex/compare/v0.28.0...v0.28.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* break ties between questions asked together in the response trigger ([#495](https://github.com/hrzlgnm/mex/issues/495)) ([774ff25](https://github.com/hrzlgnm/mex/commit/774ff25dfad53fe385ce0f439a6fab9146b61ea1))
+
+
+### Tests
+
+* add a redacted home-network capture as a snapshot fixture ([#496](https://github.com/hrzlgnm/mex/issues/496)) ([a6a9912](https://github.com/hrzlgnm/mex/commit/a6a9912958fe26024b15a60f14f12a2f08e68fb0))
+* pin every finding on synthesized Apple-shaped mDNS traffic ([#494](https://github.com/hrzlgnm/mex/issues/494)) ([1b8a72e](https://github.com/hrzlgnm/mex/commit/1b8a72ea5481d92788d053250bc071e6993acd05))
+
 ## [0.28.0](https://github.com/hrzlgnm/mex/compare/v0.27.0...v0.28.0) (2026-11-29)
 
 
