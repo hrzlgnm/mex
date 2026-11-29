@@ -25,6 +25,22 @@ fixture is trimmed to mDNS traffic, original timestamps kept:
 tshark -r <upstream capture> -Y 'udp.port==5353' -F pcap -w <fixture>.pcap
 ```
 
+A capture of a private network is redacted before it is kept, with
+`tools/redact_mdns.py`: addresses, MACs, host and instance names,
+subtype labels and TXT values are replaced consistently (one original,
+one replacement, throughout), so every finding keeps its shape. Check
+that the raw and redacted captures replay to the same findings by kind,
+and search the redacted bytes for the originals, before committing:
+
+```sh
+dumpcap -i <iface> -f 'udp port 5353' -a duration:180 -w raw.pcapng
+editcap -F pcap raw.pcapng raw.pcap
+python3 tools/redact_mdns.py raw.pcap <fixture>.pcap map.json
+```
+
+`map.json` maps each original to its replacement: it undoes the
+redaction, so it stays private and is never committed.
+
 ## Fixtures
 
 | Fixture | Upstream | License | What it exercises |
@@ -36,6 +52,7 @@ tshark -r <upstream capture> -Y 'udp.port==5353' -F pcap -w <fixture>.pcap
 | `iot-sentinel-dlink-water-sensor-setup-a-1` | [IoT Sentinel] `D-LinkWaterSensor/Setup-A-1-STA.pcap` @ `0ab9dc0` | MIT ([iot-sentinel-LICENSE]) | repeats on rows that expire before the capture ends (#481) |
 | `iot-sentinel-dlink-cam-setup-a-4` | [IoT Sentinel] `D-LinkCam/Setup-A-4-STA.pcap` @ `0ab9dc0` | MIT ([iot-sentinel-LICENSE]) | byte-identical packets 20 µs apart; the busiest fixture |
 | `iot-sentinel-hue-bridge-setup-c-12` | [IoT Sentinel] `HueBridge/Setup-C-12-STA.pcap` @ `0ab9dc0` | MIT ([iot-sentinel-LICENSE]) | a Hue bridge probing with the AA bit set; no rate finding |
+| `mex-home-network` | recorded for mex: 3 min on a home LAN, a fresh mex browsing for the first 2.5 min, redacted | MIT (this repository's [LICENSE]) | 43 services (AirPlay/RAOP, Google Cast, Matter, Home Assistant, ESPHome, SMB, TR-064, …), a router answering with unicast zone data: TTL mismatches, missing flush bits, unresolved SRV targets, subtype enumeration, known answers ignored, instance NSEC bitmaps, a conflict |
 
 The upstream projects' license texts are in `licenses/`. Zeek's
 `COPYING` notes that some files may carry their own notices; the two
@@ -45,6 +62,7 @@ Captures under copyleft licenses that were useful for validation
 (nfstream `tests/pcaps/mdns.pcap`, nDPI test captures, Wireshark sample
 captures) are deliberately not kept here.
 
+[LICENSE]: ../../LICENSE
 [zeek/zeek]: https://github.com/zeek/zeek
 [IoT Sentinel]: https://github.com/andypitcher/IoT_Sentinel
 [zeek-COPYING]: licenses/zeek-COPYING
