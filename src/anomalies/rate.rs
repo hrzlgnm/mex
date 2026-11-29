@@ -68,10 +68,10 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
     })
 }
 
-/// A duration rendered in the unit that keeps it readable: microseconds
-/// below 1 ms, milliseconds below 1 s, seconds otherwise. Truncated, never
-/// rounded up: a 999 ms gap reads `999 ms`, not `1 s`, which would look
-/// like it kept the one-second floor.
+/// A duration rendered in the unit that keeps it readable: nanoseconds
+/// below 1 us, microseconds below 1 ms, milliseconds below 1 s, seconds
+/// otherwise. Truncated, never rounded up: a 999 ms gap reads `999 ms`,
+/// not `1 s`, which would look like it kept the one-second floor.
 pub(super) fn fmt_duration(d: Duration) -> String {
     // Use the unit that keeps the value readable, down to nanoseconds.
     let ns = d.as_nanos();
