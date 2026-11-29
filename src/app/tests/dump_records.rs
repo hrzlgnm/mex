@@ -362,7 +362,9 @@ fn source_names_resolve_through_the_address_book() {
 }
 
 #[test]
-fn reverse_ptrs_and_out_of_scope_records_stay_out() {
+fn reverse_ptrs_file_under_their_name_and_out_of_scope_records_stay_out() {
+    // A reverse-mapping PTR is a host record under its reverse name
+    // (#480); an out-of-scope MX is never a row.
     let mut app = App::new_with(true, None).unwrap();
     ingest(
         &mut app,
@@ -379,8 +381,17 @@ fn reverse_ptrs_and_out_of_scope_records_stay_out() {
         &raw_record("test.local.", 15, "MX", "rdlength=12", 120),
     );
     let records = records(&app);
-    for store in STORES {
-        assert_eq!(records[store], serde_json::json!([]), "store {store}");
+    assert_eq!(
+        rows(&records, "hosts", "2.1.168.192.in-addr.arpa"),
+        [row("PTR", "test.local.", 120)]
+    );
+    assert_eq!(
+        records["hosts"].as_array().unwrap().len(),
+        1,
+        "nothing for the MX"
+    );
+    for store in STORES.iter().filter(|s| **s != "hosts") {
+        assert_eq!(records[*store], serde_json::json!([]), "store {store}");
     }
 }
 

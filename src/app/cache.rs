@@ -81,7 +81,8 @@ impl RecordCache {
     /// files under the same identity, so the row shows as gone instead
     /// of vanishing — exactly what `ingest_goodbye` files through
     /// `push_record` today. Out-of-scope types (sightings, never rows)
-    /// and reverse-mapping PTRs (not service enumeration) never enter.
+    /// never enter; reverse-mapping PTRs file as host records under their
+    /// reverse name (#480), never as service enumeration.
     /// Returns the observation it replaced, for callers that need the
     /// pre-filing view — the SRV host-stability rule reads what the
     /// instance's SRVs said before this record filed.
@@ -294,9 +295,15 @@ impl RecordCache {
     /// with its instance, as `handle_other` files it on the service.
     fn rows_for(&mut self, rec: &browse::RawRecord) -> Option<&mut Vec<browse::RawRecord>> {
         match rec.rtype {
-            // Reverse-mapping PTRs map addresses to hostnames; they are
-            // not service enumeration (`handle_ptr` refuses them today).
-            rtype::PTR if anomalies::is_reverse_ptr(&rec.name) => None,
+            // Reverse-mapping PTRs map addresses to hostnames (#480):
+            // host records under their reverse name, next to that name's
+            // NSEC, never service enumeration (`handle_ptr` keeps them off
+            // services).
+            rtype::PTR if anomalies::is_reverse_ptr(&rec.name) => Some(
+                self.hosts
+                    .entry(anomalies::name_key(&rec.name))
+                    .or_default(),
+            ),
             rtype::PTR if subtype_owner_parts(rec).is_some() => Some(
                 self.subtypes
                     .entry(anomalies::name_key(&rec.name))

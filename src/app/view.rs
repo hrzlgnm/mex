@@ -206,15 +206,23 @@ impl App {
         for rec in self.records.instance_rows(&key) {
             file(rec, &mut out);
         }
-        for host in self.service_hosts(svc) {
-            for rec in self.records.host_rows(&host) {
+        let hosts = self.service_hosts(svc);
+        for host in &hosts {
+            for rec in self.records.host_rows(host) {
                 // A denied address type stays off this service (#245);
                 // the host header still lists the row.
                 if matches!(rec.rtype, rtype::A | rtype::AAAA)
-                    && self.address_denials.covers(&key, rec.rtype, &host)
+                    && self.address_denials.covers(&key, rec.rtype, host)
                 {
                     continue;
                 }
+                file(rec, &mut out);
+            }
+        }
+        // Reverse-mapping rows of the service's hosts (#480): denials
+        // cover addresses only, so these always show.
+        for name in self.reverse_names_of(&hosts) {
+            for rec in self.records.host_rows(&name) {
                 file(rec, &mut out);
             }
         }
@@ -314,25 +322,30 @@ impl App {
             .collect()
     }
 
-    /// The cache's host store for the rate check (#478): every host with
+    /// The cache's host store for the analyzer (#478): every host with
     /// all its rows, the host header its findings go on, and whether a
-    /// service claims it. Reverse-mapping names are skipped: the store
-    /// files their NSECs, but their PTRs never enter the cache, so they
-    /// are not hosts of their own.
+    /// service claims it. A reverse-mapping name is no host of its own
+    /// (#480): its rows (PTR, NSEC) come as one view each, standing for
+    /// the host they resolve to (`reverse_owner`), on that host's header,
+    /// claimed only when that host is.
     pub(super) fn host_rows_views(&self) -> Vec<anomalies::HostRowsView<'_>> {
         let headers = self.host_headers();
-        let mut hosts: Vec<&String> = self
-            .records
-            .host_owners()
-            .filter(|host| !anomalies::is_reverse_ptr(host))
-            .collect();
-        hosts.sort();
-        hosts
+        let mut owners: Vec<&String> = self.records.host_owners().collect();
+        owners.sort();
+        owners
             .into_iter()
-            .map(|host| anomalies::HostRowsView {
-                host: headers.get(host).unwrap_or(host).clone(),
-                records: self.records.host_rows(host),
-                claimed: headers.contains_key(host),
+            .map(|owner| {
+                let host = if anomalies::is_reverse_ptr(owner) {
+                    self.reverse_owner(owner)
+                } else {
+                    Some(owner.clone())
+                };
+                let header = host.as_deref().and_then(|h| headers.get(h));
+                anomalies::HostRowsView {
+                    claimed: header.is_some(),
+                    host: header.cloned().or(host).unwrap_or_else(|| owner.clone()),
+                    records: self.records.host_rows(owner),
+                }
             })
             .collect()
     }
@@ -375,6 +388,55 @@ impl App {
         }
         headers.extend(alternates);
         headers
+    }
+
+    /// The host a reverse-mapping name belongs to (#480), resolved now so
+    /// an address moving re-homes its reverse rows: the target of its
+    /// newest live reverse PTR (what the record claims), else the host
+    /// whose live A/AAAA holds the address the name encodes, else none.
+    pub(super) fn reverse_owner(&self, name: &str) -> Option<String> {
+        let rows = self.records.host_rows(name);
+        let claimed = rows
+            .iter()
+            .filter(|r| r.rtype == rtype::PTR && record_liveness(r) == RecordLiveness::Live)
+            .max_by_key(|r| r.received_at)
+            .map(|r| anomalies::host_id(&r.rdata));
+        if claimed.is_some() {
+            return claimed;
+        }
+        let address = anomalies::reverse_address(name)?;
+        let mut hosts: Vec<&String> = self
+            .records
+            .host_owners()
+            .filter(|h| !anomalies::is_reverse_ptr(h))
+            .collect();
+        hosts.sort();
+        hosts
+            .into_iter()
+            .find(|host| {
+                self.records.host_rows(host).iter().any(|r| {
+                    matches!(r.rtype, rtype::A | rtype::AAAA)
+                        && record_liveness(r) == RecordLiveness::Live
+                        && r.rdata.trim().parse::<std::net::IpAddr>().ok() == Some(address)
+                })
+            })
+            .cloned()
+    }
+
+    /// The reverse-mapping names resolving to one of `hosts` (#480).
+    fn reverse_names_of(&self, hosts: &[String]) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .records
+            .host_owners()
+            .filter(|owner| anomalies::is_reverse_ptr(owner))
+            .filter(|owner| {
+                self.reverse_owner(owner)
+                    .is_some_and(|host| hosts.contains(&host))
+            })
+            .cloned()
+            .collect();
+        names.sort();
+        names
     }
 
     /// Device names for source addresses (#246), from live A/AAAA

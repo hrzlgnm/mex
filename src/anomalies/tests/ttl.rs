@@ -150,22 +150,52 @@ fn ttl_unstable_flags_mixed_bases() {
     assert!(found.iter().any(|a| a.kind == AnomalyKind::TtlUnstable));
 }
 
+/// Analyze one reverse-mapping row the way the app hands it over
+/// (#480): in a service's answers and in the host store, standing for
+/// `host.local`.
+fn analyze_reverse(row: &RawRecord) -> Vec<Anomaly> {
+    let rows = vec![row];
+    let snap = Snapshot {
+        services: vec![ServiceView {
+            instance: "X",
+            service_type: "_http._tcp.local",
+            answers: &rows,
+            subtypes: &[],
+            denied_address_types: Vec::new(),
+        }],
+        enum_answers: Vec::new(),
+        pending_hosts: HashSet::new(),
+        questions: Vec::new(),
+        sightings: Vec::new(),
+        host_rows: vec![HostRowsView {
+            host: "host.local".to_string(),
+            records: rows.clone(),
+            claimed: true,
+        }],
+        host_addresses: Vec::new(),
+        device_names: HashMap::new(),
+    };
+    analyze(&snap)
+}
+
 #[test]
 fn reverse_ptr_ttl_wants_host_name_base() {
     // RFC 6762 §10: reverse mapping PTRs carry a host name in rdata,
     // so their recommended TTL is 120 s, not 4500 s.
-    let answers = vec![rec(
+    let row = rec(
         "10.1.168.192.in-addr.arpa.",
         rtype::PTR,
         "PTR",
         "host.local.",
         7300,
         true,
-    )];
-    let found = analyze_service("X", "_http._tcp.local", "", &answers);
-    let item = found
+    );
+    let found = analyze_reverse(&row);
+    let items: Vec<&Anomaly> = found
         .iter()
-        .find(|a| a.kind == AnomalyKind::TtlHigh)
-        .expect("ttl-high");
-    assert_eq!(item.message, "TTL 7300s, want ~120s");
+        .filter(|a| a.kind == AnomalyKind::TtlHigh)
+        .collect();
+    assert_eq!(items.len(), 1, "checked once, not per service: {found:#?}");
+    assert_eq!(items[0].message, "TTL 7300s, want ~120s");
+    assert_eq!(items[0].service, "host.local", "owned by the host");
 }

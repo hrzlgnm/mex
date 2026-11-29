@@ -595,9 +595,16 @@ pub fn analyze_observations(
         };
         for &rec in &view.records {
             host_store_rows.insert(std::ptr::from_ref(rec));
-            if is_live(rec, now) {
-                multicasts.check(owner, rec, &mut out);
+            if !is_live(rec, now) {
+                continue;
             }
+            // Reverse-mapping rows (#480) get their per-record checks here
+            // too, once, owned by the host they resolve to; the services
+            // that show them skip them below.
+            if is_reverse_ptr(&rec.name) {
+                check_record(owner, rec, &mut out);
+            }
+            multicasts.check(owner, rec, &mut out);
         }
     }
 
@@ -609,7 +616,7 @@ pub fn analyze_observations(
         check_type_format(svc, &service_id, &mut out);
         check_subtypes(svc, &service_id, &mut out);
         for rec in svc.answers {
-            if !is_live(rec, now) {
+            if !is_live(rec, now) || is_reverse_ptr(&rec.name) {
                 continue;
             }
             check_record(&service_id, rec, &mut out);
@@ -790,6 +797,49 @@ fn dedup(mut items: Vec<Anomaly>) -> Vec<Anomaly> {
 pub(crate) fn is_reverse_ptr(name: &str) -> bool {
     let lower = name.trim_end_matches('.').to_ascii_lowercase();
     lower.ends_with(".in-addr.arpa") || lower.ends_with(".ip6.arpa")
+}
+
+/// The address a reverse-mapping name encodes (#480): four decimal
+/// octets reversed under `in-addr.arpa`, 32 hex nibbles reversed under
+/// `ip6.arpa`. `None` for any other name, or one that is incomplete or
+/// malformed (a zone like `168.192.in-addr.arpa` names no address).
+pub(crate) fn reverse_address(name: &str) -> Option<std::net::IpAddr> {
+    let lower = name.trim_end_matches('.').to_ascii_lowercase();
+    if let Some(labels) = lower.strip_suffix(".in-addr.arpa") {
+        let octets: Vec<u8> = labels
+            .split('.')
+            .rev()
+            .map(|l| {
+                // Canonical decimal only: `010` or `+1` name no octet.
+                let canonical = !l.is_empty()
+                    && l.bytes().all(|b| b.is_ascii_digit())
+                    && (l == "0" || !l.starts_with('0'));
+                canonical.then(|| l.parse::<u8>().ok()).flatten()
+            })
+            .collect::<Option<_>>()?;
+        let octets: [u8; 4] = octets.try_into().ok()?;
+        return Some(std::net::IpAddr::from(octets));
+    }
+    let labels = lower.strip_suffix(".ip6.arpa")?;
+    let nibbles: Vec<u8> = labels
+        .split('.')
+        .rev()
+        .map(|l| {
+            let mut chars = l.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => c.to_digit(16).map(|d| d as u8),
+                _ => None,
+            }
+        })
+        .collect::<Option<_>>()?;
+    if nibbles.len() != 32 {
+        return None;
+    }
+    let mut bytes = [0u8; 16];
+    for (i, pair) in nibbles.chunks(2).enumerate() {
+        bytes[i] = (pair[0] << 4) | pair[1];
+    }
+    Some(std::net::IpAddr::from(bytes))
 }
 
 #[cfg(test)]

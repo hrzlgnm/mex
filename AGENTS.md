@@ -122,9 +122,12 @@ them on.
   instance (#461), and PTR/subtype PTR per type (#462). Services,
   pending instances and enumeration rows are views over the cache, not
   owners of copies; a pending instance is a cache entry without an SRV
-  yet and promotion moves no records. `App::service_answers` composes
-  the instance's PTR and instance rows plus its hosts' rows, with NSEC
-  address denials applied at view time; `App::enum_ordered_answers`
+  yet and promotion moves no records. Reverse-mapping PTRs (#480) file in
+  the host store under their reverse name, next to its NSEC, and never
+  seed services, enumeration rows or queries (#130). `App::service_answers`
+  composes the instance's PTR and instance rows plus its hosts' rows and
+  the reverse rows resolving to those hosts, with NSEC address denials
+  applied at view time; `App::enum_ordered_answers`
   and `App::pending_answers` read the per-type/instance stores.
   `App::service_hosts` is the live-SRV target set plus the last-known
   hostname. Ingest files every observation in the cache
@@ -183,9 +186,12 @@ them on.
   host header (`App::host_headers`: an alternate SRV target with no header
   of its own goes on a service's that names it, the first by name) and sit
   under the matching row in every sibling service's Answers pane; a host
-  no service claims files them under `unattributed`. Reverse-mapping names
-  are not hosts. Every other check
-  still reads host rows through the services.
+  no service claims files them under `unattributed`. Every other check
+  still reads host rows through the services, except reverse-mapping rows
+  (#480): a reverse name is no host of its own but stands for the host it
+  resolves to (`App::reverse_owner`: its newest live PTR's target, else
+  the host whose live A/AAAA holds the address it encodes, else
+  `unattributed`), and all its checks run once, from that view.
 * `src/ui.rs` — ratatui rendering only. It reads focus, selection and
   pane splits through `App::view_state()` (`app::ViewState`, changed only
   by input). The only state draw writes is

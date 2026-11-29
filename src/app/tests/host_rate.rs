@@ -9,13 +9,13 @@ use super::*;
 use crate::capture;
 use simple_dns::{rdata, Name, Packet, Question, ResourceRecord, CLASS, QCLASS, QTYPE, TYPE};
 
-const PHONE: [u8; 4] = [192, 168, 1, 20];
-const HOST: [u8; 4] = [192, 168, 1, 7];
-const PROBER: [u8; 4] = [192, 168, 1, 50];
-const QUERIER: [u8; 4] = [192, 168, 1, 70];
+pub(super) const PHONE: [u8; 4] = [192, 168, 1, 20];
+pub(super) const HOST: [u8; 4] = [192, 168, 1, 7];
+pub(super) const PROBER: [u8; 4] = [192, 168, 1, 50];
+pub(super) const QUERIER: [u8; 4] = [192, 168, 1, 70];
 
 /// An Ethernet/IPv4/UDP frame from `src` to the mDNS group.
-fn frame(src: [u8; 4], payload: &[u8]) -> Vec<u8> {
+pub(super) fn frame(src: [u8; 4], payload: &[u8]) -> Vec<u8> {
     let mut udp = Vec::new();
     udp.extend(5353u16.to_be_bytes());
     udp.extend(5353u16.to_be_bytes());
@@ -35,12 +35,12 @@ fn frame(src: [u8; 4], payload: &[u8]) -> Vec<u8> {
     eth
 }
 
-fn unique(mut rr: ResourceRecord<'static>) -> ResourceRecord<'static> {
+pub(super) fn unique(mut rr: ResourceRecord<'static>) -> ResourceRecord<'static> {
     rr.cache_flush = true;
     rr
 }
 
-fn a(host: &'static str, ip: [u8; 4], ttl: u32) -> ResourceRecord<'static> {
+pub(super) fn a(host: &'static str, ip: [u8; 4], ttl: u32) -> ResourceRecord<'static> {
     unique(ResourceRecord::new(
         Name::new_unchecked(host),
         CLASS::IN,
@@ -51,7 +51,7 @@ fn a(host: &'static str, ip: [u8; 4], ttl: u32) -> ResourceRecord<'static> {
     ))
 }
 
-fn aaaa(host: &'static str, ttl: u32) -> ResourceRecord<'static> {
+pub(super) fn aaaa(host: &'static str, ttl: u32) -> ResourceRecord<'static> {
     unique(ResourceRecord::new(
         Name::new_unchecked(host),
         CLASS::IN,
@@ -62,7 +62,7 @@ fn aaaa(host: &'static str, ttl: u32) -> ResourceRecord<'static> {
     ))
 }
 
-fn ptr(instance: &'static str) -> ResourceRecord<'static> {
+pub(super) fn ptr(instance: &'static str) -> ResourceRecord<'static> {
     ResourceRecord::new(
         Name::new_unchecked("_http._tcp.local"),
         CLASS::IN,
@@ -71,7 +71,7 @@ fn ptr(instance: &'static str) -> ResourceRecord<'static> {
     )
 }
 
-fn srv(instance: &'static str, ttl: u32) -> ResourceRecord<'static> {
+pub(super) fn srv(instance: &'static str, ttl: u32) -> ResourceRecord<'static> {
     unique(ResourceRecord::new(
         Name::new_unchecked(instance),
         CLASS::IN,
@@ -86,7 +86,7 @@ fn srv(instance: &'static str, ttl: u32) -> ResourceRecord<'static> {
 }
 
 /// A reverse-mapping NSEC listing PTR, as Apple stacks announce one.
-fn reverse_nsec(name: &'static str) -> ResourceRecord<'static> {
+pub(super) fn reverse_nsec(name: &'static str) -> ResourceRecord<'static> {
     unique(ResourceRecord::new(
         Name::new_unchecked(name),
         CLASS::IN,
@@ -101,13 +101,13 @@ fn reverse_nsec(name: &'static str) -> ResourceRecord<'static> {
     ))
 }
 
-fn response(answers: Vec<ResourceRecord<'static>>) -> Vec<u8> {
+pub(super) fn response(answers: Vec<ResourceRecord<'static>>) -> Vec<u8> {
     let mut p = Packet::new_reply(0);
     p.answers = answers;
     p.build_bytes_vec().unwrap()
 }
 
-fn query(name: &'static str, qtype: TYPE) -> Vec<u8> {
+pub(super) fn query(name: &'static str, qtype: TYPE) -> Vec<u8> {
     let mut p = Packet::new_query(0);
     p.questions.push(Question::new(
         Name::new_unchecked(name),
@@ -120,7 +120,7 @@ fn query(name: &'static str, qtype: TYPE) -> Vec<u8> {
 
 /// A probe (RFC 6762 §8.1): an ANY question with the proposed records
 /// in the authority section.
-fn probe(name: &'static str, proposed: Vec<ResourceRecord<'static>>) -> Vec<u8> {
+pub(super) fn probe(name: &'static str, proposed: Vec<ResourceRecord<'static>>) -> Vec<u8> {
     let mut p = Packet::new_query(0);
     p.questions.push(Question::new(
         Name::new_unchecked(name),
@@ -134,7 +134,7 @@ fn probe(name: &'static str, proposed: Vec<ResourceRecord<'static>>) -> Vec<u8> 
 
 /// Replay `packets` (offset ms, source, payload) all at once, the last
 /// packet now, with rate findings switched as asked.
-fn replay(packets: &[(u64, [u8; 4], Vec<u8>)], rate_findings: bool) -> App {
+pub(super) fn replay(packets: &[(u64, [u8; 4], Vec<u8>)], rate_findings: bool) -> App {
     let frames: Vec<_> = packets
         .iter()
         .map(|(ms, src, payload)| (at(*ms), frame(*src, payload)))
@@ -155,7 +155,7 @@ fn replay(packets: &[(u64, [u8; 4], Vec<u8>)], rate_findings: bool) -> App {
     app
 }
 
-fn rate_findings(app: &App) -> Vec<anomalies::Anomaly> {
+pub(super) fn rate_findings(app: &App) -> Vec<anomalies::Anomaly> {
     app.anomalies()
         .into_iter()
         .filter(|a| a.kind == anomalies::AnomalyKind::MulticastRateLimit)
@@ -163,7 +163,7 @@ fn rate_findings(app: &App) -> Vec<anomalies::Anomaly> {
 }
 
 /// `(owner, record name, type)` of each rate finding, sorted.
-fn owners(app: &App) -> Vec<(String, String, String)> {
+pub(super) fn owners(app: &App) -> Vec<(String, String, String)> {
     let mut out: Vec<_> = rate_findings(app)
         .into_iter()
         .map(|a| {
@@ -350,14 +350,6 @@ fn rate_findings_stay_off_unless_asked_for() {
         false,
     );
     assert!(owners(&app).is_empty());
-}
-
-#[test]
-fn a_reverse_mapping_nsec_is_no_host_of_its_own() {
-    let reverse = || response(vec![reverse_nsec("20.1.168.192.in-addr.arpa")]);
-    let app = replay(&[(0, PHONE, reverse()), (100, PHONE, reverse())], true);
-    assert!(owners(&app).is_empty(), "{:#?}", rate_findings(&app));
-    assert!(!app.has_unattributed());
 }
 
 /// An SRV of `instance` naming `target`.
