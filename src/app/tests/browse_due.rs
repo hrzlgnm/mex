@@ -141,3 +141,93 @@ fn no_browse_due_while_transmission_is_on_hold() {
     app.query_tx.transmit().pin(false, false);
     assert_ne!(srv_view(&app).timer, TimerKind::Browse);
 }
+
+// --- #510: a partial browse names its links ---
+
+fn ptr_view(app: &App) -> InterestView {
+    app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR))
+}
+
+#[test]
+fn a_partial_browse_names_the_uncovered_link() {
+    let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    let view = srv_view(&app);
+    assert_eq!(view.timer, TimerKind::Browse);
+    assert_eq!(view.browse_links, vec!["wlan0".to_string()]);
+}
+
+#[test]
+fn a_browse_on_every_link_names_none() {
+    let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    let view = ptr_view(&app);
+    assert_eq!(view.timer, TimerKind::Browse);
+    assert!(view.browse_links.is_empty(), "{:?}", view.browse_links);
+}
+
+#[test]
+fn a_due_browse_goes_out_on_exactly_the_links_its_view_names() {
+    let (mut app, rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    rx.try_iter().count();
+    let shown = |app: &App, view: InterestView| {
+        if view.browse_links.is_empty() {
+            app.query_links().into_iter().collect()
+        } else {
+            view.browse_links
+        }
+    };
+    let srv = shown(&app, srv_view(&app));
+    let ptr = shown(&app, ptr_view(&app));
+    every_stream_due(&mut app);
+    app.send_queries();
+    let batch: Vec<browse::QueryRequest> = rx.try_iter().flatten().collect();
+    let sent_on = |rtype: u16, name: &str| -> Vec<String> {
+        let q = batch
+            .iter()
+            .find(|q| u16::from(q.record_type) == rtype && q.name.eq_ignore_ascii_case(name))
+            .unwrap_or_else(|| panic!("{name} not sent"));
+        if q.links.is_empty() {
+            app.query_links().into_iter().collect()
+        } else {
+            q.links.clone()
+        }
+    };
+    assert_eq!(sent_on(rtype::SRV, INSTANCE), srv);
+    assert_eq!(sent_on(rtype::PTR, "_http._tcp.local"), ptr);
+}
+
+#[test]
+fn the_state_dump_carries_a_partial_browse_s_links() {
+    let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    let dump = app.state_dump();
+    let links = |name: &str, rtype: u16| {
+        dump.interests
+            .iter()
+            .find(|i| i.name.eq_ignore_ascii_case(name) && i.rtype == rtype)
+            .unwrap_or_else(|| panic!("{name} not dumped"))
+            .browse_links
+            .clone()
+    };
+    assert_eq!(links(INSTANCE, rtype::SRV), vec!["wlan0".to_string()]);
+    assert!(links("_http._tcp.local", rtype::PTR).is_empty());
+}
+
+#[test]
+fn the_due_cell_names_a_partial_browse_s_links() {
+    let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    // Send once, so both questions have self rows.
+    every_stream_due(&mut app);
+    app.send_queries();
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    let buf = render_to_buffer(&app, 160, 40);
+    let text = rect_text(&buf, app.layout.questions_rect.get());
+    let row = |rtype: &str| {
+        text.lines()
+            .map(|l| l.trim_matches('│'))
+            .find(|l| l.starts_with(&format!("{rtype} ")))
+            .unwrap_or_else(|| panic!("no {rtype} row:\n{text}"))
+            .to_string()
+    };
+    assert!(row("SRV").contains(" browse wlan0 "), "{}", row("SRV"));
+    assert!(row("PTR").contains(" browse  "), "{}", row("PTR"));
+}

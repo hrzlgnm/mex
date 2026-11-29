@@ -98,6 +98,13 @@ pub(super) fn draw_questions_tab(
                 let due = if self_row {
                     use crate::app::TimerKind;
                     match (s.timer, s.next_due_in_secs) {
+                        // A partial browse names its links (#510).
+                        (TimerKind::Browse, Some(d)) if !s.browse_links.is_empty() => format!(
+                            "{} {} {}",
+                            fmt_qage(d),
+                            s.timer.as_str(),
+                            s.browse_links.join(",")
+                        ),
                         (TimerKind::Refresh | TimerKind::Browse, Some(d)) => {
                             format!("{} {}", fmt_qage(d), s.timer.as_str())
                         }

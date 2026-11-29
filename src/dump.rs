@@ -121,6 +121,9 @@ pub struct DumpInterest {
     /// Unanswered refresh count (0 when no refresh is pending).
     pub attempt: u8,
     pub next_due_in_secs: Option<u64>,
+    /// The links a browse DUE asks, when fewer than every usable link
+    /// (#510); empty for a browse on every link, or no browse DUE.
+    pub browse_links: Vec<String>,
     /// Kind of the latest query event, if any.
     pub last_origin: Option<String>,
     pub last_event_age_secs: Option<u64>,

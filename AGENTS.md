@@ -275,7 +275,9 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   tick asks, for both the poll and the interest view (#509): DUE shows
   a browse only when that tick, or one of the question's link streams,
   sends on some link (never in passive mode or while transmission is
-  on hold); otherwise the projected refresh, or none.
+  on hold); otherwise the projected refresh, or none. A browse on fewer
+  than every usable link names them (`… browse wlan0`, #510), in the
+  Questions pane and the dump's `browse_links`.
 * While no family can transmit (`browse::TransmitState`, set by the
   listener's pause/resume), both schedules hold: nothing is counted as
   sent, discovery doesn't back off, refresh attempts aren't used (records

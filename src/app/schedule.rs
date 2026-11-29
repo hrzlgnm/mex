@@ -488,6 +488,7 @@ impl App {
         let now = Instant::now();
         let view = self.interest_view(&Scheduler::provenance_key(name, rtype));
         InterestSummary {
+            browse_links: view.browse_links.clone(),
             timer: view.timer,
             next_due_in_secs: view
                 .next_due
@@ -1119,23 +1120,51 @@ impl App {
         // sends in passive mode or while transmission is on hold.
         let usable = self.query_links();
         let sends = !self.passive && self.query_tx.transmit().any();
-        let browse_due = self
+        let browse = self
             .scheduler
             .continuous
             .iter()
             .filter(|_| sends)
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
             .and_then(|(k, e)| {
-                let stream = self.scheduler.browse_links(k, &usable).map(|_| e.next_due);
-                let link = self
+                // Every tick that sends, with its links (empty: every
+                // usable link): the stream's, and each link stream's.
+                let stream = self
                     .scheduler
-                    .link_streams
-                    .iter()
-                    .filter(|((lk, _), _)| lk == k)
-                    .map(|(_, ls)| ls.next_due)
-                    .min();
-                stream.into_iter().chain(link).min()
+                    .browse_links(k, &usable)
+                    .map(|links| (e.next_due, links));
+                let ticks: Vec<(Instant, Vec<String>)> = stream
+                    .into_iter()
+                    .chain(
+                        self.scheduler
+                            .link_streams
+                            .iter()
+                            .filter(|((lk, _), _)| lk == k)
+                            .map(|((_, link), ls)| (ls.next_due, vec![link.clone()])),
+                    )
+                    .collect();
+                let due = ticks.iter().map(|(at, _)| *at).min()?;
+                // The links the earliest tick asks, across the ticks due
+                // then (link streams share their first delay).
+                let mut links = BTreeSet::new();
+                for (_, tick) in ticks.iter().filter(|(at, _)| *at == due) {
+                    if tick.is_empty() {
+                        links.extend(usable.iter().cloned());
+                    } else {
+                        links.extend(tick.iter().cloned());
+                    }
+                }
+                Some((due, links))
             });
+        // The links a partial browse asks (#510): named only when they
+        // are fewer than every usable link.
+        let (browse_due, mut browse_links) = match browse {
+            Some((due, links)) if links.len() < usable.len() => {
+                (Some(due), links.into_iter().collect())
+            }
+            Some((due, _)) => (Some(due), Vec::new()),
+            None => (None, Vec::new()),
+        };
         let (timer, next_due) = match (refresh_due, browse_due) {
             (Some(due), _) => (TimerKind::Refresh, Some(due)),
             (None, Some(due)) => match self.next_refresh_due(&key) {
@@ -1172,12 +1201,16 @@ impl App {
             (false, _) if self.has_live_answer(&key) => InterestStatus::Answered,
             (false, _) => InterestStatus::Abandoned,
         };
+        if timer != TimerKind::Browse {
+            browse_links.clear();
+        }
         InterestView {
             state,
             attempt,
             next_due,
             timer,
             status,
+            browse_links,
         }
     }
 
