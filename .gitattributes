@@ -1,0 +1,7 @@
+# Copyright 2026 hrzlgnm
+# SPDX-License-Identifier: MIT
+
+# Capture snapshots (#482) compare byte for byte: keep LF everywhere.
+*.snap text eol=lf
+# Capture fixtures are binary pcap files.
+*.pcap binary

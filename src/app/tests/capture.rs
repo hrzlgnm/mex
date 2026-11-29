@@ -11,7 +11,7 @@ use std::time::Duration;
 
 const T0: u64 = 1_700_000_000;
 
-fn announcement(instance: &str) -> Vec<u8> {
+pub(super) fn announcement(instance: &str) -> Vec<u8> {
     announcement_with(instance, 80, 120)
 }
 
@@ -54,7 +54,7 @@ fn announcement_with(instance: &str, port: u16, ttl: u32) -> Vec<u8> {
 }
 
 /// An Ethernet/IPv4/UDP frame to the mDNS group from 192.168.1.7.
-fn mdns_frame(payload: &[u8]) -> Vec<u8> {
+pub(super) fn mdns_frame(payload: &[u8]) -> Vec<u8> {
     let mut udp = Vec::new();
     udp.extend(5353u16.to_be_bytes());
     udp.extend(5353u16.to_be_bytes());
@@ -71,7 +71,7 @@ fn mdns_frame(payload: &[u8]) -> Vec<u8> {
 }
 
 /// A classic little-endian microsecond pcap of Ethernet frames.
-fn pcap(packets: &[(Duration, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn pcap(packets: &[(Duration, Vec<u8>)]) -> Vec<u8> {
     pcap_of(1, packets)
 }
 
@@ -116,7 +116,7 @@ fn replay_with(reader: Box<dyn std::io::Read + Send>, options: capture::Options)
     app
 }
 
-fn at(offset_ms: u64) -> Duration {
+pub(super) fn at(offset_ms: u64) -> Duration {
     Duration::from_secs(T0) + Duration::from_millis(offset_ms)
 }
 

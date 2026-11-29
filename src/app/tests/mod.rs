@@ -9,6 +9,7 @@ mod answers_scroll;
 mod batches;
 mod cache;
 mod capture;
+mod capture_snapshots;
 mod conflicting_answers;
 mod denials;
 mod devices;
