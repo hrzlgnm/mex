@@ -278,6 +278,16 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   on hold); otherwise the projected refresh, or none. A browse on fewer
   than every usable link names them (`… browse wlan0`, #510), in the
   Questions pane and the dump's `browse_links`.
+* Unique streams ask only where their interest was seen (#511,
+  `App::candidate_links`): an instance's SRV/TXT on the links its live
+  PTR or own SRV/TXT rows came in on, a host's A/AAAA on those of the
+  live SRVs naming it and its own live address rows; a goodbye or an
+  expired row places nothing, an unknown link (or nothing placing it)
+  makes every usable link a candidate. PTR and enumeration browse every
+  usable link. A candidate link that appears later, or a link that
+  becomes usable, gets a link stream only for the questions it is a
+  candidate of; the stream dampens once every candidate is covered.
+  Refresh and manual refresh are unscoped.
 * While no family can transmit (`browse::TransmitState`, set by the
   listener's pause/resume), both schedules hold: nothing is counted as
   sent, discovery doesn't back off, refresh attempts aren't used (records

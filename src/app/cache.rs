@@ -338,6 +338,21 @@ impl RecordCache {
 
     /// The instance's live SRVs, oldest first, as the host rule reads
     /// them (#453).
+    /// The live SRV observations naming `host` (a name key) as their
+    /// target, of every instance: where a host's address interest was
+    /// seen (#511).
+    pub(super) fn live_srvs_naming(&self, host: &str) -> Vec<&browse::RawRecord> {
+        self.instances
+            .values()
+            .flatten()
+            .filter(|r| {
+                r.rtype == rtype::SRV
+                    && r.ttl > r.received_at.elapsed().as_secs() as u32
+                    && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
+            })
+            .collect()
+    }
+
     fn live_srvs_of(&self, instance: &str) -> impl Iterator<Item = &browse::RawRecord> {
         self.instances
             .get(&anomalies::name_key(instance))

@@ -33,13 +33,14 @@ fn a_covered_srv_with_a_long_ttl_shows_its_refresh() {
     assert_eq!(view.status, InterestStatus::Answered);
 }
 
-/// A pending instance on `links`, its PTR and SRV seen on `eth0`, the
-/// streams started, and its queries captured.
+/// A pending instance on `links`, its PTR seen on an unknown link (so
+/// every link asks its SRV, #511) and its SRV on `eth0`, the streams
+/// started, and its queries captured.
 fn srv_on_eth0(links: &[&str], ttl: u32) -> (App, mpsc::Receiver<browse::QueryBatch>) {
     let mut app = App::new().unwrap();
     pin_links(&mut app, links);
     let rx = capture(&mut app);
-    ingest(&mut app, &on_link(ptr_record(ttl), "eth0", 2));
+    ingest(&mut app, &ptr_record(ttl));
     ingest(&mut app, &on_link(srv_record(ttl), "eth0", 2));
     app.send_queries();
     (app, rx)
