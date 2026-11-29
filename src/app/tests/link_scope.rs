@@ -195,3 +195,20 @@ fn expired_placing_rows_never_widen_to_every_link() {
         "SRV asked on {srv:?}"
     );
 }
+
+#[test]
+fn a_link_seen_during_the_transmit_hold_is_asked_by_the_restarted_stream() {
+    // The resume restarts discovery on every candidate link, so the
+    // link seen meanwhile needs no link stream of its own.
+    let (mut app, rx) = app_on(&["eth0", "wlan0"]);
+    ingest(&mut app, &on_link(ptr_record(4500), "eth0", 2));
+    app.send_queries();
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    ingest(&mut app, &on_link(ptr_record(4500), "wlan0", 3));
+    app.query_tx.transmit().pin(true, true);
+    app.send_queries();
+    assert!(!link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"));
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(links(&sent, INSTANCE, rtype::SRV), Some(Vec::new()));
+}

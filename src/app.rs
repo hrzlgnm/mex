@@ -895,6 +895,10 @@ pub struct App {
     clamped_gen: Option<u64>,
     /// Cached usable/skipped link snapshot, refreshed on the 10s tick.
     link_stats: browse::LinkStats,
+    /// Tests pinned `link_stats` to fake links: a snapshot refresh (the
+    /// 10 s tick, a transmit-hold resume) keeps them.
+    #[cfg(test)]
+    links_pinned: bool,
     /// Refused-packet accounting from the listener thread (RFC 6762 §11).
     drop_stats: Arc<browse::DropStats>,
     /// Where Ctrl+J writes state dumps: the working directory (empty
@@ -1329,6 +1333,8 @@ impl App {
             state_gen: 0,
             clamped_gen: None,
             link_stats,
+            #[cfg(test)]
+            links_pinned: false,
             drop_stats,
             state_dump_dir: std::path::PathBuf::new(),
             capture,
@@ -1617,6 +1623,10 @@ impl App {
             return;
         }
         self.local_ips = browse::local_ips();
+        #[cfg(test)]
+        if self.links_pinned {
+            return;
+        }
         self.link_stats = browse::link_stats(self.interfaces.as_ref());
     }
 

@@ -1609,16 +1609,20 @@ impl App {
             new_links.join(", ")
         );
         let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
-        let keys: Vec<(String, u16)> = self.scheduler.continuous.keys().cloned().collect();
-        for key in keys {
-            // Only where the question may be asked (#511).
-            let Some(cands) = candidates.get(&key) else {
-                continue;
-            };
-            for link in new_links.iter().filter(|l| cands.contains(*l)) {
-                self.scheduler
-                    .start_link_stream(key.clone(), link.clone(), now + delay);
-            }
+        // Only where the question may be asked (#511): every stream's
+        // question is a desired one, so it has candidates.
+        let starts: Vec<((String, u16), String)> = candidates
+            .iter()
+            .filter(|(key, _)| self.scheduler.continuous.contains_key(*key))
+            .flat_map(|(key, cands)| {
+                new_links
+                    .iter()
+                    .filter(|l| cands.contains(*l))
+                    .map(|l| (key.clone(), l.clone()))
+            })
+            .collect();
+        for (key, link) in starts {
+            self.scheduler.start_link_stream(key, link, now + delay);
         }
     }
 
