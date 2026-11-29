@@ -186,7 +186,14 @@ fn check_snapshots(dir: &Path, update: bool) -> Vec<String> {
     let captures = files_with(dir, "pcap");
     for pcap in &captures {
         let name = pcap.file_stem().unwrap().to_string_lossy().to_string();
-        let actual = snapshot_text(&name, &replay_fixture(pcap));
+        let app = replay_fixture(pcap);
+        // A read error ends the replay early: its findings are partial,
+        // so it is never written or compared as a snapshot.
+        if let Some(error) = app.replay_error() {
+            problems.push(format!("{name}: replay failed: {error}"));
+            continue;
+        }
+        let actual = snapshot_text(&name, &app);
         let snap = pcap.with_extension("snap");
         if update {
             std::fs::write(&snap, &actual).unwrap();
@@ -343,6 +350,28 @@ fn a_changed_snapshot_reports_a_diff_naming_the_capture() {
         problems[0].contains("- packets 3\n+ packets 2\n"),
         "{problems:?}"
     );
+}
+
+#[test]
+fn a_failed_replay_is_reported_and_never_snapshotted() {
+    // One good packet, then a record header claiming more than any
+    // capture record may hold: the reader stops with an error.
+    let scratch = Scratch::new("failed");
+    let mut bytes = repeating_capture();
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(u32::MAX.to_le_bytes());
+    bytes.extend(u32::MAX.to_le_bytes());
+    std::fs::write(scratch.0.join("corrupt.pcap"), bytes).unwrap();
+    for update in [true, false] {
+        let problems = check_snapshots(&scratch.0, update);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("corrupt: replay failed: "),
+            "{problems:?}"
+        );
+        assert!(!scratch.0.join("corrupt.snap").exists());
+    }
 }
 
 #[test]
