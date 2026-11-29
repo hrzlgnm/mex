@@ -49,6 +49,19 @@ fn field(value: Option<&str>) -> String {
     value.map_or_else(|| "-".to_string(), |v| v.replace('\n', "\\n"))
 }
 
+/// A finding's record type as name and number (`SRV/33`), so a change to
+/// either shows; `-` when the finding names no type.
+fn type_field(name: Option<&str>, number: Option<u16>) -> String {
+    match (name, number) {
+        (None, None) => "-".to_string(),
+        (name, number) => format!(
+            "{}/{}",
+            field(name),
+            number.map_or_else(|| "-".to_string(), |n| n.to_string())
+        ),
+    }
+}
+
 /// A finding's response context: the section, and what asked for it
 /// (`answer, after fritz.box. A (remote)`).
 fn response_field(response: Option<&anomalies::ResponseContext>) -> String {
@@ -116,7 +129,7 @@ fn snapshot_text(name: &str, app: &App) -> String {
                 field(Some(a.requirement).filter(|r| !r.is_empty())),
                 field(Some(&a.service)),
                 field(a.record_name.as_deref()),
-                field(a.rtype_str.as_deref()),
+                type_field(a.rtype_str.as_deref(), a.rtype),
                 field(a.rdata.as_deref()),
                 field(a.source.as_deref()),
                 field(Some(&a.message)),
@@ -187,10 +200,18 @@ fn check_snapshots(dir: &Path, update: bool) -> Vec<String> {
     for pcap in &captures {
         let name = pcap.file_stem().unwrap().to_string_lossy().to_string();
         let app = replay_fixture(pcap);
-        // A read error ends the replay early: its findings are partial,
-        // so it is never written or compared as a snapshot.
+        // A read error, or a capture ending inside a record, stops the
+        // replay early: its findings are partial, so it is never written
+        // or compared as a snapshot. Fixtures are rewritten whole by
+        // tshark, so either means the file is damaged.
         if let Some(error) = app.replay_error() {
             problems.push(format!("{name}: replay failed: {error}"));
+            continue;
+        }
+        if app.capture.as_ref().is_some_and(|c| c.summary().truncated) {
+            problems.push(format!(
+                "{name}: replay truncated: the capture ends inside a record"
+            ));
             continue;
         }
         let actual = snapshot_text(&name, &app);
@@ -372,6 +393,33 @@ fn a_failed_replay_is_reported_and_never_snapshotted() {
         );
         assert!(!scratch.0.join("corrupt.snap").exists());
     }
+}
+
+#[test]
+fn a_truncated_replay_is_reported_and_never_snapshotted() {
+    // The second record loses its last bytes: the capture ends inside it.
+    let scratch = Scratch::new("truncated");
+    let mut bytes = repeating_capture();
+    bytes.truncate(bytes.len() - 5);
+    std::fs::write(scratch.0.join("cut.pcap"), bytes).unwrap();
+    for update in [true, false] {
+        let problems = check_snapshots(&scratch.0, update);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("cut: replay truncated"),
+            "{problems:?}"
+        );
+        assert!(!scratch.0.join("cut.snap").exists());
+    }
+}
+
+#[test]
+fn record_types_render_name_and_number() {
+    assert_eq!(type_field(None, None), "-");
+    assert_eq!(type_field(Some("SRV"), Some(rtype::SRV)), "SRV/33");
+    assert_eq!(type_field(Some("TYPE65"), Some(65)), "TYPE65/65");
+    assert_eq!(type_field(Some("ANY"), None), "ANY/-");
+    assert_eq!(type_field(None, Some(rtype::A)), "-/1");
 }
 
 #[test]
