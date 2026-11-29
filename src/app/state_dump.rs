@@ -329,6 +329,7 @@ impl App {
                     next_due_in_secs: view
                         .next_due
                         .map(|d| d.saturating_duration_since(now).as_secs()),
+                    browse_links: view.browse_links.clone(),
                     last_origin: view.origin().map(|o| o.as_str().to_string()),
                     last_event_age_secs: view
                         .last_at()

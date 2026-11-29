@@ -337,6 +337,9 @@ struct InterestView {
     next_due: Option<Instant>,
     timer: TimerKind,
     status: InterestStatus,
+    /// The links a browse DUE asks, when fewer than every usable link
+    /// (#510); empty for a browse on every link, or no browse DUE.
+    browse_links: Vec<String>,
 }
 
 impl InterestView {
@@ -374,9 +377,12 @@ struct ObservedQuery {
 
 /// Render-ready per-interest query summary for the Questions pane.
 /// ui.rs stays rendering-only: all schedule lookups happen here.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct InterestSummary {
     pub timer: TimerKind,
+    /// The links a browse DUE asks, when fewer than every usable link
+    /// (#510); empty otherwise.
+    pub browse_links: Vec<String>,
     pub next_due_in_secs: Option<u64>,
     /// Whether we ever transmitted or stood down for this interest.
     /// Distinguishes a lapsed local demand ("expired") from a

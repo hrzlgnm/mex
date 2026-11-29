@@ -98,6 +98,13 @@ pub(super) fn draw_questions_tab(
                 let due = if self_row {
                     use crate::app::TimerKind;
                     match (s.timer, s.next_due_in_secs) {
+                        // A partial browse names its links (#510).
+                        (TimerKind::Browse, Some(d)) if !s.browse_links.is_empty() => format!(
+                            "{} {} {}",
+                            fmt_qage(d),
+                            s.timer.as_str(),
+                            s.browse_links.join(",")
+                        ),
                         (TimerKind::Refresh | TimerKind::Browse, Some(d)) => {
                             format!("{} {}", fmt_qage(d), s.timer.as_str())
                         }
@@ -144,12 +151,14 @@ pub(super) fn draw_questions_tab(
         .max()
         .unwrap_or(4)
         .clamp(8, 20) as u16;
+    // DUE may name the links a partial browse asks (#510): room for a
+    // couple of interface names before the cap.
     let due_w = body
         .iter()
-        .map(|(cells, _, _)| cells[2].len())
+        .map(|(cells, _, _)| cells[2].chars().count())
         .max()
         .unwrap_or(3)
-        .clamp(8, 15) as u16;
+        .clamp(8, 40) as u16;
     let widths = [
         Constraint::Length(8),
         Constraint::Length(last_w),
