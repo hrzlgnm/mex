@@ -273,32 +273,43 @@ fn a_mac_announcing_services_draws_no_finding() {
         true,
     );
     assert_eq!(app.services().len(), 2, "both services found");
-    // The whole shape was taken in: the host's A, two AAAAs and NSEC, and
-    // a reverse PTR and NSEC per address, each under its own owner.
+    // The whole shape was taken in, every row under its own owner: the
+    // host's A, two AAAAs and NSEC, a reverse PTR and NSEC per address,
+    // each instance's SRV, TXT and NSEC, the device-info TXT, and the
+    // type PTRs.
     let dump: serde_json::Value = serde_json::from_str(&app.state_dump_json().unwrap()).unwrap();
-    let mut stored: Vec<String> = dump["records"]["hosts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|h| {
-            let owner = h["owner"].as_str().unwrap().to_string();
-            h["answers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(move |r| format!("{owner} {}", r["rtype_str"].as_str().unwrap()))
-        })
-        .collect();
+    let mut stored: Vec<String> =
+        dump["records"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .flat_map(|(store, entries)| {
+                entries.as_array().unwrap().iter().flat_map(move |e| {
+                    let owner = e["owner"].as_str().unwrap().to_string();
+                    e["answers"].as_array().unwrap().iter().map(move |r| {
+                        format!("{store} {owner} {}", r["rtype_str"].as_str().unwrap())
+                    })
+                })
+            })
+            .collect();
     stored.sort();
     let mut expected = vec![
-        "bryans-imac.local A".to_string(),
-        "bryans-imac.local AAAA".to_string(),
-        "bryans-imac.local AAAA".to_string(),
-        "bryans-imac.local NSEC".to_string(),
+        "hosts bryans-imac.local A".to_string(),
+        "hosts bryans-imac.local AAAA".to_string(),
+        "hosts bryans-imac.local AAAA".to_string(),
+        "hosts bryans-imac.local NSEC".to_string(),
+        "instances bryans imac._device-info._tcp.local TXT".to_string(),
     ];
     for reverse in mac().reverse_names() {
-        expected.push(format!("{reverse} PTR"));
-        expected.push(format!("{reverse} NSEC"));
+        expected.push(format!("hosts {reverse} PTR"));
+        expected.push(format!("hosts {reverse} NSEC"));
+    }
+    for service in mac_services() {
+        let full = service.full().to_ascii_lowercase();
+        for rtype in ["SRV", "TXT", "NSEC"] {
+            expected.push(format!("instances {full} {rtype}"));
+        }
+        expected.push(format!("ptr {} PTR", service.service_type));
     }
     expected.sort();
     assert_eq!(stored, expected);
