@@ -2101,3 +2101,23 @@ fn the_responder_s_own_query_listing_the_answer_counts() {
         1
     );
 }
+
+#[test]
+fn a_probe_proposing_nothing_for_the_name_still_exempts() {
+    // A probe that asks about the name but proposes records for another
+    // name conflicts (proposes nothing for it), so it exempts as before.
+    let a = host_a(responder(), "");
+    let at = base();
+    let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
+    let mut probe = query_at(at, 200, vec![question(HOST, rtype::ANY, "ANY", prober, "")]);
+    let mut other = host_a(prober, "");
+    other.name = "Other.local.".to_string();
+    probe.query_authority = vec![other];
+    let events = vec![
+        response_at(at, 0, vec![a.clone()]),
+        probe,
+        response_at(at, 250, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
