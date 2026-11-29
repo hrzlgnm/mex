@@ -226,3 +226,69 @@ fn an_alternate_target_of_a_service_without_a_hostname_stays_unattributed() {
     );
     assert!(app.has_unattributed());
 }
+
+/// B's older SRV names alt.local, its newest the root: B heads no
+/// header, so alt.local is a claimed host with none.
+fn hostless_service() -> Vec<(u64, [u8; 4], Vec<u8>)> {
+    vec![
+        (
+            0,
+            HOST,
+            response(vec![
+                ptr("B._http._tcp.local"),
+                srv_to("B._http._tcp.local", "alt.local", 120),
+            ]),
+        ),
+        (
+            10,
+            HOST,
+            response(vec![srv_to("B._http._tcp.local", ".", 120)]),
+        ),
+    ]
+}
+
+#[test]
+fn a_headerless_hosts_rate_finding_keeps_its_host_under_unattributed() {
+    // The host-store path: alt.local's repeated A.
+    let mut packets = hostless_service();
+    packets.extend([
+        (20, ALT, response(vec![a("alt.local", ALT, 120)])),
+        (120, ALT, response(vec![a("alt.local", ALT, 120)])),
+    ]);
+    let mut app = replay(&packets, true);
+    let rate: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit)
+        .into_iter()
+        .filter(|a| a.record_name.is_some())
+        .collect();
+    assert_eq!(rate.len(), 1, "{rate:#?}");
+    assert_eq!(
+        owner_and_host(&rate[0]),
+        ("unattributed".to_string(), Some("alt.local".to_string()))
+    );
+    assert_eq!(
+        pane(&mut app, "B", anomalies::AnomalyKind::MulticastRateLimit),
+        [(String::new(), true)],
+        "under alt.local's A row in B's pane"
+    );
+}
+
+#[test]
+fn a_headerless_hosts_burst_keeps_its_host_under_unattributed() {
+    // The per-responder path: alt.local answers one query twice.
+    let mut packets = hostless_service();
+    packets.extend([
+        (20, QUERIER, super::host_rate::query("alt.local", TYPE::A)),
+        (40, ALT, response(vec![a("alt.local", ALT, 120)])),
+        (50, ALT, response(vec![a("alt.local", ALT, 120)])),
+    ]);
+    let app = replay(&packets, true);
+    let bursts: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit)
+        .into_iter()
+        .filter(|a| a.record_name.is_none())
+        .collect();
+    assert_eq!(bursts.len(), 1, "{bursts:#?}");
+    assert_eq!(
+        owner_and_host(&bursts[0]),
+        ("unattributed".to_string(), Some("alt.local".to_string()))
+    );
+}

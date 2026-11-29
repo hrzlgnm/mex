@@ -366,8 +366,8 @@ impl App {
     }
 
     /// The cache's host store for the analyzer (#478): every host with
-    /// all its rows, and whether a service claims it (`headers` holds the
-    /// claimed hosts). A reverse-mapping name is no host of its own
+    /// all its rows, and whether a service claims it (`claimed`: live SRV
+    /// targets and last-known hostnames, with a header or not). A reverse-mapping name is no host of its own
     /// (#480): its rows (PTR, NSEC) come as one view each, standing for
     /// the host they resolve to (`ReverseOwners`), claimed only when that
     /// host is. Findings name the host itself; `App::anomalies` moves them
@@ -375,7 +375,7 @@ impl App {
     pub(super) fn host_rows_views(
         &self,
         reverse: &ReverseOwners,
-        headers: &HashMap<String, String>,
+        claimed: &HashSet<String>,
     ) -> Vec<anomalies::HostRowsView<'_>> {
         let mut owners: Vec<&String> = self.records.host_owners().collect();
         owners.sort();
@@ -388,7 +388,7 @@ impl App {
                     Some(owner.clone())
                 };
                 anomalies::HostRowsView {
-                    claimed: host.as_deref().is_some_and(|h| headers.contains_key(h)),
+                    claimed: host.as_deref().is_some_and(|h| claimed.contains(h)),
                     host: host.unwrap_or_else(|| owner.clone()),
                     records: self.records.host_rows(owner),
                 }

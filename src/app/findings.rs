@@ -195,9 +195,16 @@ impl App {
         }
         let host_addresses = self.host_address_views();
         // The header every claimed host's findings are counted on (#484,
-        // #489), resolved once for the snapshot and the remapping below.
+        // #489), and the hosts some service claims (live SRV targets and
+        // last-known hostnames, headers or not), resolved once for the
+        // snapshot and the remapping below.
         let headers = self.host_headers();
-        let host_rows = self.host_rows_views(&reverse, &headers);
+        let claimed: HashSet<String> = self
+            .services
+            .iter()
+            .flat_map(|s| self.service_hosts(s))
+            .collect();
+        let host_rows = self.host_rows_views(&reverse, &claimed);
         let book = self.address_book();
         // Responders behind the address records, and every querier in the
         // retained packets (a rate finding names what its repeats answered).
@@ -240,7 +247,7 @@ impl App {
             sightings,
             host_addresses,
             host_rows,
-            claimed_hosts: headers.keys().cloned().collect(),
+            claimed_hosts: claimed.clone(),
             device_names,
         };
         let mut found = anomalies::analyze_observations(
@@ -268,12 +275,7 @@ impl App {
             )
             .collect();
         // A claimed host with no header (only a hostless service names it)
-        // files under `unattributed`, as its rate findings already do.
-        let claimed: HashSet<String> = self
-            .services
-            .iter()
-            .flat_map(|s| self.service_hosts(s))
-            .collect();
+        // files under `unattributed`, keeping its host like any other.
         for finding in &mut found {
             if finding.host.is_some() || service_ids.contains(&finding.service) {
                 continue;
