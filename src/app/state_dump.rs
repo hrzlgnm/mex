@@ -518,15 +518,6 @@ impl App {
                             .as_ref()
                             .and_then(|r| r.trigger.as_ref())
                             .map(|t| t.own),
-                        sends: a
-                            .sends
-                            .iter()
-                            .map(|send| dump::DumpSend {
-                                ts_ms: dump::instant_to_epoch_ms(send.received_at),
-                                gap_ms: send.gap.map(|g| g.as_millis() as u64),
-                                verdict: send.verdict.to_string(),
-                            })
-                            .collect(),
                     }
                 })
                 .collect(),

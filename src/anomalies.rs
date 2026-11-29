@@ -220,19 +220,6 @@ impl Ord for AnomalyKind {
     }
 }
 
-/// Per-send timing for a `multicast-rate-limit` finding (#500): one
-/// entry per multicast of the record, in arrival order, so the verdict
-/// can be audited at millisecond resolution.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RateSend {
-    /// Receive time of the send.
-    pub received_at: std::time::Instant,
-    /// Gap from the previous send of the same record, if any.
-    pub gap: Option<std::time::Duration>,
-    /// `violation`, `compensation`, or `ok`.
-    pub verdict: &'static str,
-}
-
 /// One RFC-referenced anomaly. All strings are owned so the analyzer stays
 /// a pure snapshot function with no borrows into browser state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,9 +256,6 @@ pub struct Anomaly {
     /// host's (#489). `None` for findings no claimed host owns. Not part
     /// of the dedup key.
     pub host: Option<String>,
-    /// Per-send timings for `multicast-rate-limit` findings (#500);
-    /// empty for every other kind.
-    pub sends: Vec<RateSend>,
 }
 
 /// Sources that announce the same address set for a hostname on one
@@ -509,7 +493,6 @@ fn check_conflicting_answers(
             .collect();
         out.push(Anomaly {
             host: None,
-            sends: Vec::new(),
             kind: AnomalyKind::ConflictingAnswers,
             severity,
             service: view.host.clone(),
@@ -543,30 +526,11 @@ pub fn analyze(snap: &Snapshot) -> Vec<Anomaly> {
 
 /// Analyze browser state and retained response packets. Packet-scoped checks
 /// use `events` rather than inferring responder behavior from the cache.
-#[allow(dead_code)]
 pub fn analyze_observations(
     snap: &Snapshot,
     events: &[crate::browse::Event],
     own_sends: &[crate::browse::OwnSend],
     address_queries: &[AddressQueryView],
-) -> Vec<Anomaly> {
-    analyze_observations_with_threshold(
-        snap,
-        events,
-        own_sends,
-        address_queries,
-        rate::DEFAULT_DAMPEN_THRESHOLD,
-    )
-}
-
-/// Like [`analyze_observations`], with an explicit dampening threshold for
-/// WiFi-compensation repetitions (#500).
-pub fn analyze_observations_with_threshold(
-    snap: &Snapshot,
-    events: &[crate::browse::Event],
-    own_sends: &[crate::browse::OwnSend],
-    address_queries: &[AddressQueryView],
-    dampen_threshold: std::time::Duration,
 ) -> Vec<Anomaly> {
     // RFC 6762 §18.3, §18.11: a message with a non-zero OPCODE, or a
     // response with a non-zero RCODE, carries no mDNS meaning, so no check
@@ -615,12 +579,7 @@ pub fn analyze_observations_with_threshold(
     };
 
     // Multicast sends per record identity, indexed once for every row.
-    let multicasts = rate::MulticastIndex::with_threshold(
-        events,
-        own_sends,
-        &snap.device_names,
-        dampen_threshold,
-    );
+    let multicasts = rate::MulticastIndex::new(events, own_sends, &snap.device_names);
     // Responders that send each answer several times per query: one
     // finding each, on their host header (#442): any host a service
     // claims, the last-known hostname included (#489).
@@ -722,7 +681,6 @@ pub fn analyze_observations_with_threshold(
             if let Some(reason) = type_problem {
                 out.push(Anomaly {
                     host: None,
-                    sends: Vec::new(),
                     kind: AnomalyKind::TypeFormat,
                     severity: Severity::Warning,
                     service: ENUMERATION_SERVICE.to_string(),
@@ -743,7 +701,6 @@ pub fn analyze_observations_with_threshold(
                 // separately and does not belong in the enumeration list.
                 out.push(Anomaly {
                     host: None,
-                    sends: Vec::new(),
                     kind: AnomalyKind::EnumSubtype,
                     severity: Severity::Warning,
                     service: ENUMERATION_SERVICE.to_string(),

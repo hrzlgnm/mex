@@ -572,7 +572,6 @@ fn flooded_host_addresses_are_flagged_in_every_sibling_service() {
     // show the finding on those rows.
     let mut app = knulp_app();
     app.set_multicast_rate_findings(true);
-    app.set_multicast_rate_dampen_threshold(Duration::from_millis(0));
     for _ in 0..3 {
         ingest_packet(&mut app, packet(vec![a_knulp(), aaaa_knulp()]));
     }
