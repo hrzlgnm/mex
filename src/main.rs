@@ -41,12 +41,6 @@ struct Args {
     )]
     multicast_rate_limit: bool,
 
-    /// Dampening threshold (ms) for WiFi-compensation repetitions in
-    /// multicast-rate-limit findings (#500). Repeats closer than this
-    /// are treated as compensation, not violations. 0 disables dampening.
-    #[arg(long, default_value = "30")]
-    multicast_rate_limit_dampen_ms: u64,
-
     /// Network interfaces to use for mDNS discovery
     #[arg(
         long,
@@ -138,9 +132,6 @@ fn apply_finding_flags(app: &mut app::App, args: &Args) {
         log::info!("mex: multicast-rate-limit findings enabled");
         app.set_multicast_rate_findings(true);
     }
-    app.set_multicast_rate_dampen_threshold(std::time::Duration::from_millis(
-        args.multicast_rate_limit_dampen_ms,
-    ));
 }
 
 fn parse_replay_speed(value: &str) -> Result<f64, String> {

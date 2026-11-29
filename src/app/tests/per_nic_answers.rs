@@ -227,7 +227,6 @@ fn question_finding_row_drops_the_querier_and_starts_in_last() {
     let mut found = app.anomalies();
     found.push(anomalies::Anomaly {
         host: None,
-        sends: Vec::new(),
         kind: anomalies::AnomalyKind::UnsupportedQuestion,
         severity: anomalies::Severity::Info,
         service: "Test._http._tcp.local".to_string(),
