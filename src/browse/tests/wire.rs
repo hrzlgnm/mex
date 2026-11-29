@@ -940,7 +940,7 @@ fn opt_then_ptr_in_answers(flags: u16) -> Vec<u8> {
     wire.extend_from_slice(&0u16.to_be_bytes());
     // PTR svc.local. -> inst.local.
     wire.extend_from_slice(b"\x03svc\x05local\x00");
-    wire.extend_from_slice(&12u16.to_be_bytes());
+    wire.extend_from_slice(&rtype::PTR.to_be_bytes());
     wire.extend_from_slice(&1u16.to_be_bytes());
     wire.extend_from_slice(&120u32.to_be_bytes());
     let target = b"\x04inst\x05local\x00";
@@ -1324,7 +1324,7 @@ fn response_with_extended_rcode(extended: u8) -> Vec<u8> {
         wire.extend_from_slice(&field.to_be_bytes());
     }
     wire.extend_from_slice(b"\x04host\x05local\x00");
-    wire.extend_from_slice(&1u16.to_be_bytes());
+    wire.extend_from_slice(&rtype::A.to_be_bytes());
     wire.extend_from_slice(&1u16.to_be_bytes());
     wire.extend_from_slice(&120u32.to_be_bytes());
     wire.extend_from_slice(&4u16.to_be_bytes());

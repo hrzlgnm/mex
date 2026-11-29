@@ -38,7 +38,7 @@ fn answers_click_selects_the_drawn_record_after_a_reorder() {
     assert_ne!(srv_pos, drawn_pos, "the reorder moves SRV in the list");
     app.click_answers(area.y + srv as u16);
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33, "the drawn SRV"),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV, "the drawn SRV"),
         _ => panic!("cursor on a record"),
     }
 }

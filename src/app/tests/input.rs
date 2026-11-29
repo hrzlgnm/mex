@@ -1726,7 +1726,7 @@ fn detail_cursor_follows_a_record_whose_owner_case_changed() {
     app.sync_detail_cursor();
     match app.selected_detail_entry() {
         Some(DetailEntry::Record(r)) => {
-            assert_eq!(r.rtype, 33, "{r:?}");
+            assert_eq!(r.rtype, rtype::SRV, "{r:?}");
             assert_eq!(r.name, "TEST._HTTP._TCP.LOCAL.");
         }
         _ => panic!("cursor on a record"),

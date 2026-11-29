@@ -304,10 +304,10 @@ fn clicking_question_name_highlights_the_selected_question_in_packet() {
     let mut app = two_group_app();
     let mut packet = vec![0x12, 0x34, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0];
     append_wire_name(&mut packet, "_http._tcp.local.");
-    packet.extend(12u16.to_be_bytes());
+    packet.extend(rtype::PTR.to_be_bytes());
     packet.extend(1u16.to_be_bytes());
     append_wire_name(&mut packet, "Shell._ssh._tcp.local.");
-    packet.extend(16u16.to_be_bytes());
+    packet.extend(rtype::TXT.to_be_bytes());
     packet.extend(0x8001u16.to_be_bytes());
 
     select_question_row(&mut app, "Shell._ssh._tcp.local.", "TXT", packet);
@@ -461,10 +461,10 @@ fn clicking_compressed_question_name_highlights_its_pointer_bytes() {
     let mut app = two_group_app();
     let mut packet = vec![0x12, 0x34, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0];
     append_wire_name(&mut packet, "Shell._ssh._tcp.local.");
-    packet.extend(12u16.to_be_bytes());
+    packet.extend(rtype::PTR.to_be_bytes());
     packet.extend(1u16.to_be_bytes());
     packet.extend([0xc0, 0x0c]);
-    packet.extend(16u16.to_be_bytes());
+    packet.extend(rtype::TXT.to_be_bytes());
     packet.extend(0x8001u16.to_be_bytes());
 
     select_question_row(&mut app, "Shell._ssh._tcp.local.", "TXT", packet);
@@ -511,7 +511,7 @@ fn ambiguous_question_mapping_stays_byte_only() {
     let mut packet = vec![0x12, 0x34, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0];
     for _ in 0..2 {
         append_wire_name(&mut packet, "Shell._ssh._tcp.local.");
-        packet.extend(12u16.to_be_bytes());
+        packet.extend(rtype::PTR.to_be_bytes());
         packet.extend(1u16.to_be_bytes());
     }
 
@@ -664,7 +664,7 @@ fn clicking_ipv4_address_highlights_its_four_bytes() {
     let mut app = two_group_app();
     let mut wire = Vec::new();
     append_wire_name(&mut wire, "host.local.");
-    wire.extend(1u16.to_be_bytes());
+    wire.extend(rtype::A.to_be_bytes());
     wire.extend(0x8001u16.to_be_bytes());
     wire.extend(120u32.to_be_bytes());
     wire.extend(4u16.to_be_bytes());
@@ -759,7 +759,7 @@ fn clicking_txt_string_highlights_its_length_and_data() {
     let mut record = raw_record("Shell._ssh._tcp.local.", rtype::TXT, "TXT", "a=1; b=2", 120);
     let mut wire = Vec::new();
     append_wire_name(&mut wire, "Shell._ssh._tcp.local.");
-    wire.extend(16u16.to_be_bytes());
+    wire.extend(rtype::TXT.to_be_bytes());
     wire.extend(0x8001u16.to_be_bytes());
     wire.extend(120u32.to_be_bytes());
     wire.extend(8u16.to_be_bytes());
@@ -1093,7 +1093,7 @@ fn append_wire_name(wire: &mut Vec<u8>, name: &str) {
 fn srv_wire() -> Vec<u8> {
     let mut wire = Vec::new();
     append_wire_name(&mut wire, "Shell._ssh._tcp.local.");
-    wire.extend(33u16.to_be_bytes());
+    wire.extend(rtype::SRV.to_be_bytes());
     wire.extend(0x8001u16.to_be_bytes());
     wire.extend(120u32.to_be_bytes());
     let mut rdata = vec![0, 0, 0, 0, 0x23, 0x8c];

@@ -223,7 +223,7 @@ fn click_on_a_wrapped_line_selects_its_record() {
     // First line after the finding: the next record (SRV), not a line
     // counted as if the finding were one row tall.
     app.click_answers(area.y + (first + block.len()) as u16);
-    assert_eq!(rtype(&app), 33, "{lines:#?}");
+    assert_eq!(rtype(&app), rtype::SRV, "{lines:#?}");
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn page_up_stops_before_a_record_a_tall_finding_pushes_past_the_page() {
     frame(&app, &found, 100, 24);
     press(&mut app, KeyCode::PageUp);
     match app.selected_detail_entry() {
-        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, 33, "the page ends on SRV"),
+        Some(DetailEntry::Record(r)) => assert_eq!(r.rtype, rtype::SRV, "the page ends on SRV"),
         _ => panic!("cursor on a record"),
     }
 }
