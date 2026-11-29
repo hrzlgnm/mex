@@ -8,9 +8,9 @@ complete true
 truncated false
 
 findings 6
-query-aa-bit | warning | Philips hue - 2476FF._hap._tcp.local | Philips hue - 2476FF._hap._tcp.local. | ANY | - | 10.10.10.6:5353@capture | AA bit set in 3 of 3 queries (must be zero in queries)
-query-aa-bit | warning | Philips hue - 2476FF._hap._tcp.local | Philips hue - 2476FF._hap._tcp.local. | ANY | - | [fe80::217:88ff:fe24:76ff]:5353%capture | AA bit set in 3 of 3 queries (must be zero in queries)
-query-aa-bit | warning | Philips hue - 2476FF._hap._tcp.local | _hap._tcp.local. | ANY | - | 10.10.10.6:5353@capture | AA bit set in 3 of 3 queries (must be zero in queries)
-query-aa-bit | warning | Philips hue - 2476FF._hap._tcp.local | _hap._tcp.local. | ANY | - | [fe80::217:88ff:fe24:76ff]:5353%capture | AA bit set in 3 of 3 queries (must be zero in queries)
-query-aa-bit | warning | philips-hue.local | Philips-hue.local. | ANY | - | 10.10.10.6:5353@capture | AA bit set in 3 of 3 queries (must be zero in queries)
-query-aa-bit | warning | philips-hue.local | Philips-hue.local. | ANY | - | [fe80::217:88ff:fe24:76ff]:5353%capture | AA bit set in 3 of 3 queries (must be zero in queries)
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Philips hue - 2476FF._hap._tcp.local | Philips hue - 2476FF._hap._tcp.local. | ANY | - | 10.10.10.6:5353@capture | AA bit set in 3 of 3 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Philips hue - 2476FF._hap._tcp.local | Philips hue - 2476FF._hap._tcp.local. | ANY | - | [fe80::217:88ff:fe24:76ff]:5353%capture | AA bit set in 3 of 3 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Philips hue - 2476FF._hap._tcp.local | _hap._tcp.local. | ANY | - | 10.10.10.6:5353@capture | AA bit set in 3 of 3 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Philips hue - 2476FF._hap._tcp.local | _hap._tcp.local. | ANY | - | [fe80::217:88ff:fe24:76ff]:5353%capture | AA bit set in 3 of 3 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | philips-hue.local | Philips-hue.local. | ANY | - | 10.10.10.6:5353@capture | AA bit set in 3 of 3 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | philips-hue.local | Philips-hue.local. | ANY | - | [fe80::217:88ff:fe24:76ff]:5353%capture | AA bit set in 3 of 3 queries (must be zero in queries) | - | -

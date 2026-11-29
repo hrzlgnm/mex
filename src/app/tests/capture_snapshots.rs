@@ -49,8 +49,46 @@ fn field(value: Option<&str>) -> String {
     value.map_or_else(|| "-".to_string(), |v| v.replace('\n', "\\n"))
 }
 
+/// A finding's response context: the section, and what asked for it
+/// (`answer, after fritz.box. A (remote)`).
+fn response_field(response: Option<&anomalies::ResponseContext>) -> String {
+    let Some(r) = response else {
+        return "-".to_string();
+    };
+    match &r.trigger {
+        Some(t) => format!(
+            "{}, after {} ({})",
+            r.section.as_str(),
+            t.question,
+            if t.own { "own" } else { "remote" }
+        ),
+        None => r.section.as_str().to_string(),
+    }
+}
+
+/// A finding's responder groups, `;`-separated: name (or `?`), sources,
+/// addresses.
+fn responders_field(responders: &[anomalies::Responder]) -> String {
+    if responders.is_empty() {
+        return "-".to_string();
+    }
+    responders
+        .iter()
+        .map(|r| {
+            format!(
+                "{} [{}] {}",
+                r.name.as_deref().unwrap_or("?"),
+                r.sources.join(", "),
+                r.addresses.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// The snapshot text of a replayed capture: the replay summary (counts
-/// and flags, no timestamps), then one sorted line per finding.
+/// and flags, no timestamps), then one sorted line per finding with
+/// every field a finding carries.
 fn snapshot_text(name: &str, app: &App) -> String {
     let summary = app
         .capture
@@ -74,12 +112,16 @@ fn snapshot_text(name: &str, app: &App) -> String {
             [
                 a.kind.as_str().to_string(),
                 format!("{:?}", a.severity).to_ascii_lowercase(),
+                field(Some(a.rfc)),
+                field(Some(a.requirement).filter(|r| !r.is_empty())),
                 field(Some(&a.service)),
                 field(a.record_name.as_deref()),
                 field(a.rtype_str.as_deref()),
                 field(a.rdata.as_deref()),
                 field(a.source.as_deref()),
                 field(Some(&a.message)),
+                response_field(a.response.as_ref()),
+                responders_field(&a.responders),
             ]
             .join(" | ")
         })
@@ -217,6 +259,46 @@ fn repeating_capture() -> Vec<u8> {
         (super::capture::at(0), frame.clone()),
         (super::capture::at(200), frame),
     ])
+}
+
+#[test]
+fn response_and_responders_render_every_part() {
+    // No fixture yields them yet; their lines must still pin them.
+    let trigger = |own| crate::browse::QueryTrigger {
+        question: "fritz.box. A".to_string(),
+        own,
+    };
+    let response = |trigger| anomalies::ResponseContext {
+        section: crate::browse::RecordSection::Answer,
+        trigger,
+    };
+    assert_eq!(response_field(None), "-");
+    assert_eq!(response_field(Some(&response(None))), "answer");
+    assert_eq!(
+        response_field(Some(&response(Some(trigger(false))))),
+        "answer, after fritz.box. A (remote)"
+    );
+    assert_eq!(
+        response_field(Some(&response(Some(trigger(true))))),
+        "answer, after fritz.box. A (own)"
+    );
+    assert_eq!(responders_field(&[]), "-");
+    let responders = [
+        anomalies::Responder {
+            sources: vec!["192.168.1.1:5353@capture".to_string()],
+            name: Some("fritz.box".to_string()),
+            addresses: vec!["192.168.1.1".to_string(), "fe80::1".to_string()],
+        },
+        anomalies::Responder {
+            sources: vec!["192.168.1.2:5353@capture".to_string()],
+            name: None,
+            addresses: vec!["192.168.1.2".to_string()],
+        },
+    ];
+    assert_eq!(
+        responders_field(&responders),
+        "fritz.box [192.168.1.1:5353@capture] 192.168.1.1, fe80::1; ? [192.168.1.2:5353@capture] 192.168.1.2"
+    );
 }
 
 #[test]

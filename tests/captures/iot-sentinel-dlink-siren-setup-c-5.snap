@@ -8,14 +8,14 @@ complete true
 truncated false
 
 findings 11
-multicast-rate-limit | warning | D-Link DCH-S220 Configuration Utility._http._tcp.local | D-Link DCH-S220 Configuration Utility._http._tcp.local. | SRV | 0 0 80 dch.local. | 10.10.10.39:5353@capture | multicast 12 times in 28.52 s, as little as 0.53 s apart
-multicast-rate-limit | warning | D-Link DCH-S220 Configuration Utility._http._tcp.local | D-Link DCH-S220 Configuration Utility._http._tcp.local. | TXT |  | 10.10.10.39:5353@capture | multicast 12 times in 28.52 s, as little as 0.53 s apart
-multicast-rate-limit | warning | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | A | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart
-multicast-rate-limit | warning | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | A | 192.168.0.60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart
-multicast-rate-limit | warning | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart
-multicast-rate-limit | warning | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart
-multicast-rate-limit | warning | D-Link HNAP Service._dhnap._tcp.local | D-Link HNAP Service._dhnap._tcp.local. | SRV | 0 0 80 dch.local. | 10.10.10.39:5353@capture | multicast 12 times in 28.52 s, as little as 0.53 s apart
-multicast-rate-limit | warning | D-Link HNAP Service._dhnap._tcp.local | dch.local. | A | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart
-multicast-rate-limit | warning | D-Link HNAP Service._dhnap._tcp.local | dch.local. | A | 192.168.0.60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart
-multicast-rate-limit | warning | D-Link HNAP Service._dhnap._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart
-multicast-rate-limit | warning | D-Link HNAP Service._dhnap._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | D-Link DCH-S220 Configuration Utility._http._tcp.local. | SRV | 0 0 80 dch.local. | 10.10.10.39:5353@capture | multicast 12 times in 28.52 s, as little as 0.53 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | D-Link DCH-S220 Configuration Utility._http._tcp.local. | TXT |  | 10.10.10.39:5353@capture | multicast 12 times in 28.52 s, as little as 0.53 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | A | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | A | 192.168.0.60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link DCH-S220 Configuration Utility._http._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | D-Link HNAP Service._dhnap._tcp.local. | SRV | 0 0 80 dch.local. | 10.10.10.39:5353@capture | multicast 12 times in 28.52 s, as little as 0.53 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | A | 10.10.10.39 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | A | 192.168.0.60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 10.10.10.39:5353@capture | multicast 21 times in 28.52 s, as little as 0.53 s apart | - | -
+multicast-rate-limit | warning | RFC 6762 §6 | MUST NOT | D-Link HNAP Service._dhnap._tcp.local | dch.local. | AAAA | fe80::928d:78ff:fedd:d60 | 192.168.0.60:5353@capture | multicast 2 times in 0.81 s, as little as 0.81 s apart | - | -
