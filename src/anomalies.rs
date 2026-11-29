@@ -326,10 +326,11 @@ pub struct HostAddressView<'a> {
     pub records: Vec<&'a RawRecord>,
 }
 
-/// One host's rows in the cache's host store (#478): the host (host id
-/// form), every row it owns whatever its liveness, and whether a
-/// service claims it (live SRV target or last-known hostname), which
-/// decides whether its findings go on its host header or under
+/// One host's rows in the cache's host store (#478): the host header its
+/// findings go on (host id form: the host itself, or for an alternate SRV
+/// target the header of a service naming it, #484), every row it owns
+/// whatever its liveness, and whether a service claims it (live SRV
+/// target or last-known hostname); unclaimed, its findings go under
 /// `unattributed`.
 pub struct HostRowsView<'a> {
     pub host: String,

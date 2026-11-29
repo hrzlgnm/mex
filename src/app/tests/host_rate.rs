@@ -446,3 +446,67 @@ fn a_last_known_hosts_rowless_finding_stays_in_the_pane() {
         "in the host block"
     );
 }
+
+#[test]
+fn an_alternate_srv_targets_findings_go_on_its_services_header() {
+    // A's SRVs name alt.local and, newer, host.local (its displayed host). The
+    // services list has no alt.local header, so alt.local's repeated A
+    // goes on host.local's, and still sits under its row in A's pane.
+    const ALT: [u8; 4] = [192, 168, 1, 8];
+    let mut app = replay(
+        &[
+            (
+                0,
+                HOST,
+                response(vec![
+                    ptr("A._http._tcp.local"),
+                    srv_to("A._http._tcp.local", "alt.local", 120),
+                ]),
+            ),
+            (
+                10,
+                HOST,
+                response(vec![
+                    srv_to("A._http._tcp.local", "host.local", 120),
+                    a("host.local", HOST, 120),
+                ]),
+            ),
+            (20, ALT, response(vec![a("alt.local", ALT, 120)])),
+            (120, ALT, response(vec![a("alt.local", ALT, 120)])),
+        ],
+        true,
+    );
+    assert_eq!(app.services[0].hostname.trim_end_matches('.'), "host.local");
+    assert_eq!(
+        owners(&app),
+        [("host.local".into(), "alt.local.".into(), "A".into())]
+    );
+    assert_eq!(app.anomaly_counts().get("alt.local"), None, "no header");
+    assert_eq!(pane_rate_findings(&mut app, "A"), [Some(rtype::A)]);
+}
+
+#[test]
+fn a_withdrawn_address_does_not_name_its_next_holder() {
+    // old.local (192.168.1.30) answers one query twice, then withdraws
+    // its address, which new.local now announces through a proxy. The
+    // burst finding names the sender by address, not as new.local.
+    const OLD: [u8; 4] = [192, 168, 1, 30];
+    const PROXY: [u8; 4] = [192, 168, 1, 31];
+    let app = replay(
+        &[
+            (0, QUERIER, query("old.local", TYPE::A)),
+            (20, OLD, response(vec![a("old.local", OLD, 120)])),
+            (30, OLD, response(vec![a("old.local", OLD, 120)])),
+            (40, OLD, response(vec![a("old.local", OLD, 0)])),
+            (50, PROXY, response(vec![a("new.local", OLD, 120)])),
+        ],
+        true,
+    );
+    let bursts: Vec<String> = rate_findings(&app)
+        .into_iter()
+        .filter(|a| a.record_name.is_none())
+        .map(|a| a.message)
+        .collect();
+    assert_eq!(bursts.len(), 1, "{bursts:?}");
+    assert!(bursts[0].starts_with("192.168.1.30 ("), "{}", bursts[0]);
+}

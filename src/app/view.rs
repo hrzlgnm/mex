@@ -315,10 +315,12 @@ impl App {
     }
 
     /// The cache's host store for the rate check (#478): every host with
-    /// all its rows, and whether a service claims it. Reverse-mapping
-    /// names are skipped: the store files their NSECs, but their PTRs
-    /// never enter the cache, so they are not hosts of their own.
+    /// all its rows, the host header its findings go on, and whether a
+    /// service claims it. Reverse-mapping names are skipped: the store
+    /// files their NSECs, but their PTRs never enter the cache, so they
+    /// are not hosts of their own.
     pub(super) fn host_rows_views(&self) -> Vec<anomalies::HostRowsView<'_>> {
+        let headers = self.host_headers();
         let mut hosts: Vec<&String> = self
             .records
             .host_owners()
@@ -328,11 +330,51 @@ impl App {
         hosts
             .into_iter()
             .map(|host| anomalies::HostRowsView {
-                host: host.clone(),
+                host: headers.get(host).unwrap_or(host).clone(),
                 records: self.records.host_rows(host),
-                claimed: self.host_claimed(host),
+                claimed: headers.contains_key(host),
             })
             .collect()
+    }
+
+    /// The services-pane header each claimed host's findings go on
+    /// (#484). Headers are the services' displayed hostnames, and each
+    /// stands for itself. A host only a live SRV names (an alternate
+    /// target) has no header of its own: it goes on the header of a
+    /// service that names it, the first by name when several do. A
+    /// service with no hostname yet heads nothing, so a host only it
+    /// claims is in no header.
+    pub(super) fn host_headers(&self) -> HashMap<String, String> {
+        let header_of = |svc: &ServiceEntry| Self::host_key(&svc.hostname);
+        let mut headers: HashMap<String, String> = self
+            .services
+            .iter()
+            .map(header_of)
+            .filter(|h| !h.is_empty())
+            .map(|h| (h.clone(), h))
+            .collect();
+        let mut alternates: HashMap<String, String> = HashMap::new();
+        for svc in &self.services {
+            let header = header_of(svc);
+            if header.is_empty() {
+                continue;
+            }
+            for host in self.service_hosts(svc) {
+                if headers.contains_key(&host) {
+                    continue;
+                }
+                alternates
+                    .entry(host)
+                    .and_modify(|h| {
+                        if header < *h {
+                            h.clone_from(&header);
+                        }
+                    })
+                    .or_insert_with(|| header.clone());
+            }
+        }
+        headers.extend(alternates);
+        headers
     }
 
     /// Device names for source addresses (#246), from live A/AAAA
@@ -716,8 +758,23 @@ impl App {
         // Findings owned by one of this service's hosts (#478): the host
         // rows shown here carry them too, so each sibling service marks
         // the row; the rest stay in the host block below.
+        // The service's hosts, each followed by the header its rate
+        // findings go on when that differs (an alternate SRV target's,
+        // #484); burst and sighting findings stay on the host itself.
         let host_ids = match target {
-            DetailTarget::Service(svc) => self.service_hosts(svc),
+            DetailTarget::Service(svc) => {
+                let headers = self.host_headers();
+                let mut ids: Vec<String> = Vec::new();
+                for host in self.service_hosts(svc) {
+                    let header = headers.get(&host).cloned();
+                    for id in std::iter::once(host).chain(header) {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+                ids
+            }
             _ => Vec::new(),
         };
         // An SRV naming its own instance gives a host id equal to the

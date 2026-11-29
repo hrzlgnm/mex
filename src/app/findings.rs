@@ -202,10 +202,18 @@ impl App {
             .iter()
             .filter(|ev| !ev.questions.is_empty() && !ev.is_ignored())
             .map(|ev| ev.source.ip());
+        // Live host rows only: a gone row's source may since belong to
+        // another device, and its finding is better left with the raw
+        // address than labelled with that device.
         let device_names = host_addresses
             .iter()
             .flat_map(|v| v.records.iter())
-            .chain(host_rows.iter().flat_map(|v| v.records.iter()))
+            .chain(
+                host_rows
+                    .iter()
+                    .flat_map(|v| v.records.iter())
+                    .filter(|r| record_liveness(r) == RecordLiveness::Live),
+            )
             .map(|r| r.source.ip())
             .chain(queriers)
             .collect::<HashSet<_>>()
