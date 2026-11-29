@@ -68,9 +68,10 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
     })
 }
 
-/// Seconds with at most two decimals, trailing zeros dropped: `1`, `0.25`.
-/// Truncated, never rounded up: a 999 ms gap reads `0.99`, not `1`,
-/// which would look like it kept the one-second floor.
+/// A duration rendered in the unit that keeps it readable: microseconds
+/// below 1 ms, milliseconds below 1 s, seconds otherwise. Truncated, never
+/// rounded up: a 999 ms gap reads `999 ms`, not `1 s`, which would look
+/// like it kept the one-second floor.
 pub(super) fn fmt_secs(d: Duration) -> String {
     // Use the unit that keeps the value readable: microseconds below 1 ms,
     // milliseconds below 1 s, seconds otherwise.
