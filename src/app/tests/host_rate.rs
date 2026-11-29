@@ -506,8 +506,9 @@ fn a_withdrawn_address_does_not_name_its_next_holder() {
 #[test]
 fn a_reverse_name_an_srv_targets_draws_no_per_service_rate_finding() {
     // A malformed SRV naming a reverse-mapping name pulls that name's rows
-    // into the service's view; they are no host's rows, so its repeated
-    // NSEC is not rate-checked per service either.
+    // into the service's view. They are checked once, from the reverse
+    // name's own view (#480): unresolved here, so under unattributed,
+    // never per service.
     let name = "20.1.168.192.in-addr.arpa";
     let reverse = || response(vec![reverse_nsec(name)]);
     let app = replay(
@@ -525,7 +526,10 @@ fn a_reverse_name_an_srv_targets_draws_no_per_service_rate_finding() {
         ],
         true,
     );
-    assert!(owners(&app).is_empty(), "{:#?}", rate_findings(&app));
+    assert_eq!(
+        owners(&app),
+        [("unattributed".into(), format!("{name}."), "NSEC".into())]
+    );
 }
 
 #[test]
