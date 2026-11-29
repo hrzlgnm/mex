@@ -15,7 +15,9 @@
 </p>
 
 Terminal UI to browse and debug mDNS/DNS-SD on the local link — live
-services, records, queries, and raw packets.
+services, records, queries, and raw packets. It also replays a saved
+pcap capture through the same analysis, offline
+([`--capture`](#replaying-a-capture)).
 
 Built with Rust ([ratatui](https://ratatui.rs/), [crossterm](https://github.com/crossterm-rs/crossterm),
 [simple-dns](https://github.com/balliegojr/simple-dns)). Listens
@@ -26,6 +28,7 @@ standard browse queries (service enumeration, PTR/SRV/TXT/A/AAAA).
 
 - [Install](#install)
 - [Usage](#usage)
+  - [Replaying a capture](#replaying-a-capture)
 - [Layout](#layout)
 - [Keys](#keys)
 - [Anomalies](#anomalies)
