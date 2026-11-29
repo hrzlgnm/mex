@@ -689,10 +689,6 @@ impl<'a> MulticastIndex<'a> {
                     MIN_GAP
                 };
                 let gap = copies[cur].0 - copies[prev].0;
-                // Dampening (#500): compensation gaps don't explain a finding.
-                if self.is_compensation(gap, copies[prev].1, copies[cur].1) {
-                    return None;
-                }
                 (gap < floor).then_some(gap)
             })
             .min();
