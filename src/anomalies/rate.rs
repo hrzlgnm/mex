@@ -73,18 +73,22 @@ fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
 /// rounded up: a 999 ms gap reads `999 ms`, not `1 s`, which would look
 /// like it kept the one-second floor.
 pub(super) fn fmt_secs(d: Duration) -> String {
-    // Use the unit that keeps the value readable: microseconds below 1 ms,
-    // milliseconds below 1 s, seconds otherwise.
-    let us = d.as_micros();
-    if us < 1000 {
-        format!("{} us", us)
+    // Use the unit that keeps the value readable, down to nanoseconds.
+    let ns = d.as_nanos();
+    if ns < 1000 {
+        format!("{} ns", ns)
     } else {
-        let ms = us / 1000;
-        if ms < 1000 {
-            format!("{} ms", ms)
+        let us = ns / 1000;
+        if us < 1000 {
+            format!("{} us", us)
         } else {
-            let s = format!("{}.{:03}", ms / 1000, ms % 1000);
-            format!("{} s", s.trim_end_matches('0').trim_end_matches('.'))
+            let ms = us / 1000;
+            if ms < 1000 {
+                format!("{} ms", ms)
+            } else {
+                let s = format!("{}.{:03}", ms / 1000, ms % 1000);
+                format!("{} s", s.trim_end_matches('0').trim_end_matches('.'))
+            }
         }
     }
 }
