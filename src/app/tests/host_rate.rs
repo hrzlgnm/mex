@@ -352,6 +352,11 @@ fn rate_findings_can_be_turned_off() {
         false,
     );
     assert!(owners(&app).is_empty());
+    assert_eq!(
+        app.anomaly_counts().get(anomalies::UNATTRIBUTED_SERVICE),
+        None,
+        "no badge for the hidden finding"
+    );
 }
 
 /// An SRV of `instance` naming `target`.

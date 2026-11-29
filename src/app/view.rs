@@ -1088,7 +1088,6 @@ impl App {
         self.start_time
     }
 
-    /// Listen-only mode (`--passive`): never transmit queries.
     /// Whether findings of `kind` are reported (not turned off with
     /// `--no-<kind>`).
     #[cfg(test)]
@@ -1096,6 +1095,7 @@ impl App {
         !self.disabled_findings.contains(&kind)
     }
 
+    /// Listen-only mode (`--passive`): never transmit queries.
     pub fn is_passive(&self) -> bool {
         self.passive
     }

@@ -1986,12 +1986,17 @@ fn multicast_rate_findings_are_on_by_default_and_can_be_disabled() {
     // On by default; `--no-multicast-rate-limit` drops them from every
     // view, other kinds stay.
     let mut app = repeat_then_flood(0, rcode_3_reply);
+    // A TXT below the TTL floor: a `ttl-low` finding that must stay.
+    let mut txt = txt_record("k=v");
+    txt.ttl = 5;
+    ingest(&mut app, &txt);
     assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
     let others: Vec<_> = app
         .anomalies()
         .into_iter()
         .filter(|a| a.kind != anomalies::AnomalyKind::MulticastRateLimit)
         .collect();
+    assert!(!others.is_empty(), "the fixture raises other kinds too");
     app.set_disabled_findings([anomalies::AnomalyKind::MulticastRateLimit].into());
     assert!(findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
     assert_eq!(app.anomalies(), others, "other kinds unchanged");

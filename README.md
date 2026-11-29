@@ -93,6 +93,8 @@ Findings:
                            kind (e.g. --no-multicast-rate-limit, --no-ttl-low)
 ```
 
+`--help` lists every `--no-<kind>` flag; the block above abridges them.
+
 With `--passive`, mex transmits nothing: no startup QU batch, no continuous
 queries, no TTL refreshes — the view shows recently heard traffic
 decaying by TTL instead of actively maintained state.

@@ -7,7 +7,7 @@ use std::collections::HashSet;
 /// Each variant's position in `AnomalyKind::ALL`. The match is
 /// exhaustive, so a new kind fails to compile here until it gets an arm,
 /// and the test below fails until it is in `ALL` too.
-fn arm(kind: AnomalyKind) -> usize {
+fn declared_index(kind: AnomalyKind) -> usize {
     match kind {
         AnomalyKind::UnresolvedSrvTarget => 0,
         AnomalyKind::UnicastStyleResponse => 1,
@@ -36,8 +36,8 @@ fn arm(kind: AnomalyKind) -> usize {
 
 #[test]
 fn all_lists_every_kind_once() {
-    let arms: Vec<usize> = AnomalyKind::ALL.into_iter().map(arm).collect();
-    assert_eq!(arms, (0..22).collect::<Vec<_>>());
+    let indices: Vec<usize> = AnomalyKind::ALL.into_iter().map(declared_index).collect();
+    assert_eq!(indices, (0..AnomalyKind::ALL.len()).collect::<Vec<_>>());
 }
 
 #[test]
