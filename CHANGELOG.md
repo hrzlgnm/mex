@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.28.0](https://github.com/hrzlgnm/mex/compare/v0.27.0...v0.28.0) (2026-11-29)
+
+
+### Features
+
+* analyze reverse-mapping PTRs as host records ([#485](https://github.com/hrzlgnm/mex/issues/485)) ([af6c28a](https://github.com/hrzlgnm/mex/commit/af6c28a948282fe656d69457add411516e063710))
+
+
+### Bug Fixes
+
+* file every host-owned finding on a header, keeping its host ([#491](https://github.com/hrzlgnm/mex/issues/491)) ([575c090](https://github.com/hrzlgnm/mex/commit/575c090d047d59851876e1f2a8d4f87ef80a7d46))
+* rate-check host-owned records once per host, from the host store ([#484](https://github.com/hrzlgnm/mex/issues/484)) ([810a564](https://github.com/hrzlgnm/mex/commit/810a5644a74aab94d4d81b3ddd0570795ade6112))
+* rate-check shown rows, not only live ones ([#486](https://github.com/hrzlgnm/mex/issues/486)) ([86fe333](https://github.com/hrzlgnm/mex/commit/86fe3331fef3dd82be2b507337b338582e42780d))
+* run host-record checks once per host, from the host store ([#492](https://github.com/hrzlgnm/mex/issues/492)) ([0d85265](https://github.com/hrzlgnm/mex/commit/0d852656782c97501aab1e0731fad8c98d13e9bb))
+
+
+### Code Refactoring
+
+* name DNS record types with constants instead of magic numbers ([#476](https://github.com/hrzlgnm/mex/issues/476)) ([5e2c5d7](https://github.com/hrzlgnm/mex/commit/5e2c5d739e13e5c59b7c0b821f060a28375e9079))
+
+
+### Tests
+
+* hold the replay back until the app is gone in the stop test ([#488](https://github.com/hrzlgnm/mex/issues/488)) ([a68da8d](https://github.com/hrzlgnm/mex/commit/a68da8d9cdf582df4dc22a488e9010249b57be20))
+* snapshot analyzer output on real mDNS captures ([#483](https://github.com/hrzlgnm/mex/issues/483)) ([4a9cef8](https://github.com/hrzlgnm/mex/commit/4a9cef8f27d92afd7f9a70649c936737b9cd0b3d))
+
 ## [0.27.0](https://github.com/hrzlgnm/mex/compare/v0.26.0...v0.27.0) (2026-11-28)
 
 
