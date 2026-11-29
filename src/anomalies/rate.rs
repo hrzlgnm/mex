@@ -524,7 +524,7 @@ impl<'a> MulticastIndex<'a> {
                 && p.iface == rec.iface
                 && p.ifindex == rec.ifindex
                 && p.names.contains(&name)
-                && self.probe_conflicts(p, rec)
+                && self.probe_conflicts(p, rec, at)
         })
     }
 
@@ -534,7 +534,7 @@ impl<'a> MulticastIndex<'a> {
     /// there. A probe proposing nothing for the name conflicts (today's
     /// behaviour). Only conflicting probes exempt a copy from the
     /// one-second floor (RFC 6762 §6, §8.2, §9).
-    fn probe_conflicts(&self, probe: &Probe<'a>, rec: &RawRecord) -> bool {
+    fn probe_conflicts(&self, probe: &Probe<'a>, rec: &RawRecord, at: Instant) -> bool {
         let name = rec.name.to_ascii_lowercase();
         let link = (rec.iface.clone(), rec.ifindex);
         // First, see whether the probe proposes anything for this name.
@@ -553,7 +553,13 @@ impl<'a> MulticastIndex<'a> {
             );
             // Responder has not multicast this type+content: a real
             // conflict, so the probe defends the name.
-            if !self.sends.contains_key(&key) {
+            // Only sends no later than this copy count; future sends must
+            // not excuse a probe that was a real conflict at this point.
+            let available = self
+                .sends
+                .get(&key)
+                .is_some_and(|times| times.iter().any(|(t, _)| *t <= at));
+            if !available {
                 return true;
             }
         }
