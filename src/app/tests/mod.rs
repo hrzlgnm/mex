@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 
 mod answer_sections;
 mod answers_scroll;
+mod apple_shaped;
 mod batches;
 mod cache;
 mod capture;
