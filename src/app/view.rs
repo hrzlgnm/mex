@@ -7,22 +7,15 @@ use std::cmp::Ordering;
 use super::*;
 
 /// Reverse-mapping names resolved to their hosts (#480), built once per
-/// pass by `App::reverse_owners`, with the hosts some service claims.
+/// pass by `App::reverse_owners`.
 pub(super) struct ReverseOwners {
     owner: HashMap<String, String>,
-    claimed: HashSet<String>,
 }
 
 impl ReverseOwners {
     /// The host a reverse name stands for, when it resolves.
     pub(super) fn owner(&self, name: &str) -> Option<&String> {
         self.owner.get(name)
-    }
-
-    /// Whether a service claims `host` (live SRV target or last-known
-    /// hostname), as `App::host_claimed` answers it.
-    pub(super) fn claimed(&self, host: &str) -> bool {
-        self.claimed.contains(host)
     }
 
     /// The reverse names resolving to one of `hosts`, sorted.
@@ -500,7 +493,7 @@ impl App {
                 owner.insert(name.clone(), host);
             }
         }
-        ReverseOwners { owner, claimed }
+        ReverseOwners { owner }
     }
 
     /// Device names for source addresses (#246), from live A/AAAA
