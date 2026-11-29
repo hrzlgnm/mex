@@ -150,7 +150,9 @@ pub(super) fn replay(packets: &[(u64, [u8; 4], Vec<u8>)], rate_findings: bool) -
     )
     .unwrap();
     let mut app = App::from_capture(replay).unwrap();
-    app.set_multicast_rate_findings(rate_findings);
+    if !rate_findings {
+        app.set_disabled_findings([anomalies::AnomalyKind::MulticastRateLimit].into());
+    }
     app.replay_to_end();
     app
 }
@@ -341,7 +343,7 @@ fn instance_records_stay_owned_by_their_service() {
 }
 
 #[test]
-fn rate_findings_stay_off_unless_asked_for() {
+fn rate_findings_can_be_turned_off() {
     let app = replay(
         &[
             (0, PHONE, host_announcement()),
@@ -350,6 +352,11 @@ fn rate_findings_stay_off_unless_asked_for() {
         false,
     );
     assert!(owners(&app).is_empty());
+    assert_eq!(
+        app.anomaly_counts().get(anomalies::UNATTRIBUTED_SERVICE),
+        None,
+        "no badge for the hidden finding"
+    );
 }
 
 /// An SRV of `instance` naming `target`.

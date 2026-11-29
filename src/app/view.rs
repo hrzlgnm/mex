@@ -515,14 +515,17 @@ impl App {
 
     /// Whether anything is filed under `anomalies::UNATTRIBUTED_SERVICE`:
     /// a live sighting with no owner, or a finding the last analysis put
-    /// there (`unattributed_findings`). Cheap: no analyzer run.
+    /// there (`unattributed_findings`). Cheap: no analyzer run. With
+    /// kinds turned off (`--no-<kind>`), a sighting may raise only hidden
+    /// findings, so only the last analysis decides: no empty entry.
     pub(super) fn has_unattributed(&self) -> bool {
         let now = Instant::now();
         self.unattributed_findings.get()
-            || self
-                .sightings
-                .iter()
-                .any(|s| s.is_live(now) && self.sighting_owners(s).is_empty())
+            || (self.disabled_findings.is_empty()
+                && self
+                    .sightings
+                    .iter()
+                    .any(|s| s.is_live(now) && self.sighting_owners(s).is_empty()))
     }
 
     /// Normalized group key for host grouping: lowercased hostname without
@@ -1088,14 +1091,14 @@ impl App {
         self.start_time
     }
 
-    /// Listen-only mode (`--passive`): never transmit queries.
-    /// Whether `multicast-rate-limit` findings are reported
-    /// (`--multicast-rate-limit`).
+    /// Whether findings of `kind` are reported (not turned off with
+    /// `--no-<kind>`).
     #[cfg(test)]
-    pub fn multicast_rate_findings(&self) -> bool {
-        self.multicast_rate_findings
+    pub fn finding_enabled(&self, kind: crate::anomalies::AnomalyKind) -> bool {
+        !self.disabled_findings.contains(&kind)
     }
 
+    /// Listen-only mode (`--passive`): never transmit queries.
     pub fn is_passive(&self) -> bool {
         self.passive
     }

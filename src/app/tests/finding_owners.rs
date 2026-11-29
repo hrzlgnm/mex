@@ -361,6 +361,43 @@ fn pane_titles_count_shown_findings() {
 }
 
 #[test]
+fn an_ownerless_sighting_whose_findings_are_off_shows_no_unattributed_entry() {
+    // The SOA sighting raises `unsupported-type` and
+    // `unicast-style-response`; with both hidden, the entry would sit
+    // empty.
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "a=1; b=2");
+    app.set_disabled_findings(
+        [
+            anomalies::AnomalyKind::UnsupportedType,
+            anomalies::AnomalyKind::UnicastStyleResponse,
+        ]
+        .into(),
+    );
+    ingest(
+        &mut app,
+        &raw_record(
+            "Late._http._tcp.local.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=22",
+            4500,
+        ),
+    );
+    assert!(
+        !app.anomalies()
+            .iter()
+            .any(|a| a.service == anomalies::UNATTRIBUTED_SERVICE),
+        "nothing left to file there: {:#?}",
+        app.anomalies()
+    );
+    assert!(!app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
+
+#[test]
 fn unattributed_entry_lists_ownerless_findings_until_an_owner_appears() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2");
@@ -571,7 +608,6 @@ fn flooded_host_addresses_are_flagged_in_every_sibling_service() {
     // several times a second (RFC 6762 §6); both services on the host
     // show the finding on those rows.
     let mut app = knulp_app();
-    app.set_multicast_rate_findings(true);
     for _ in 0..3 {
         ingest_packet(&mut app, packet(vec![a_knulp(), aaaa_knulp()]));
     }
@@ -601,7 +637,6 @@ fn unattributed_entry_shows_a_bursting_responder_with_no_host() {
     // per query is filed under `(unattributed)` without any sighting
     // there; the entry still appears once a frame has analyzed it.
     let mut app = App::new().unwrap();
-    app.set_multicast_rate_findings(true);
     let responder: std::net::SocketAddr = "192.168.1.200:5353".parse().unwrap();
     let base = Instant::now() - Duration::from_secs(2);
     let mut query = query_event(

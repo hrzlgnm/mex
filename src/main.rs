@@ -14,6 +14,7 @@ mod ui;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use std::collections::HashSet;
 use std::str::FromStr;
 
 pub use logging::take_log_error;
@@ -33,13 +34,6 @@ struct Args {
     /// Listen only: never transmit queries, just observe announcements
     #[arg(long)]
     passive: bool,
-
-    /// Report multicast-rate-limit findings (experimental)
-    #[arg(
-        long,
-        long_help = "Report multicast-rate-limit findings: responders multicasting a record again within a second (RFC 6762 §6). Experimental and off by default while the check is polished: on a busy network, mex's own startup queries still trigger most of them."
-    )]
-    multicast_rate_limit: bool,
 
     /// Network interfaces to use for mDNS discovery
     #[arg(
@@ -124,14 +118,68 @@ struct Args {
         long_help = "Minimum log level recorded by every active sink (off, error, warn, info, debug, trace). When omitted, the file sink records info and above and headless stderr records warn and above, as before. When provided, the chosen level applies to all active sinks."
     )]
     log_level: Option<log::LevelFilter>,
+
+    /// `--no-<kind>` per finding kind. Last, so its help heading
+    /// covers only its own flags.
+    #[command(flatten)]
+    findings: FindingFlags,
+}
+
+/// One `--no-<kind>` flag per finding kind (#506), generated from
+/// `AnomalyKind::ALL`, so a new kind gets its flag with no edit here.
+#[derive(Debug, Default)]
+struct FindingFlags {
+    disabled: HashSet<anomalies::AnomalyKind>,
+}
+
+impl FindingFlags {
+    fn flag_id(kind: anomalies::AnomalyKind) -> String {
+        format!("no-{kind}")
+    }
+}
+
+impl clap::FromArgMatches for FindingFlags {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        let mut flags = Self::default();
+        flags.update_from_arg_matches(matches)?;
+        Ok(flags)
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        for kind in anomalies::AnomalyKind::ALL {
+            if matches.get_flag(&Self::flag_id(kind)) {
+                self.disabled.insert(kind);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl clap::Args for FindingFlags {
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        cmd.next_help_heading("Findings")
+            .args(anomalies::AnomalyKind::ALL.map(|kind| {
+                clap::Arg::new(Self::flag_id(kind))
+                    .long(Self::flag_id(kind))
+                    .action(clap::ArgAction::SetTrue)
+                    .help(format!("Don't report {kind} findings"))
+            }))
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        Self::augment_args(cmd)
+    }
 }
 
 /// Apply the flags that choose which findings are reported.
 fn apply_finding_flags(app: &mut app::App, args: &Args) {
-    if args.multicast_rate_limit {
-        log::info!("mex: multicast-rate-limit findings enabled");
-        app.set_multicast_rate_findings(true);
+    let disabled = &args.findings.disabled;
+    if !disabled.is_empty() {
+        let mut names: Vec<&str> = disabled.iter().map(|k| k.as_str()).collect();
+        names.sort_unstable();
+        log::info!("mex: findings disabled: {}", names.join(", "));
     }
+    app.set_disabled_findings(disabled.clone());
 }
 
 fn parse_replay_speed(value: &str) -> Result<f64, String> {
@@ -268,24 +316,53 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn multicast_rate_limit_flag_parses() {
-        let args = Args::try_parse_from(["mex"]).unwrap();
-        assert!(!args.multicast_rate_limit, "off by default");
-        let args = Args::try_parse_from(["mex", "--multicast-rate-limit"]).unwrap();
-        assert!(args.multicast_rate_limit);
+    fn disabled(argv: &[&str]) -> Vec<anomalies::AnomalyKind> {
+        let mut app = app::App::new().unwrap();
+        apply_finding_flags(&mut app, &Args::try_parse_from(argv).unwrap());
+        anomalies::AnomalyKind::ALL
+            .into_iter()
+            .filter(|&kind| !app.finding_enabled(kind))
+            .collect()
     }
 
     #[test]
-    fn the_multicast_rate_limit_flag_turns_its_findings_on() {
-        let mut app = app::App::new().unwrap();
-        apply_finding_flags(&mut app, &Args::try_parse_from(["mex"]).unwrap());
-        assert!(!app.multicast_rate_findings());
-        apply_finding_flags(
-            &mut app,
-            &Args::try_parse_from(["mex", "--multicast-rate-limit"]).unwrap(),
+    fn every_finding_kind_is_reported_by_default() {
+        assert_eq!(disabled(&["mex"]), []);
+    }
+
+    #[test]
+    fn a_no_kind_flag_turns_that_kind_off() {
+        assert_eq!(
+            disabled(&["mex", "--no-multicast-rate-limit"]),
+            [anomalies::AnomalyKind::MulticastRateLimit]
         );
-        assert!(app.multicast_rate_findings());
+    }
+
+    #[test]
+    fn no_kind_flags_combine() {
+        let mut off = disabled(&["mex", "--no-ttl-low", "--no-known-answer-ignored"]);
+        off.sort();
+        assert_eq!(
+            off,
+            [
+                anomalies::AnomalyKind::KnownAnswerIgnored,
+                anomalies::AnomalyKind::TtlLow
+            ]
+        );
+    }
+
+    #[test]
+    fn every_finding_kind_has_a_no_flag() {
+        for kind in anomalies::AnomalyKind::ALL {
+            let flag = format!("--no-{kind}");
+            assert_eq!(disabled(&["mex", &flag]), [kind], "{flag}");
+        }
+    }
+
+    #[test]
+    fn the_old_opt_in_flag_and_unknown_kinds_are_rejected() {
+        assert!(Args::try_parse_from(["mex", "--multicast-rate-limit"]).is_err());
+        assert!(Args::try_parse_from(["mex", "--no-bogus"]).is_err());
     }
 
     #[test]

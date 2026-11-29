@@ -38,7 +38,6 @@ fn replay_fixture(path: &Path) -> App {
     )
     .unwrap_or_else(|e| panic!("open {}: {e:#}", path.display()));
     let mut app = App::from_capture(replay).unwrap();
-    app.set_multicast_rate_findings(true);
     app.replay_to_end();
     app
 }

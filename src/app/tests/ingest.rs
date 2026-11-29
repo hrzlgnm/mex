@@ -1897,7 +1897,6 @@ fn a_nonzero_rcode_alone_is_not_counted_as_ignored_opcode() {
 /// finding, then `flood` ignored packets built by `ignored`.
 fn repeat_then_flood(flood: usize, ignored: impl Fn() -> browse::Event) -> App {
     let mut app = App::new().unwrap();
-    app.set_multicast_rate_findings(true);
     ingest(&mut app, &ptr_record(4500));
     let srv = srv_record(120);
     let base = Instant::now() - Duration::from_secs(2);
@@ -1983,18 +1982,26 @@ fn the_hex_pane_shows_an_ignored_reply_when_it_is_the_source_s_newest() {
 }
 
 #[test]
-fn multicast_rate_findings_are_opt_in() {
-    // Off by default (`--multicast-rate-limit` turns them on): the same
-    // repeated record raises no finding until enabled.
+fn multicast_rate_findings_are_on_by_default_and_can_be_disabled() {
+    // On by default; `--no-multicast-rate-limit` drops them from every
+    // view, other kinds stay.
     let mut app = repeat_then_flood(0, rcode_3_reply);
-    app.set_multicast_rate_findings(false);
-    assert!(findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
-    app.set_multicast_rate_findings(true);
+    // A TXT below the TTL floor: a `ttl-low` finding that must stay.
+    let mut txt = txt_record("k=v");
+    txt.ttl = 5;
+    ingest(&mut app, &txt);
     assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
-    assert!(
-        !App::new().unwrap().multicast_rate_findings,
-        "off by default"
-    );
+    let others: Vec<_> = app
+        .anomalies()
+        .into_iter()
+        .filter(|a| a.kind != anomalies::AnomalyKind::MulticastRateLimit)
+        .collect();
+    assert!(!others.is_empty(), "the fixture raises other kinds too");
+    app.set_disabled_findings([anomalies::AnomalyKind::MulticastRateLimit].into());
+    assert!(findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    assert_eq!(app.anomalies(), others, "other kinds unchanged");
+    app.set_disabled_findings(Default::default());
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
 }
 
 #[test]
