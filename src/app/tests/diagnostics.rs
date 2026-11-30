@@ -12,14 +12,14 @@ fn diagnostics_hosts_exclude_enumeration_group() {
         .into_iter()
         .find(|(k, _)| k == "hosts")
         .expect("hosts row");
-    assert_eq!(row.1, "0");
+    assert_eq!(row.1, "0 (0 gone)");
     let app = two_group_app();
     let row = app
         .diagnostics_rows()
         .into_iter()
         .find(|(k, _)| k == "hosts")
         .expect("hosts row");
-    assert_eq!(row.1, "2");
+    assert_eq!(row.1, "2 (0 gone)");
 }
 
 #[test]
@@ -246,13 +246,11 @@ fn diagnostics_service_counters() {
     ingest(&mut app, &srv_record(120));
     assert_eq!(app.diagnostics.services_seen_total, 1);
     assert_eq!(app.diagnostics.services_expired_total, 0);
-    // Goodbye + grace expiry removes the service.
+    // A goodbye makes the service gone (#531): kept, and counted once.
     ingest(&mut app, &ptr_record(0));
-    for svc in &mut app.services {
-        svc.last_seen = Instant::now() - Duration::from_secs(300);
-    }
     app.evict_expired();
-    assert!(app.services.is_empty());
+    assert_eq!(app.services.len(), 1);
+    assert!(!app.services[0].is_active);
     assert_eq!(app.diagnostics.services_expired_total, 1);
 }
 

@@ -238,6 +238,13 @@ impl AddressDenials {
         self.denials
             .retain(|d| d.is_live() && owners.contains(&d.service));
     }
+
+    /// Drop every denial of `service` (#531): it went gone, so a later
+    /// return starts without its previous life's denials, whether or not
+    /// an eviction pass runs in between.
+    pub(super) fn forget(&mut self, service: &str) {
+        self.denials.retain(|d| d.service != service);
+    }
 }
 
 impl App {
@@ -245,7 +252,7 @@ impl App {
     /// is taken off any service: the rows stay in the host store and
     /// the view filter applies the denial from now on.
     pub(super) fn ingest_address_denials(&mut self, ev: &browse::Event) {
-        let instances = self.live_service_keys();
+        let instances = self.kept_service_keys();
         let update = self.address_denials.ingest(ev, instances);
         if update.changed {
             self.touch();

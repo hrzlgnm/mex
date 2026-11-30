@@ -923,18 +923,18 @@ fn repeated_unmatched_addresses_do_not_accumulate() {
 }
 
 #[test]
-fn expired_unmatched_addresses_are_evicted() {
+fn expired_unmatched_addresses_stay_as_last_known() {
     let mut app = App::new().unwrap();
     let mut rec = raw_record("lonely.local.", rtype::A, "A", "192.168.1.9", 1);
     rec.received_at = Instant::now() - Duration::from_secs(122);
     ingest(&mut app, &rec);
     assert_eq!(app.records.host_rows("lonely.local").len(), 1);
 
-    // Stale rows stay readable for the entry grace, then the host
-    // entry goes (`ttl` + 120, like the enumeration prune).
+    // Nothing seen is deleted (#531): the expired row stays as the
+    // host's last-known address.
     app.evict_expired();
 
-    assert!(app.records.host_rows("lonely.local").is_empty());
+    assert_eq!(app.records.host_rows("lonely.local").len(), 1);
 }
 
 #[test]
@@ -1076,15 +1076,12 @@ fn expire_answers(app: &mut App, rtype: u16) {
 #[test]
 fn a_service_whose_ptr_expires_turns_inactive_even_with_a_live_srv() {
     let mut app = test_service_app();
-    assert_eq!(
-        diagnostics_value(&app, "services"),
-        "1 (1 active, 0 inactive)"
-    );
+    assert_eq!(diagnostics_value(&app, "services"), "1 (1 live, 0 gone)");
     expire_answers(&mut app, rtype::PTR);
     app.evict_expired();
     assert_eq!(
         diagnostics_value(&app, "services"),
-        "1 (0 active, 1 inactive)",
+        "1 (0 live, 1 gone)",
         "withdrawn although the SRV is still answered"
     );
 }
@@ -1093,16 +1090,10 @@ fn a_service_whose_ptr_expires_turns_inactive_even_with_a_live_srv() {
 fn a_service_seen_only_by_its_srv_turns_inactive_when_it_expires() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &srv_record(120));
-    assert_eq!(
-        diagnostics_value(&app, "services"),
-        "1 (1 active, 0 inactive)"
-    );
+    assert_eq!(diagnostics_value(&app, "services"), "1 (1 live, 0 gone)");
     expire_answers(&mut app, rtype::SRV);
     app.evict_expired();
-    assert_eq!(
-        diagnostics_value(&app, "services"),
-        "1 (0 active, 1 inactive)"
-    );
+    assert_eq!(diagnostics_value(&app, "services"), "1 (0 live, 1 gone)");
 }
 
 #[test]
@@ -1268,16 +1259,17 @@ fn srv_without_target_claims_no_pending_addresses() {
 }
 
 #[test]
-fn enumeration_rows_long_past_ttl_expire_with_their_entry() {
+fn enumeration_rows_long_past_ttl_stay_as_expired() {
     // The enumeration row's PTRs live in the cache's store under the
-    // enumeration name (#462): a row long past its TTL goes with its
-    // whole entry (`ttl` + 120, like every other kind), not per-row.
+    // enumeration name (#462): a row long past its TTL stays, expired,
+    // like every other kind (#531).
     let mut app = App::new().unwrap();
     let stale = enum_row("_http._tcp.local.", 10, "192.168.1.2:5353", 200);
     app.records.ptrs_of_type_mut(ENUM_SERVICE).push(stale);
     app.evict_expired();
-    assert!(app.records.ptrs_of_type(ENUM_SERVICE).is_empty());
-    assert!(app.enum_ordered_answers(&app.enum_entries[0]).is_empty());
+    let rows = app.records.ptrs_of_type(ENUM_SERVICE);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(record_liveness(rows[0]), RecordLiveness::Expired);
 }
 
 #[test]
@@ -1443,7 +1435,7 @@ fn late_ptr_lands_on_confirmed_service_without_unresolved_copy() {
     assert_eq!(app.services.len(), 1);
     assert!(app.unresolved_instances.is_empty());
     assert_eq!(live_ptr_rows(&app).len(), 1);
-    assert_eq!(unresolved_instance_count(&app), "0");
+    assert_eq!(unresolved_instance_count(&app), "0 (0 gone)");
 }
 
 #[test]
@@ -1526,7 +1518,7 @@ fn ptr_before_srv_still_parks_unresolved_until_promotion() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     assert_eq!(app.unresolved_instances.len(), 1);
-    assert_eq!(unresolved_instance_count(&app), "1");
+    assert_eq!(unresolved_instance_count(&app), "1 (0 gone)");
     ingest(&mut app, &srv_record(120));
     assert!(app.unresolved_instances.is_empty());
     assert_eq!(live_ptr_rows(&app).len(), 1);

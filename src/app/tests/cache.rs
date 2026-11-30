@@ -81,73 +81,23 @@ fn goodbye_replaces_the_announcement() {
 }
 
 #[test]
-fn expired_rows_stay_until_their_entry_lapses() {
+fn lapsed_and_goodbye_rows_stay_for_the_session() {
+    // #531: nothing seen is deleted. A row past its TTL, long past the old
+    // 120 s entry grace, stays as its owner's last-known observation, and
+    // so does a goodbye.
     let mut cache = RecordCache::default();
-    let stale = backdated(
-        raw_record("gone.local.", rtype::A, "A", "192.168.1.9", 10),
-        50,
-    );
-    cache.insert(&stale);
-    cache.expire();
-    assert_eq!(
-        cache.host_rows("gone.local").len(),
-        1,
-        "expired but inside ttl + 120: still readable"
-    );
-
-    let ancient = backdated(
-        raw_record("older.local.", rtype::A, "A", "192.168.1.9", 10),
-        200,
-    );
-    cache.insert(&ancient);
-    cache.expire();
-    assert!(
-        cache.host_rows("older.local").is_empty(),
-        "the whole entry goes once its last row is past the grace"
-    );
-
-    // A live sibling row keeps the entry, stale rows and all.
-    cache.insert(&raw_record(
-        "mixed.local.",
-        rtype::A,
-        "A",
-        "192.168.1.9",
-        10,
-    ));
     cache.insert(&backdated(
-        raw_record("mixed.local.", rtype::AAAA, "AAAA", "fe80::9", 10),
-        200,
+        raw_record("older.local.", rtype::A, "A", "192.168.1.9", 10),
+        400,
     ));
-    cache.expire();
-    let rows = cache.host_rows("mixed.local");
-    assert_eq!(
-        rows.len(),
-        2,
-        "the entry stays; the stale row stays with it"
-    );
-}
-
-#[test]
-fn a_goodbye_entry_lives_out_its_grace() {
-    let mut cache = RecordCache::default();
-    cache.insert(&ptr_for(
-        "_http._tcp.local.",
-        "Test._http._tcp.local.",
-        4500,
-    ));
-    cache.insert(&ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 0));
-    cache.expire();
-    assert_eq!(
-        cache.ptrs_of_type("_http._tcp.local").len(),
-        1,
-        "the goodbye row renders for 120 s, as services do today"
-    );
+    assert_eq!(cache.host_rows("older.local").len(), 1);
     cache.insert(&backdated(
         ptr_for("_gone._tcp.local.", "Test._gone._tcp.local.", 0),
-        200,
+        400,
     ));
-    cache.expire();
-    assert!(cache.ptrs_of_type("_gone._tcp.local").is_empty());
+    let rows = cache.ptrs_of_type("_gone._tcp.local");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(record_liveness(rows[0]), RecordLiveness::Goodbye);
 }
 
 #[test]
@@ -247,7 +197,6 @@ fn out_of_scope_types_never_enter_and_reverse_ptrs_are_no_service_type() {
         120,
     ));
     cache.insert(&ptr_for("9.1.168.192.in-addr.arpa.", "test.local.", 120));
-    cache.expire();
     assert!(cache.host_rows("test.local").is_empty());
     assert!(cache.ptrs_of_type("9.1.168.192.in-addr.arpa").is_empty());
 }

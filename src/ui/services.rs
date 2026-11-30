@@ -30,7 +30,10 @@ pub(super) fn draw_service_list(
     app.layout()
         .list_viewport
         .set(area.height.saturating_sub(2) as usize);
-    let items = app.display_items();
+    // Gone hosts (#531) once per frame: for the sort, the headers and
+    // the title alike.
+    let gone_hosts = app.gone_hosts();
+    let items = app.display_items_with(&gone_hosts);
     let anomaly_counts = App::anomaly_counts_in(found);
 
     // An Instance is last in its group if the next row is not another
@@ -80,11 +83,17 @@ pub(super) fn draw_service_list(
                     } else {
                         label.as_str()
                     };
-                    let mut spans = vec![
-                        Span::styled(format!("{glyph} "), base),
+                    let mut spans = vec![Span::styled(format!("{glyph} "), base)];
+                    // A gone host (#531) stays listed, after the live ones,
+                    // marked up front like a gone service row, so a narrow
+                    // pane that clips the row's end still shows it.
+                    if gone_hosts.contains(label) {
+                        spans.push(Span::styled("○ ", Style::default().fg(Color::DarkGray)));
+                    }
+                    spans.extend([
                         Span::styled(display, base.add_modifier(Modifier::ITALIC)),
                         Span::styled(format!(" ({count}){addr_suffix}"), base),
-                    ];
+                    ]);
                     if label != crate::app::ENUM_HOST {
                         spans.extend(badge_spans(anomaly_counts.get(owner)));
                     }
@@ -136,7 +145,7 @@ pub(super) fn draw_service_list(
     // Always show the selected row's host in the border title:
     // instance rows carry no host themselves, so the host would otherwise
     // be invisible once its group header scrolls out of view.
-    let title = match app.display_items().get(app.view_state().selected_display) {
+    let title = match items.get(app.view_state().selected_display) {
         Some(DisplayItem::Enum { .. }) => {
             format!(" Hosts: {} ", app.host_display_name(crate::app::ENUM_HOST))
         }

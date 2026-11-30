@@ -64,6 +64,12 @@ fn record_view_key(rec: &browse::RawRecord) -> (String, u16, String, std::net::S
 
 impl App {
     pub fn display_items(&self) -> Vec<DisplayItem> {
+        self.display_items_with(&self.gone_hosts())
+    }
+
+    /// `display_items` with the gone hosts (#531) already known, so a
+    /// frame that also marks the headers finds them once.
+    pub fn display_items_with(&self, gone: &HashSet<String>) -> Vec<DisplayItem> {
         struct G {
             label: String,
             indices: Vec<usize>,
@@ -93,17 +99,17 @@ impl App {
                 items.push(DisplayItem::Enum { index: idx });
             }
         }
-        groups.sort_by(|a, b| {
-            // Unknown hosts (empty key) sort last.
-            match (a.label.is_empty(), b.label.is_empty()) {
-                (true, false) => std::cmp::Ordering::Greater,
-                (false, true) => std::cmp::Ordering::Less,
-                _ => a.label.cmp(&b.label),
-            }
-        });
+        // Unknown hosts (empty key) sort last; gone hosts (#531) after
+        // the live ones, so the live network stays on top.
+        groups
+            .sort_by_cached_key(|g| (g.label.is_empty(), gone.contains(&g.label), g.label.clone()));
         for g in &groups {
             let mut sorted = g.indices.clone();
-            sorted.sort_by(|&a, &b| self.services[a].instance.cmp(&self.services[b].instance));
+            // Gone services after the live ones of their host (#531).
+            sorted.sort_by(|&a, &b| {
+                let (a, b) = (&self.services[a], &self.services[b]);
+                (!a.is_active, &a.instance).cmp(&(!b.is_active, &b.instance))
+            });
             items.push(DisplayItem::Host {
                 label: g.label.clone(),
             });
@@ -621,6 +627,110 @@ impl App {
         v6.sort();
         v4.extend(v6);
         v4
+    }
+
+    /// When the host `key` went gone (#531): no live SRV names it, none of
+    /// its own rows (addresses, host-owned records) is live, and every
+    /// service in its group is gone. The latest of those lapses; `None`
+    /// while the host is live, or when nothing about it was ever seen.
+    pub(super) fn host_gone_since(&self, key: &str) -> Option<Instant> {
+        let mut since: Option<Instant> = None;
+        let mut fold = |t: Instant| since = Some(since.map_or(t, |s: Instant| s.max(t)));
+        for s in &self.services {
+            let names_it = self
+                .service_live_host_names(s)
+                .iter()
+                .any(|h| Self::host_key(h) == key);
+            if names_it {
+                return None;
+            }
+            if Self::host_key(&s.hostname) == key {
+                fold(s.gone_since?);
+            }
+            // None of its SRVs naming the host is live (checked above):
+            // the last of them to lapse counts too, so a host named by an
+            // SRV that outlived the service's PTR goes when that SRV does.
+            for r in self
+                .records
+                .instance_rows(&service_key(&s.instance, &s.service_type))
+            {
+                if r.rtype == rtype::SRV
+                    && srv_target(&r.rdata).is_some_and(|t| Self::host_key(t) == key)
+                {
+                    fold(r.received_at + Duration::from_secs(u64::from(r.ttl)));
+                }
+            }
+        }
+        let rows = self.records.host_rows(key);
+        if rows
+            .iter()
+            .any(|r| record_liveness(r) == RecordLiveness::Live)
+        {
+            return None;
+        }
+        // The latest lapse: the services' and the host's own rows'.
+        since.into_iter().chain(cache::gone_since(rows)).max()
+    }
+
+    /// The host keys the Hosts pane groups services under, unknown left out.
+    pub(super) fn host_keys(&self) -> BTreeSet<String> {
+        self.services
+            .iter()
+            .map(|s| Self::host_key(&s.hostname))
+            .filter(|h| !h.is_empty())
+            .collect()
+    }
+
+    /// How many services, hosts and unresolved instances are gone (#531).
+    pub(super) fn gone_counts(&self) -> (usize, usize, usize) {
+        let services = self.services.iter().filter(|s| !s.is_active).count();
+        let hosts = self.gone_hosts().len();
+        let unresolved = self
+            .unresolved_instances
+            .iter()
+            .filter(|p| {
+                self.records
+                    .instance_gone_since(&p.instance, &p.service_type)
+                    .is_some()
+            })
+            .count();
+        (services, hosts, unresolved)
+    }
+
+    /// The Hosts pane's gone hosts (#531), found in one pass over the
+    /// services (the same rule as `host_gone_since`), so the pane's sort
+    /// and headers cost O(services) a frame rather than per host.
+    pub fn gone_hosts(&self) -> HashSet<String> {
+        let mut named_live: HashSet<String> = HashSet::new();
+        let mut has_live_service: HashSet<String> = HashSet::new();
+        for s in &self.services {
+            named_live.extend(
+                self.service_live_host_names(s)
+                    .iter()
+                    .map(|h| Self::host_key(h)),
+            );
+            if s.is_active {
+                has_live_service.insert(Self::host_key(&s.hostname));
+            }
+        }
+        self.host_keys()
+            .into_iter()
+            .filter(|h| !named_live.contains(h) && !has_live_service.contains(h))
+            .filter(|h| {
+                !self
+                    .records
+                    .host_rows(h)
+                    .iter()
+                    .any(|r| record_liveness(r) == RecordLiveness::Live)
+            })
+            .collect()
+    }
+
+    /// Whether the host `key` is gone (#531), as the Hosts pane reads it
+    /// (`App::gone_hosts`). Tests only: the pane computes the set once.
+    #[cfg(test)]
+    pub(super) fn host_is_gone(&self, key: &str) -> bool {
+        self.gone_hosts().contains(key)
     }
 
     pub fn host_service_count(&self, key: &str) -> usize {

@@ -107,8 +107,33 @@ impl App {
         }
     }
 
-    /// Lowercased keys of every live service and unresolved instance.
-    pub(super) fn live_service_keys(&self) -> HashSet<String> {
+    /// Lowercased keys of the services and unresolved instances that are
+    /// live (#531): the owners a denial may outlast eviction with. A gone
+    /// service loses its denials when it goes, so a returning one never
+    /// inherits a stale one; its fresh NSECs file them again.
+    pub(super) fn live_owner_keys(&self) -> HashSet<String> {
+        self.services
+            .iter()
+            .filter(|s| s.is_active)
+            .map(|s| service_key(&s.instance, &s.service_type))
+            .chain(
+                self.unresolved_instances
+                    .iter()
+                    .filter(|p| {
+                        self.records
+                            .instance_gone_since(&p.instance, &p.service_type)
+                            .is_none()
+                    })
+                    .map(|p| service_key(&p.instance, &p.service_type)),
+            )
+            .collect()
+    }
+
+    /// Lowercased keys of every kept service and unresolved instance,
+    /// live or gone. Denials are filed against these, so a gone service
+    /// that returns in the same packet keeps its fresh NSEC; one that
+    /// stays gone drops it at the next eviction (`live_owner_keys`).
+    pub(super) fn kept_service_keys(&self) -> HashSet<String> {
         self.services
             .iter()
             .map(|s| service_key(&s.instance, &s.service_type))
@@ -254,7 +279,7 @@ impl App {
             // the service, the normal passive-mode order) land on the live
             // service directly; otherwise they wait in pending for the SRV
             // merge. Touching pending when the service exists strands a
-            // duplicate entry that only expires via the grace timeout.
+            // duplicate entry, kept for the session (#531).
             if let Some(idx) = self.services.iter().position(|s| {
                 s.instance.eq_ignore_ascii_case(instance)
                     && s.service_type.eq_ignore_ascii_case(&svc_type)
@@ -565,8 +590,8 @@ impl App {
                 .cloned()
                 .collect();
             for rec in &rows {
-                // A row past its TTL but still in the grace window stays
-                // in the cache; replaying it as a live announcement would
+                // A row past its TTL stays in the cache (#531); replaying
+                // it as a live announcement would
                 // wrongly reactivate a withdrawn service.
                 if record_liveness(rec) == RecordLiveness::Live {
                     self.note_filed_record(svc_idx, rec);
@@ -788,6 +813,7 @@ impl App {
             questions_dropped: 0,
             last_seen: now,
             is_active: true,
+            gone_since: None,
             last_event: None,
         });
         self.diagnostics.services_seen_total += 1;
@@ -803,7 +829,7 @@ impl App {
     /// passes through with its packet noted and nothing reactivated.
     fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
         // Host addresses are not signs of service life: filing one on an
-        // already-withdrawn service must not extend its grace deadline.
+        // already-withdrawn service must not move its `last_seen`.
         // Only live PTRs reactivate, so an address never clears `withdrawn`.
         let withdrawn = !self.services[svc_idx].is_active;
         let prev_seen = self.services[svc_idx].last_seen;
@@ -815,7 +841,28 @@ impl App {
             // network and answers, but it no longer browses the service.
             // TTL 0 goodbyes pass through without reactivating; mark_goodbye
             // runs first anyway.
-            self.services[svc_idx].is_active = true;
+            self.services[svc_idx].revive();
+        } else if withdrawn && rec.ttl > 0 {
+            // A service never enumerated (no PTR rows at all) went gone by
+            // its own rows (`expire_stale_services`), so a live row of its
+            // own brings it back (#531). One that holds a PTR, a goodbye
+            // included, still needs a live PTR.
+            let svc = &self.services[svc_idx];
+            let own =
+                rec.name
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(&crate::browse::instance_name(
+                        &svc.instance,
+                        &svc.service_type,
+                    ));
+            if own
+                && self
+                    .records
+                    .instance_ptrs(&svc.instance, &svc.service_type)
+                    .is_empty()
+            {
+                self.services[svc_idx].revive();
+            }
         }
         // Fresh answer resets the RFC 6762 §5.2 cache maintenance schedule, but only
         // if no row for this key is still inside its 80%-TTL window:
@@ -854,7 +901,7 @@ impl App {
         // Host-owned records (addresses, and e.g. HINFO for the host
         // name) say the host is alive, not the service. They never
         // reactivate, so a withdrawn service is still withdrawn here:
-        // keep its original grace deadline.
+        // keep its original `last_seen`.
         let host_owned = {
             let host = self.services[svc_idx].hostname.trim_end_matches('.');
             !host.is_empty() && rec.name.trim_end_matches('.').eq_ignore_ascii_case(host)
@@ -882,42 +929,22 @@ impl App {
         }) else {
             return;
         };
-        // Another live copy of the withdrawn record (another source, or
-        // the same source on another interface, #264) keeps the service up:
-        // only this copy's row goes `bye`. The goodbye already replaced
-        // its own observation in the cache, so every kind reads its
-        // rows there (#461, #462).
-        let still_announced = if rec.rtype == rtype::PTR {
-            self.records
-                .instance_ptrs(
+        // The goodbye already replaced its own observation in the cache,
+        // so the service goes gone only by the usual rule (#531): no live
+        // PTR left (another source's, or the same source's on another
+        // interface, #264, keeps it up), or for a service never
+        // enumerated no live row of its own. A goodbye for one TXT or SRV
+        // of several (a TXT update says goodbye to the old one) leaves a
+        // service with a live PTR live.
+        if let Some(at) = Self::service_gone_since(&self.records, &self.services[idx]) {
+            if self.services[idx].go(at) {
+                self.diagnostics.services_expired_total += 1;
+                let key = service_key(
                     &self.services[idx].instance,
                     &self.services[idx].service_type,
-                )
-                .into_iter()
-                .any(|r| {
-                    r.rtype == rec.rtype
-                        && r.name.eq_ignore_ascii_case(&rec.name)
-                        && r.rdata.eq_ignore_ascii_case(&rec.rdata)
-                        && !(r.source == rec.source && r.ifindex == rec.ifindex)
-                        && record_liveness(r) == RecordLiveness::Live
-                })
-        } else {
-            let key = service_key(
-                &self.services[idx].instance,
-                &self.services[idx].service_type,
-            );
-            // Any other live row of the same name+type keeps the service
-            // up: a different SRV target from the same responder is still
-            // an active announcement. The withdrawn observation itself is
-            // already a goodbye in the cache, so it cannot match Live.
-            self.records.instance_rows(&key).into_iter().any(|r| {
-                r.rtype == rec.rtype
-                    && r.name.eq_ignore_ascii_case(&rec.name)
-                    && record_liveness(r) == RecordLiveness::Live
-            })
-        };
-        if !still_announced {
-            self.services[idx].is_active = false;
+                );
+                self.address_denials.forget(&key);
+            }
         }
     }
 }

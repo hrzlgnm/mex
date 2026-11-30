@@ -20,11 +20,6 @@
 use super::*;
 use crate::browse::rtype;
 
-/// How long an entry keeps its rows after they lapse: stale (expired)
-/// rows stay readable until their whole owner entry goes, like the
-/// service grace and the enumeration prune (`ttl + 120`) today.
-const ENTRY_GRACE: Duration = Duration::from_secs(120);
-
 /// One store of the [`RecordCache`], named for readers that list the
 /// cache as filed (the state dump, #473).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,35 +238,21 @@ impl RecordCache {
         instances
     }
 
-    /// Whether a row of the instance `(instance, service_type)` still
-    /// keeps its place (`keeps_entry`): one of its PTR or subtype PTR rows,
-    /// or one of its own rows (a TXT or NSEC ahead of its SRV). Checked
-    /// per row, since a type's PTR entry outlives the instances it lists
-    /// while other instances' PTRs keep it.
-    pub(super) fn holds_instance(&self, instance: &str, service_type: &str) -> bool {
-        self.instance_ptrs(instance, service_type)
-            .into_iter()
-            .chain(self.instance_rows(&service_key(instance, service_type)))
-            .any(keeps_entry)
-    }
-
-    /// Evict whole entries only: an owner goes once its last row is
-    /// `ttl` + [`ENTRY_GRACE`] old. Stale (expired) rows stay readable
-    /// until then; a live row keeps its owner indefinitely. Returns
-    /// whether anything was evicted.
-    pub(super) fn expire(&mut self) -> bool {
-        let mut changed = false;
-        for store in [
-            &mut self.ptr,
-            &mut self.subtypes,
-            &mut self.instances,
-            &mut self.hosts,
-        ] {
-            let before = store.len();
-            store.retain(|_, rows| rows.iter().any(keeps_entry));
-            changed |= store.len() != before;
-        }
-        changed
+    /// When the instance `(instance, service_type)` went gone (#531): the
+    /// latest lapse of its rows, its PTR and subtype PTR rows and its own
+    /// (a TXT or NSEC ahead of its SRV), once none of them is live; `None`
+    /// while one is, or when it has no rows. Checked per row, since a
+    /// type's PTR entry also holds other instances' PTRs.
+    pub(super) fn instance_gone_since(
+        &self,
+        instance: &str,
+        service_type: &str,
+    ) -> Option<Instant> {
+        gone_since(
+            self.instance_ptrs(instance, service_type)
+                .into_iter()
+                .chain(self.instance_rows(&service_key(instance, service_type))),
+        )
     }
 
     /// Direct row access for tests setting up state the ingest path
@@ -424,11 +405,21 @@ fn ptr_names_instance(rec: &browse::RawRecord, instance: &str, service_type: &st
     inst.eq_ignore_ascii_case(instance) && ty.eq_ignore_ascii_case(service_type)
 }
 
-/// Whether one row still keeps its owner entry: a live row does, and a
-/// lapsed one (expired or goodbye) does for [`ENTRY_GRACE`] past its
-/// lapse — the `ttl + 120` the enumeration prune uses today.
-fn keeps_entry(rec: &browse::RawRecord) -> bool {
-    rec.received_at.elapsed() <= Duration::from_secs(u64::from(rec.ttl)) + ENTRY_GRACE
+/// When a set of rows went gone (#531): the latest lapse among them
+/// (`received_at` plus TTL; a goodbye's is its arrival), once none is
+/// live. `None` while one is live, or for no rows at all.
+pub(super) fn gone_since<'a>(
+    rows: impl IntoIterator<Item = &'a browse::RawRecord>,
+) -> Option<Instant> {
+    let mut latest: Option<Instant> = None;
+    for r in rows {
+        if record_liveness(r) == RecordLiveness::Live {
+            return None;
+        }
+        let lapse = r.received_at + Duration::from_secs(u64::from(r.ttl));
+        latest = Some(latest.map_or(lapse, |l| l.max(lapse)));
+    }
+    latest
 }
 
 /// Whether a record's owner names a service instance

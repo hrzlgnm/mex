@@ -121,6 +121,7 @@ fn groups_by_hostname_with_unknown_last() {
         questions_dropped: 0,
         last_seen: Instant::now(),
         is_active: true,
+        gone_since: None,
         last_event: None,
     });
     app.evict_expired();
@@ -508,6 +509,7 @@ fn bare_service(instance: &str, hostname: &str, port: u16) -> ServiceEntry {
         questions_dropped: 0,
         last_seen: Instant::now(),
         is_active: true,
+        gone_since: None,
         last_event: None,
     }
 }
@@ -612,7 +614,7 @@ fn a_host_named_like_the_enumeration_group_is_its_own_group() {
     assert_eq!(app.group_labels().len(), 2, "enumeration and the host");
     assert_eq!(app.host_service_count(&key), 1, "the host's own service");
     assert_eq!(app.host_display_name(&key), "(enumeration)");
-    assert_eq!(diagnostics_value(&app, "hosts"), "1");
+    assert_eq!(diagnostics_value(&app, "hosts"), "1 (0 gone)");
 
     // Folding the host leaves the enumeration rows listed, and back.
     app.collapsed_hosts.insert(key.clone());

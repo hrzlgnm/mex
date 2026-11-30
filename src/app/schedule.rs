@@ -659,7 +659,9 @@ impl App {
                 .or_default()
                 .push((row, rec.ttl, due));
         };
-        for svc in &self.services {
+        // A gone service is not maintained (#531), even with a live SRV
+        // left after its PTR said goodbye: gone entries ask nothing.
+        for svc in self.services.iter().filter(|s| s.is_active) {
             // The service's PTR and subtype PTR rows are the cache's
             // per-type store's (#462); its SRV, TXT and instance NSEC
             // rows the per-instance store's (#461): the same rows the
@@ -693,8 +695,9 @@ impl App {
         // Host-owned rows are held once per host (#460): the scan asks
         // each address once, however many services live on its host,
         // for every host a live SRV still names (#453) — one that
-        // outlived its SRV is nobody's interest.
-        for host in self.live_host_union() {
+        // outlived its SRV is nobody's interest, and so is one only a
+        // gone service names (#531).
+        for host in self.maintained_hosts() {
             for rec in self.records.host_rows(&host) {
                 scan(rec);
             }
@@ -862,6 +865,12 @@ impl App {
         // scoped like the scheduler: a denial for an old SRV target
         // never blocks the new one.
         if let Some(DetailTarget::Service(svc)) = self.display_detail() {
+            // A gone service asks nothing of its own (#531): no SRV, TXT
+            // or address query, even by hand. Its type's PTR is still
+            // browsed continuously, so that one may be sent.
+            if !svc.is_active && rtype != rtype::PTR {
+                return Err(format!("{name} {rtype_str} belongs to a gone service"));
+            }
             let key = service_key(&svc.instance, &svc.service_type);
             if self
                 .address_denials
@@ -1054,6 +1063,21 @@ impl App {
             })
     }
 
+    /// The hosts cache maintenance walks (#460, #453): every host a live
+    /// SRV of a live service names, once. One only a gone service names
+    /// is nobody's interest (#531).
+    pub(super) fn maintained_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = Vec::new();
+        for svc in self.services.iter().filter(|s| s.is_active) {
+            for host in self.service_live_hosts(svc) {
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+        }
+        hosts
+    }
+
     /// Earliest point at which the maintenance scan will trigger for an
     /// interest: 80% of TTL past each live row's receipt, minimum
     /// across rows. Matches the scan's coverage exactly (services,
@@ -1094,6 +1118,7 @@ impl App {
         let earliest = self
             .services
             .iter()
+            .filter(|s| s.is_active)
             .flat_map(|s| {
                 // The service's PTR rows are the cache's per-type
                 // store's (#462), alongside its instance's rows (#461).
@@ -1117,11 +1142,18 @@ impl App {
             )
             .filter_map(deadline)
             .min();
-        // The hosts' own rows, as the scan walks them: once per host,
-        // only where some service shows the family (#460).
+        // The hosts' own rows, as the scan walks them: once per host it
+        // maintains (live services' live hosts, #531), only where some
+        // service shows the family (#460).
+        let maintained: HashSet<String> = self
+            .maintained_hosts()
+            .iter()
+            .map(|h| anomalies::host_id(h))
+            .collect();
         let host_earliest = self
             .records
             .host_records()
+            .filter(|rec| maintained.contains(&anomalies::host_id(&rec.name)))
             .filter(|rec| self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype))
             .filter_map(deadline)
             .min();
@@ -1294,12 +1326,25 @@ impl App {
         }
         for p in &self.unresolved_instances {
             want(p.service_type.clone(), rtype::PTR);
+            // A gone unresolved instance asks nothing of its own (#531).
+            if self
+                .records
+                .instance_gone_since(&p.instance, &p.service_type)
+                .is_some()
+            {
+                continue;
+            }
             let full = crate::browse::instance_name(&p.instance, &p.service_type);
             want(full.clone(), rtype::SRV);
             want(full, rtype::TXT);
         }
         for svc in &self.services {
             want(svc.service_type.clone(), rtype::PTR);
+            // A gone service asks nothing of its own (#531): browsing its
+            // type above is how a returning device is heard.
+            if !svc.is_active {
+                continue;
+            }
             let full = crate::browse::instance_name(&svc.instance, &svc.service_type);
             want(full.clone(), rtype::SRV);
             want(full, rtype::TXT);

@@ -166,15 +166,14 @@ impl App {
 
         // Discovery.
         section(&mut rows, "Discovery");
-        let active = self.services.iter().filter(|s| s.is_active).count();
+        let (services_gone, hosts_gone, unresolved_gone) = self.gone_counts();
         kv(
             &mut rows,
             "services",
             format!(
-                "{} ({} active, {} inactive)",
+                "{} ({} live, {services_gone} gone)",
                 self.services.len(),
-                active,
-                self.services.len().saturating_sub(active)
+                self.services.len().saturating_sub(services_gone),
             ),
         );
         kv(
@@ -205,11 +204,13 @@ impl App {
             &mut rows,
             "hosts",
             // The `(enumeration)` group is navigation, not a host.
-            self.group_labels()
-                .iter()
-                .filter(|l| *l != ENUM_HOST)
-                .count()
-                .to_string(),
+            format!(
+                "{} ({hosts_gone} gone)",
+                self.group_labels()
+                    .iter()
+                    .filter(|l| *l != ENUM_HOST)
+                    .count()
+            ),
         );
         kv(
             &mut rows,
@@ -249,7 +250,10 @@ impl App {
         kv(
             &mut rows,
             "unresolved inst",
-            self.unresolved_instances.len().to_string(),
+            format!(
+                "{} ({unresolved_gone} gone)",
+                self.unresolved_instances.len()
+            ),
         );
         let (live, expired, goodbye) = self.current_record_liveness();
         kv(

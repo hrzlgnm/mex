@@ -67,6 +67,11 @@ pub struct DumpService {
     /// Live TXT pairs, derived from the TXT records below.
     pub txt_records: Vec<String>,
     pub is_active: bool,
+    /// `live` or `gone` (#531): a gone service is kept for the session.
+    pub state: String,
+    /// How long a gone service has been gone (#531).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_for_secs: Option<u64>,
     pub last_seen_age_secs: u64,
     pub answers: Vec<DumpAnswer>,
     pub questions: Vec<DumpQuestion>,
@@ -99,6 +104,13 @@ pub struct DumpDenial {
 #[derive(serde::Serialize)]
 pub struct RawGroup {
     pub name: String,
+    /// `live` or `gone` (#531), for an unresolved instance; absent on an
+    /// enumeration group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// How long a gone unresolved instance has been gone (#531).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_for_secs: Option<u64>,
     pub answers: Vec<DumpAnswer>,
     pub questions: Vec<DumpQuestion>,
     pub questions_truncated: bool,
@@ -246,6 +258,12 @@ pub struct DumpRecords {
 #[derive(serde::Serialize)]
 pub struct DumpOwner {
     pub owner: String,
+    /// `live` or `gone` (#531), for a host; absent in the other stores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// How long a gone host has been gone (#531).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_for_secs: Option<u64>,
     pub answers: Vec<DumpAnswer>,
 }
 

@@ -433,9 +433,10 @@ impl InterestQueryState {
     }
 }
 
-/// How long provenance survives without a live schedule: matches the
-/// service expiry grace so a recently expired interest still reports
-/// its terminal state in dumps.
+/// How long provenance survives for an interest nothing kept owns, so a
+/// recently ended one still reports its terminal state in dumps. The
+/// interests of kept services and hosts, gone ones included (#531),
+/// keep theirs for the session.
 const INTEREST_GRACE: Duration = Duration::from_secs(120);
 
 /// Continuous query state per (name, type), RFC 6762 §5.2: first query
@@ -662,11 +663,11 @@ const IGNORED_PACKETS: usize = 200;
 const QUESTION_CAP: usize = 100;
 
 /// How long an out-of-scope question sighting lives after its last ask.
-/// Questions carry no TTL; this matches the interest grace window. An
+/// Questions carry no TTL, so this is a fixed lifetime of its own. An
 /// unowned in-scope question (#429) lives as long as a Questions row
 /// (`QUESTION_WINDOW`) instead, so a storm keeps its rate finding
 /// whether or not a service owns the name.
-const QUESTION_SIGHTING_LIFETIME: Duration = INTEREST_GRACE;
+const QUESTION_SIGHTING_LIFETIME: Duration = Duration::from_secs(120);
 
 /// Where an out-of-scope sighting came from: it decides lifetime,
 /// goodbye handling and which analyzer checks run.
@@ -1000,12 +1001,31 @@ pub struct ServiceEntry {
     pub questions_dropped: u64,
     pub last_seen: Instant,
     pub is_active: bool,
+    /// When the service went gone (#531): its PTRs lapsed or said goodbye.
+    /// `None` while it is live. A gone service is kept for the session.
+    pub gone_since: Option<Instant>,
     /// Most recent packet that touched this service; the right panes fall
     /// back to it once the shared event buffer has moved on.
     pub last_event: Option<browse::Event>,
 }
 
 impl ServiceEntry {
+    /// Mark the service gone at `now` (#531); `true` when it was live.
+    pub(super) fn go(&mut self, now: Instant) -> bool {
+        let was_live = self.is_active;
+        self.is_active = false;
+        if was_live {
+            self.gone_since = Some(now);
+        }
+        was_live
+    }
+
+    /// Bring a gone service back to life in place (#531).
+    pub(super) fn revive(&mut self) {
+        self.is_active = true;
+        self.gone_since = None;
+    }
+
     /// Questions sorted by type, then newest first — mirroring how answers
     /// sort by type. Reverse age keeps the freshest query for each type on
     /// top while the cursor identity (name/type/source) stays stable.
@@ -1467,10 +1487,35 @@ impl App {
     /// packets arrived (the TUI then redraws).
     fn tick(&mut self) -> bool {
         let packets_before = self.packet_count;
+        // The selected row by identity: a service going gone or coming
+        // back reorders the Hosts pane (#531), and a new host or service
+        // shifts it, so the cursor follows its item, not its old row.
+        // Services are never removed, so their index is a stable identity.
+        let anchor = self
+            .display_items()
+            .get(self.view_state.selected_display)
+            .cloned();
         self.drain_events();
         self.send_queries();
         self.evict_expired();
+        self.follow_selection(anchor);
         self.packet_count != packets_before
+    }
+
+    /// Put the cursor back on `anchor` (the item selected before this
+    /// tick) where it now sits, when it moved; a vanished item leaves the
+    /// clamped position as it is.
+    fn follow_selection(&mut self, anchor: Option<DisplayItem>) {
+        let Some(anchor) = anchor else { return };
+        let items = self.display_items();
+        let Some(pos) = items.iter().position(|it| *it == anchor) else {
+            return;
+        };
+        if pos != self.view_state.selected_display {
+            self.view_state.selected_display = pos;
+            self.clamp_selection();
+            self.touch();
+        }
     }
 
     /// Show `msg` in the status line (log write failures in the TUI).
@@ -1630,71 +1675,57 @@ impl App {
         self.iface_stats = browse::iface_stats(self.interfaces.as_ref());
     }
 
-    /// Flip services with no live browse (PTR) record left to inactive
-    /// (with a fresh last_seen, granting the usual grace period), so a
-    /// withdrawn service reads as gone even while its SRV keeps getting
-    /// answered. Services never enumerated (no PTR rows yet) fall back to
-    /// any-record liveness, their instance rows in the cache included
-    /// (#461). Re-announced PTRs reactivate via `note_filed_record`.
-    fn expire_stale_services(services: &mut [ServiceEntry], records: &cache::RecordCache) {
-        let now = Instant::now();
-        let is_live = |r: &browse::RawRecord| r.ttl > r.received_at.elapsed().as_secs() as u32;
-        for svc in services.iter_mut() {
-            if !svc.is_active {
-                continue;
-            }
-            let instance = service_key(&svc.instance, &svc.service_type);
-            let own: Vec<&browse::RawRecord> = records.instance_rows(&instance);
-            // The service's PTR and subtype PTR rows, read from the
-            // cache's per-type stores (#462).
-            let ptrs = records.instance_ptrs(&svc.instance, &svc.service_type);
-            // No rows left at all: every one lapsed and left the cache,
-            // e.g. a replayed service announced longer ago than its TTL
-            // plus the entry grace, filed and expired in one tick.
-            let gone = if ptrs.is_empty() && own.is_empty() {
-                true
-            } else if !ptrs.is_empty() {
-                !ptrs.iter().any(|r| is_live(r))
-            } else {
-                !own.iter().any(|r| is_live(r))
-            };
-            if gone {
-                svc.is_active = false;
-                svc.last_seen = now;
+    /// Flip services with no live browse (PTR) record left to gone
+    /// (#531), so a withdrawn service reads as gone even while its SRV
+    /// keeps getting answered. Returns how many went. Services never
+    /// enumerated (no PTR rows yet) fall back to any-record liveness,
+    /// their instance rows in the cache included (#461). Re-announced
+    /// PTRs reactivate via `note_filed_record`.
+    fn expire_stale_services(services: &mut [ServiceEntry], records: &cache::RecordCache) -> u64 {
+        let mut went = 0;
+        for svc in services.iter_mut().filter(|s| s.is_active) {
+            // Live, so going gone is always a transition here.
+            if let Some(at) = Self::service_gone_since(records, svc) {
+                svc.go(at);
+                went += 1;
             }
         }
+        went
+    }
+
+    /// When `svc` went gone by its rows (#531), or `None` while it is
+    /// live: its PTR and subtype PTR rows decide (the cache's per-type
+    /// stores, #462), or its own rows when it was never enumerated. The
+    /// latest lapse among them, so the gone time reads the same as the
+    /// host's and an unresolved instance's; liveness by `record_liveness`,
+    /// as there. A service with no rows at all (tests) is gone now.
+    fn service_gone_since(records: &cache::RecordCache, svc: &ServiceEntry) -> Option<Instant> {
+        let ptrs = records.instance_ptrs(&svc.instance, &svc.service_type);
+        let own = records.instance_rows(&service_key(&svc.instance, &svc.service_type));
+        if ptrs.is_empty() && own.is_empty() {
+            return Some(Instant::now());
+        }
+        cache::gone_since(if ptrs.is_empty() { own } else { ptrs })
     }
 
     fn evict_expired(&mut self) {
-        let grace = Duration::from_secs(120);
         let now = Instant::now();
-        // Cache entries go once their last row is `ttl` past its lapse
-        // (stale rows stay readable until then, like services); a host
-        // nothing claims goes the same way, since views never show it.
-        if self.records.expire() {
+        // Nothing seen is deleted (#531): the cache keeps every row as
+        // its owner's last-known observation, and a service whose PTRs
+        // all lapsed or said goodbye goes gone and stays for the session.
+        let went = Self::expire_stale_services(&mut self.services, &self.records);
+        self.diagnostics.services_expired_total += went;
+        if went > 0 {
             self.touch();
         }
-        Self::expire_stale_services(&mut self.services, &self.records);
-        let before = self.services.len();
-        self.services
-            .retain(|s| s.is_active || now.duration_since(s.last_seen) < grace);
-        let services_expired = before - self.services.len();
-        self.diagnostics.services_expired_total += services_expired as u64;
-        if services_expired > 0 {
-            self.touch();
-        }
-        // An unresolved instance lives as long as the cache holds one of
-        // its rows, as a service lives while its PTR does (#527): its PTR,
-        // or one of its own rows (a TXT or NSEC ahead of its SRV). So its PTR's cache maintenance and its
-        // SRV/TXT questions go on with no traffic, and it goes with its
-        // last row (a goodbye or a lapse, past the cache's entry grace).
-        let records = &self.records;
-        self.unresolved_instances
-            .retain(|p| records.holds_instance(&p.instance, &p.service_type));
+        // Unresolved instances are kept for the session too (#531): one
+        // is gone once its last row (its PTR, or a TXT or NSEC ahead of
+        // its SRV) lapsed (`RecordCache::instance_gone_since`), live again
+        // when one returns.
         // Denials live for their NSEC's TTL and only while their service
-        // (or unresolved instance) does: pruned after both were pruned, so a
-        // returning instance never inherits a stale denial.
-        let owners = self.live_service_keys();
+        // (or unresolved instance) is live: one that goes gone drops them
+        // here (#531), so a returning instance never inherits a stale one.
+        let owners = self.live_owner_keys();
         self.address_denials.retain_owned_by(&owners);
         // Questions rows age out once their querier stopped asking for
         // the question window (#238); not a drop, so no counter moves.
@@ -1755,6 +1786,14 @@ impl App {
                 live.insert((host.clone(), rtype::A));
                 live.insert((host, rtype::AAAA));
             }
+            // Its last-known host is kept too (#531), gone or not: its
+            // address interests' history stays with it. Kept keys start
+            // no query; only `desired_continuous` does.
+            let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
+            if !host.is_empty() {
+                live.insert((host.clone(), rtype::A));
+                live.insert((host, rtype::AAAA));
+            }
             // The service's PTR and subtype PTR rows are the cache's
             // (#462); the instance's SRV, TXT and NSEC rows are too
             // (#461): their keys count like the per-service copies' did.
@@ -1805,6 +1844,16 @@ impl App {
                 ));
             }
         }
+        // Every host the cache keeps (#531), gone or one a service moved
+        // away from, keeps its address interests' history; reverse names
+        // are no hosts. Kept keys start no query: only
+        // `desired_continuous` does.
+        for (owner, _) in self.records.owners(cache::Store::Hosts) {
+            if !anomalies::is_reverse_ptr(owner) {
+                live.insert((owner.to_string(), rtype::A));
+                live.insert((owner.to_string(), rtype::AAAA));
+            }
+        }
         for p in &self.unresolved_instances {
             live.insert((p.service_type.to_ascii_lowercase(), rtype::PTR));
             let full =
@@ -1830,8 +1879,8 @@ impl App {
         }
         self.expanded_txt.retain(|k| live_txt.contains(k));
         // Enumeration rows no longer prune per-row: their PTRs live in
-        // the cache and go with their whole entry (`ttl` + 120), like
-        // every other kind (#462).
+        // the cache (#462), kept for the session like every other row
+        // (#531).
         // Cursor clamping walks the display list and re-sorts the detail
         // rows; skip it on idle ticks where nothing it reads has changed.
         if self.clamped_gen != Some(self.state_gen) {
