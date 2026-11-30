@@ -865,6 +865,12 @@ impl App {
         // scoped like the scheduler: a denial for an old SRV target
         // never blocks the new one.
         if let Some(DetailTarget::Service(svc)) = self.display_detail() {
+            // A gone service asks nothing of its own (#531): no SRV, TXT
+            // or address query, even by hand. Its type's PTR is still
+            // browsed continuously, so that one may be sent.
+            if !svc.is_active && rtype != rtype::PTR {
+                return Err(format!("{name} {rtype_str} belongs to a gone service"));
+            }
             let key = service_key(&svc.instance, &svc.service_type);
             if self
                 .address_denials

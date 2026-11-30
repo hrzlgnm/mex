@@ -729,3 +729,31 @@ fn a_narrow_hosts_pane_still_shows_a_gone_host_s_marker() {
         .unwrap_or_else(|| panic!("no header in:\n{text}"));
     assert!(header.contains("▾ ○"), "{header}");
 }
+
+#[test]
+fn r_on_a_gone_service_s_own_question_sends_nothing_but_its_type_s_browse_does() {
+    use crossterm::event::KeyCode;
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    app.route_own_question(INSTANCE, rtype::SRV, false);
+    app.route_own_question("_http._tcp.local", rtype::PTR, false);
+    // Its PTR says goodbye while its SRV is still live: gone.
+    ingest(&mut app, &ptr_record(0));
+    app.evict_expired();
+    assert!(!app.services()[0].is_active, "gone");
+    select_instance(&mut app, "Test");
+    render_to_buffer(&app, 120, 40);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
+    super::manual_query::cursor_to_question(&mut app, |_, t, s| t == "SRV" && s == SELF_SOURCE);
+    press(&mut app, KeyCode::Char('r'));
+    assert_eq!(
+        app.diagnostics.q_sent_manual, 0,
+        "a gone service asks nothing"
+    );
+    // Its type is still browsed continuously: that query stays allowed.
+    super::manual_query::cursor_to_question(&mut app, |_, t, s| t == "PTR" && s == SELF_SOURCE);
+    press(&mut app, KeyCode::Char('r'));
+    assert_eq!(app.diagnostics.q_sent_manual, 1);
+}

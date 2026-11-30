@@ -328,8 +328,9 @@ terms where they exist, mex's own marked there.
   backoff, starts no continuous query (only postpones an existing one,
   and that question's interface startups, by at least 1 s), and cache
   maintenance due within 1 s after it waits. Held back within 1 s of
-  any send of that question, for NSEC-denied address types, in passive
-  mode and while transmission is on hold.
+  any send of that question, for NSEC-denied address types, for a gone
+  service's own SRV, TXT and address questions (#531; its type's PTR may
+  still be sent), in passive mode and while transmission is on hold.
 
 ## Workflow
 
