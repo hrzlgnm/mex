@@ -129,8 +129,7 @@ The re-read of this host's interfaces and addresses every 10 s: when an
 interface appears, goes away or comes back (re-joining its multicast
 group), and which addresses are mex's own. An interface change takes
 effect at the next interface refresh, not at once. When an interface
-goes away, every record heard on it lapses then, and what was only
-heard there is gone.
+goes away, the records heard on it get a topology-change flush then.
 _Avoid_: link refresh, rescan, interface poll
 _Elsewhere_: avahi and mDNSResponder react to the system's interface
 change notifications as they arrive instead of re-reading on a timer.
@@ -190,6 +189,17 @@ _Avoid_: link stream, per-link stream, sub-stream
 _Elsewhere_: no direct equivalent. avahi and mDNSResponder keep a
 schedule per interface; mex keeps one per question and adds an
 interface startup where an interface needs a fresh start.
+
+**Topology-change flush**:
+Expiring at once every record that arrived on an interface that went
+away, instead of waiting for their TTLs (RFC 6762 §10.4 "Cache Flush on
+Topology Change"). The records keep their original TTL and read as
+expired; what was only heard there is gone, copies heard on other
+interfaces stay live. When the interface comes back, discovery on it
+starts over (an interface startup asking QU first).
+_Avoid_: lapse (for this), expired by interface, interface purge
+_Elsewhere_: avahi drops an interface's cache when the interface goes;
+mDNSResponder purges the records of that `InterfaceID`.
 
 **Cache maintenance**:
 The query for a held PTR, SRV, TXT, A or AAAA record at about 80, 85,

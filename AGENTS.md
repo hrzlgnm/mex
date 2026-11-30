@@ -268,16 +268,24 @@ terms where they exist, mex's own marked there.
   enumeration and browse send of an interface startup begun because the
   interface became usable (RFC 6762 §5.4, #533); everything else is QM.
   A QU send is never stood in for by a duplicate question.
-* An interface that leaves the usable set (seen at the eviction pass
-  after an interface refresh, within the `-i` selection) lapses every
-  record that arrived on it at once (#533, `RecordCache::lapse_iface`):
-  by interface name, or by IPv6 index for a record whose name was
-  unresolved; goodbyes stay goodbyes. A lapsed record keeps its
-  original TTL but reads as expired everywhere: every TTL check asks
-  `RawRecord::ttl_age_secs` (at least TTL + 1 once `lapsed_at` passed)
-  and `RawRecord::lapse` instead of reading `received_at`. What was
-  only heard there goes gone (#531); copies heard on other interfaces
-  stay live. Duplicate questions overheard on it are dropped.
+* Topology-change flush (RFC 6762 §10.4, #533): an interface that
+  leaves the usable set (seen at the eviction pass after an interface
+  refresh, within the `-i` selection) flushes every live cached record
+  that arrived on it (`RecordCache::flush_on_topology_change`, setting
+  `RawRecord::topology_flushed_at`): by interface name, or by IPv6
+  index for a record whose name was unresolved and whose index no
+  current interface uses. Goodbyes and expired records stay as they
+  are. A flushed record keeps its original TTL but reads as expired:
+  every liveness and TTL check on a cached record asks the record
+  (`is_live`, `remaining_ttl`, `ttl_elapsed_secs`, `expires_at`)
+  rather than reading `received_at`, and the dump adds
+  `topology_flushed_secs`. What was only heard there goes gone (#531);
+  copies heard on other interfaces stay live. The interface's address
+  denials, duplicate questions and enumeration known answers go with it
+  (`Scheduler::forget_learned_on`), so the restart there hears those
+  types again. Out-of-scope sightings and Questions rows keep their own
+  lifetimes. One info line names the interface and how many services,
+  unresolved instances and hosts went gone.
 * A/AAAA query names keep wire case.
 * No queries for dead interests: `evict_expired` prunes `continuous`,
   `maintenance`, `enum_known`, `known_types` to live names, and gone
