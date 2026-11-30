@@ -93,17 +93,22 @@ impl App {
                 items.push(DisplayItem::Enum { index: idx });
             }
         }
-        groups.sort_by(|a, b| {
-            // Unknown hosts (empty key) sort last.
-            match (a.label.is_empty(), b.label.is_empty()) {
-                (true, false) => std::cmp::Ordering::Greater,
-                (false, true) => std::cmp::Ordering::Less,
-                _ => a.label.cmp(&b.label),
-            }
+        // Unknown hosts (empty key) sort last; gone hosts (#531) after
+        // the live ones, so the live network stays on top.
+        groups.sort_by_cached_key(|g| {
+            (
+                g.label.is_empty(),
+                !g.label.is_empty() && self.host_is_gone(&g.label),
+                g.label.clone(),
+            )
         });
         for g in &groups {
             let mut sorted = g.indices.clone();
-            sorted.sort_by(|&a, &b| self.services[a].instance.cmp(&self.services[b].instance));
+            // Gone services after the live ones of their host (#531).
+            sorted.sort_by(|&a, &b| {
+                let (a, b) = (&self.services[a], &self.services[b]);
+                (!a.is_active, &a.instance).cmp(&(!b.is_active, &b.instance))
+            });
             items.push(DisplayItem::Host {
                 label: g.label.clone(),
             });

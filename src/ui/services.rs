@@ -85,6 +85,10 @@ pub(super) fn draw_service_list(
                         Span::styled(display, base.add_modifier(Modifier::ITALIC)),
                         Span::styled(format!(" ({count}){addr_suffix}"), base),
                     ];
+                    // A gone host (#531) stays listed, after the live ones.
+                    if app.host_is_gone(label) {
+                        spans.push(Span::styled(" gone", Style::default().fg(Color::DarkGray)));
+                    }
                     if label != crate::app::ENUM_HOST {
                         spans.extend(badge_spans(anomaly_counts.get(owner)));
                     }

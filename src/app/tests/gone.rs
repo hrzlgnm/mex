@@ -298,3 +298,81 @@ fn the_dump_and_diagnostics_tell_gone_from_live() {
     assert_eq!(diagnostics_value(&app, "services"), "2 (1 live, 1 gone)");
     assert_eq!(diagnostics_value(&app, "hosts"), "2 (1 gone)");
 }
+
+/// Add a live service `instance` on `host` (PTR and SRV, TTL 120).
+fn add_live_service(app: &mut App, instance: &str, host: &str) {
+    ingest(
+        app,
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            &format!("{instance}._http._tcp.local."),
+            120,
+        ),
+    );
+    ingest(
+        app,
+        &raw_record(
+            &format!("{instance}._http._tcp.local."),
+            rtype::SRV,
+            "SRV",
+            &format!("0 0 80 {host}"),
+            120,
+        ),
+    );
+}
+
+/// The Hosts pane's rows: host labels and instance names, in order.
+fn pane_order(app: &App) -> Vec<String> {
+    app.display_items()
+        .into_iter()
+        .filter_map(|item| match item {
+            DisplayItem::Host { label } if label != ENUM_HOST => Some(label),
+            DisplayItem::Instance { index } => Some(app.services()[index].instance.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_gone_service_sorts_after_the_live_ones_of_its_host() {
+    // `Test` sorts first by name, but it is gone.
+    let mut app = gone_service();
+    add_live_service(&mut app, "Zed", "test.local.");
+    assert_eq!(pane_order(&app), ["test.local", "Zed", "Test"]);
+}
+
+#[test]
+fn a_gone_host_sorts_after_the_live_hosts() {
+    // test.local sorts before zeta.local by name, but it is gone.
+    let mut app = gone_service();
+    add_live_service(&mut app, "Other", "zeta.local.");
+    assert_eq!(
+        pane_order(&app),
+        ["zeta.local", "Other", "test.local", "Test"]
+    );
+}
+
+#[test]
+fn the_hosts_pane_marks_a_gone_host_and_lists_it_after_the_live_ones() {
+    let mut app = gone_service();
+    add_live_service(&mut app, "Other", "zeta.local.");
+    let buf = render_to_buffer(&app, 120, 30);
+    let lines: Vec<String> = rect_text(&buf, app.layout.left_rect.get())
+        .lines()
+        .map(|l| l.trim_matches('│').trim_end().to_string())
+        .collect();
+    let at = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no {needle:?} in:\n{}", lines.join("\n")))
+    };
+    let (zeta, test) = (at("zeta"), at("test (1)"));
+    assert!(zeta < test, "the live host first:\n{}", lines.join("\n"));
+    assert!(lines[test].contains("gone"), "{}", lines[test]);
+    assert!(!lines[zeta].contains("gone"), "{}", lines[zeta]);
+    // The gone service keeps its inactive marker.
+    assert!(lines[at("Test [")].contains('○'), "{}", lines[at("Test [")]);
+}
