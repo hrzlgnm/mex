@@ -24,7 +24,7 @@ fn app_with_self_ptr_row() -> App {
 
 /// Move the Questions cursor (with keys) onto the first row matching
 /// `pick`; panics when no row matches.
-fn cursor_to_question(app: &mut App, pick: impl Fn(&str, &str, SocketAddr) -> bool) {
+pub(super) fn cursor_to_question(app: &mut App, pick: impl Fn(&str, &str, SocketAddr) -> bool) {
     press(app, KeyCode::Home);
     for _ in 0..64 {
         if let Some(DetailEntry::Question {
@@ -202,7 +202,6 @@ fn r_postpones_a_due_browse_query_and_keeps_the_refresh_timer() {
             qname: "_http._tcp.local".to_string(),
         },
     );
-    let refresh_before = app.interest_summary("_http._tcp.local", rtype::PTR);
     press(&mut app, KeyCode::Char('r'));
     assert_eq!(app.diagnostics.q_sent_manual, 1);
     let manual_at = app
@@ -224,7 +223,9 @@ fn r_postpones_a_due_browse_query_and_keeps_the_refresh_timer() {
         1,
         "the manual send used no refresh attempt"
     );
-    assert_eq!(refresh_after.timer, refresh_before.timer);
+    // The browse was due first (it owned DUE, #509); postponed past the
+    // pending refresh, the refresh owns DUE again.
+    assert_eq!(refresh_after.timer, TimerKind::Refresh);
 }
 
 #[test]
