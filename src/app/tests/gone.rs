@@ -376,3 +376,31 @@ fn the_hosts_pane_marks_a_gone_host_and_lists_it_after_the_live_ones() {
     // The gone service keeps its inactive marker.
     assert!(lines[at("Test [")].contains('○'), "{}", lines[at("Test [")]);
 }
+
+#[test]
+fn a_gone_host_keeps_its_address_query_history() {
+    let mut app = service_with_host();
+    // A maintenance query at 83% of the A record's TTL gives it history.
+    age_host_rows(&mut app, 100);
+    app.maintain_expiring();
+    app.flush_outbox();
+    let key = Scheduler::provenance_key("test.local", rtype::A);
+    assert!(app.scheduler.history(&key).is_some(), "the A was asked");
+    age_service_rows(&mut app, 420);
+    age_host_rows(&mut app, 420);
+    app.evict_expired();
+    assert!(app.host_is_gone("test.local"));
+    for state in app.scheduler.query_history_mut().values_mut() {
+        for t in [&mut state.transmitted, &mut state.suppressed]
+            .into_iter()
+            .flatten()
+        {
+            *t -= Duration::from_secs(400);
+        }
+    }
+    app.evict_expired();
+    assert!(
+        app.scheduler.history(&key).is_some(),
+        "kept with the gone host, past the old 120 s interest grace"
+    );
+}

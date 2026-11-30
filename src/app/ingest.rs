@@ -272,7 +272,7 @@ impl App {
             // the service, the normal passive-mode order) land on the live
             // service directly; otherwise they wait in pending for the SRV
             // merge. Touching pending when the service exists strands a
-            // duplicate entry that only expires via the grace timeout.
+            // duplicate entry, kept for the session (#531).
             if let Some(idx) = self.services.iter().position(|s| {
                 s.instance.eq_ignore_ascii_case(instance)
                     && s.service_type.eq_ignore_ascii_case(&svc_type)
@@ -583,8 +583,8 @@ impl App {
                 .cloned()
                 .collect();
             for rec in &rows {
-                // A row past its TTL but still in the grace window stays
-                // in the cache; replaying it as a live announcement would
+                // A row past its TTL stays in the cache (#531); replaying
+                // it as a live announcement would
                 // wrongly reactivate a withdrawn service.
                 if record_liveness(rec) == RecordLiveness::Live {
                     self.note_filed_record(svc_idx, rec);
@@ -822,7 +822,7 @@ impl App {
     /// passes through with its packet noted and nothing reactivated.
     fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
         // Host addresses are not signs of service life: filing one on an
-        // already-withdrawn service must not extend its grace deadline.
+        // already-withdrawn service must not move its `last_seen`.
         // Only live PTRs reactivate, so an address never clears `withdrawn`.
         let withdrawn = !self.services[svc_idx].is_active;
         let prev_seen = self.services[svc_idx].last_seen;
@@ -873,7 +873,7 @@ impl App {
         // Host-owned records (addresses, and e.g. HINFO for the host
         // name) say the host is alive, not the service. They never
         // reactivate, so a withdrawn service is still withdrawn here:
-        // keep its original grace deadline.
+        // keep its original `last_seen`.
         let host_owned = {
             let host = self.services[svc_idx].hostname.trim_end_matches('.');
             !host.is_empty() && rec.name.trim_end_matches('.').eq_ignore_ascii_case(host)

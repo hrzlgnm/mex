@@ -433,9 +433,10 @@ impl InterestQueryState {
     }
 }
 
-/// How long provenance survives without a live schedule: matches the
-/// service expiry grace so a recently expired interest still reports
-/// its terminal state in dumps.
+/// How long provenance survives for an interest nothing kept owns, so a
+/// recently ended one still reports its terminal state in dumps. The
+/// interests of kept services and hosts, gone ones included (#531),
+/// keep theirs for the session.
 const INTEREST_GRACE: Duration = Duration::from_secs(120);
 
 /// Continuous query state per (name, type), RFC 6762 §5.2: first query
@@ -662,11 +663,11 @@ const IGNORED_PACKETS: usize = 200;
 const QUESTION_CAP: usize = 100;
 
 /// How long an out-of-scope question sighting lives after its last ask.
-/// Questions carry no TTL; this matches the interest grace window. An
+/// Questions carry no TTL, so this is a fixed lifetime of its own. An
 /// unowned in-scope question (#429) lives as long as a Questions row
 /// (`QUESTION_WINDOW`) instead, so a storm keeps its rate finding
 /// whether or not a service owns the name.
-const QUESTION_SIGHTING_LIFETIME: Duration = INTEREST_GRACE;
+const QUESTION_SIGHTING_LIFETIME: Duration = Duration::from_secs(120);
 
 /// Where an out-of-scope sighting came from: it decides lifetime,
 /// goodbye handling and which analyzer checks run.
@@ -1761,6 +1762,14 @@ impl App {
             live.insert((full, rtype::TXT));
             for host in &self.service_live_host_names(svc) {
                 let host = host.to_ascii_lowercase();
+                live.insert((host.clone(), rtype::A));
+                live.insert((host, rtype::AAAA));
+            }
+            // Its last-known host is kept too (#531), gone or not: its
+            // address interests' history stays with it. Kept keys start
+            // no query; only `desired_continuous` does.
+            let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
+            if !host.is_empty() {
                 live.insert((host.clone(), rtype::A));
                 live.insert((host, rtype::AAAA));
             }
