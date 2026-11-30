@@ -171,3 +171,27 @@ fn lowercase_f_still_pages() {
         "`f` pages down, it doesn't toggle findings"
     );
 }
+
+#[test]
+fn f_toggles_findings_with_the_diagnostics_overlay_open() {
+    use crossterm::event::KeyCode;
+    let mut app = app_with_findings();
+    press(&mut app, KeyCode::Char('d'));
+    assert!(app.view_state.show_diagnostics);
+    press(&mut app, KeyCode::Char('F'));
+    assert!(!app.findings_enabled(), "F works inside the overlay too");
+    assert!(app.view_state.show_diagnostics, "the overlay stays open");
+    assert_eq!(summary(&app), "off (F or --no-findings)");
+    // Lowercase `f` still pages the overlay, toggling nothing.
+    press(&mut app, KeyCode::Char('f'));
+    assert!(!app.findings_enabled());
+}
+
+#[test]
+fn shift_with_lowercase_f_toggles_like_uppercase_f() {
+    // Some terminals report Shift+f as `f` with the SHIFT modifier.
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let mut app = app_with_findings();
+    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::SHIFT);
+    assert!(!app.findings_enabled());
+}

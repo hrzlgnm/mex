@@ -95,6 +95,20 @@ impl App {
         let no_ctrl_alt = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        // `F` turns every finding off or back on from anywhere, the
+        // diagnostics overlay included: the runtime counterpart of
+        // `--no-findings` (#537). Some terminals report Shift+f as `f`
+        // with SHIFT; plain `f` pages.
+        let shift_f = key.code == KeyCode::Char('F')
+            || (key.code == KeyCode::Char('f') && key.modifiers.contains(KeyModifiers::SHIFT));
+        if no_ctrl_alt && shift_f {
+            let on = !self.findings_enabled;
+            self.set_findings_enabled(on);
+            let state = if on { "on" } else { "off" };
+            log::info!("mex: findings {state} (F)");
+            self.status_msg = Some((format!("Findings {state}"), Instant::now()));
+            return;
+        }
         // `d` toggles the diagnostics overlay from anywhere.
         if no_ctrl_alt && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D')) {
             self.view_state.show_diagnostics = !self.view_state.show_diagnostics;
@@ -149,16 +163,6 @@ impl App {
         // `*` folds/unfolds all host groups from any pane.
         if no_ctrl_alt && matches!(key.code, KeyCode::Char('*')) {
             self.toggle_collapse_all();
-            return;
-        }
-        // `F` turns every finding off or back on from any pane: the
-        // runtime counterpart of `--no-findings` (#537). `f` pages.
-        if no_ctrl_alt && key.code == KeyCode::Char('F') {
-            let on = !self.findings_enabled;
-            self.set_findings_enabled(on);
-            let state = if on { "on" } else { "off" };
-            log::info!("mex: findings {state} (F)");
-            self.status_msg = Some((format!("Findings {state}"), Instant::now()));
             return;
         }
         // Tab cycles pane focus in both directions.
