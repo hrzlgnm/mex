@@ -525,7 +525,10 @@ impl App {
         kv(
             &mut rows,
             "summary",
-            if collapsed.is_empty() {
+            if !self.findings_enabled {
+                // Nothing was checked: not the same as a clean network.
+                "off (F or --no-findings)".to_string()
+            } else if collapsed.is_empty() {
                 "none".to_string()
             } else {
                 format!("{errors} error · {warnings} warning · {infos} info")

@@ -37,6 +37,7 @@ mod iface_scope;
 mod input;
 mod lost_iface;
 mod manual_query;
+mod no_findings;
 mod out_of_scope;
 mod own_sends;
 mod per_iface;

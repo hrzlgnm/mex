@@ -45,6 +45,12 @@ impl App {
     }
 
     pub fn anomalies(&self) -> Vec<anomalies::Anomaly> {
+        // `--no-findings` (#537): the analyzer doesn't run at all, so a
+        // plain browser costs no analysis per frame.
+        if !self.findings_enabled {
+            self.unattributed_findings.set(false);
+            return Vec::new();
+        }
         // Service views over the cache (#460, #461): each service's
         // instance rows plus its PTR rows plus its hosts' rows,
         // denials applied per service — the same rows the per-service
