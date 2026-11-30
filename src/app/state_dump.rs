@@ -116,8 +116,8 @@ impl App {
             addresses,
             txt_records: self.txt_records_for_dump(svc),
             is_active: svc.is_active,
-            state: if svc.is_active { "live" } else { "gone" }.to_string(),
-            gone_for_secs: svc.gone_since.map(|t| t.elapsed().as_secs()),
+            state: dump_lifetime(svc.gone_since).0,
+            gone_for_secs: dump_lifetime(svc.gone_since).1,
             last_seen_age_secs: svc.last_seen.elapsed().as_secs(),
             subtypes,
             answers: self
@@ -150,19 +150,16 @@ impl App {
                     // Hosts only: a reverse-mapping name files in the host
                     // store (#480) but is no host of its own.
                     let host = kind == cache::Store::Hosts && !anomalies::is_reverse_ptr(owner);
+                    let (state, gone_for_secs) = if host {
+                        let (state, gone_for) = dump_lifetime(self.host_gone_since(owner));
+                        (Some(state), gone_for)
+                    } else {
+                        (None, None)
+                    };
                     dump::DumpOwner {
                         owner: owner.to_string(),
-                        state: host.then(|| {
-                            match self.host_gone_since(owner) {
-                                Some(_) => "gone",
-                                None => "live",
-                            }
-                            .to_string()
-                        }),
-                        gone_for_secs: host
-                            .then(|| self.host_gone_since(owner))
-                            .flatten()
-                            .map(|t| Instant::now().saturating_duration_since(t).as_secs()),
+                        state,
+                        gone_for_secs,
                         answers: rows
                             .iter()
                             .map(|r| Self::dump_answer_row(r, book))
@@ -471,34 +468,28 @@ impl App {
             unresolved: self
                 .unresolved_instances
                 .iter()
-                .map(|p| dump::RawGroup {
-                    name: crate::browse::instance_name(&p.instance, &p.service_type),
-                    state: Some(
-                        match self
-                            .records
-                            .instance_gone_since(&p.instance, &p.service_type)
-                        {
-                            Some(_) => "gone",
-                            None => "live",
-                        }
-                        .to_string(),
-                    ),
-                    gone_for_secs: self
-                        .records
-                        .instance_gone_since(&p.instance, &p.service_type)
-                        .map(|t| Instant::now().saturating_duration_since(t).as_secs()),
-                    answers: self
-                        .unresolved_answers(p)
-                        .into_iter()
-                        .map(|r| Self::dump_answer_row(r, &book))
-                        .collect(),
-                    questions: p
-                        .questions
-                        .iter()
-                        .map(|q| Self::dump_question_row(q, &book))
-                        .collect(),
-                    questions_truncated: p.questions_dropped > 0,
-                    questions_dropped: p.questions_dropped,
+                .map(|p| {
+                    let (state, gone_for_secs) = dump_lifetime(
+                        self.records
+                            .instance_gone_since(&p.instance, &p.service_type),
+                    );
+                    dump::RawGroup {
+                        name: crate::browse::instance_name(&p.instance, &p.service_type),
+                        state: Some(state),
+                        gone_for_secs,
+                        answers: self
+                            .unresolved_answers(p)
+                            .into_iter()
+                            .map(|r| Self::dump_answer_row(r, &book))
+                            .collect(),
+                        questions: p
+                            .questions
+                            .iter()
+                            .map(|q| Self::dump_question_row(q, &book))
+                            .collect(),
+                        questions_truncated: p.questions_dropped > 0,
+                        questions_dropped: p.questions_dropped,
+                    }
                 })
                 .collect(),
             interests,
@@ -582,5 +573,17 @@ impl App {
         ));
         std::fs::write(&json_path, &json)?;
         Ok(json_path)
+    }
+}
+
+/// A kept entry's dump `state` and `gone_for_secs` (#531) from when it
+/// went gone: `live` with no age while it is live.
+fn dump_lifetime(gone_since: Option<Instant>) -> (String, Option<u64>) {
+    match gone_since {
+        Some(t) => (
+            "gone".to_string(),
+            Some(Instant::now().saturating_duration_since(t).as_secs()),
+        ),
+        None => ("live".to_string(), None),
     }
 }

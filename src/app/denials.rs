@@ -245,7 +245,7 @@ impl App {
     /// is taken off any service: the rows stay in the host store and
     /// the view filter applies the denial from now on.
     pub(super) fn ingest_address_denials(&mut self, ev: &browse::Event) {
-        let instances = self.live_service_keys();
+        let instances = self.kept_service_keys();
         let update = self.address_denials.ingest(ev, instances);
         if update.changed {
             self.touch();

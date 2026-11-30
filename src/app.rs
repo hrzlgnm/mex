@@ -1702,8 +1702,8 @@ impl App {
         // its SRV) lapsed (`RecordCache::instance_gone_since`), live again
         // when one returns.
         // Denials live for their NSEC's TTL and only while their service
-        // (or unresolved instance) does: pruned after both were pruned, so a
-        // returning instance never inherits a stale denial.
+        // (or unresolved instance) is live: one that goes gone drops them
+        // here (#531), so a returning instance never inherits a stale one.
         let owners = self.live_owner_keys();
         self.address_denials.retain_owned_by(&owners);
         // Questions rows age out once their querier stopped asking for
@@ -1848,8 +1848,8 @@ impl App {
         }
         self.expanded_txt.retain(|k| live_txt.contains(k));
         // Enumeration rows no longer prune per-row: their PTRs live in
-        // the cache and go with their whole entry (`ttl` + 120), like
-        // every other kind (#462).
+        // the cache (#462), kept for the session like every other row
+        // (#531).
         // Cursor clamping walks the display list and re-sorts the detail
         // rows; skip it on idle ticks where nothing it reads has changed.
         if self.clamped_gen != Some(self.state_gen) {

@@ -119,14 +119,21 @@ impl App {
             .chain(
                 self.unresolved_instances
                     .iter()
+                    .filter(|p| {
+                        self.records
+                            .instance_gone_since(&p.instance, &p.service_type)
+                            .is_none()
+                    })
                     .map(|p| service_key(&p.instance, &p.service_type)),
             )
             .collect()
     }
 
     /// Lowercased keys of every kept service and unresolved instance,
-    /// live or gone.
-    pub(super) fn live_service_keys(&self) -> HashSet<String> {
+    /// live or gone. Denials are filed against these, so a gone service
+    /// that returns in the same packet keeps its fresh NSEC; one that
+    /// stays gone drops it at the next eviction (`live_owner_keys`).
+    pub(super) fn kept_service_keys(&self) -> HashSet<String> {
         self.services
             .iter()
             .map(|s| service_key(&s.instance, &s.service_type))
@@ -835,6 +842,27 @@ impl App {
             // TTL 0 goodbyes pass through without reactivating; mark_goodbye
             // runs first anyway.
             self.services[svc_idx].revive();
+        } else if withdrawn && rec.ttl > 0 {
+            // A service never enumerated (no PTR rows at all) went gone by
+            // its own rows (`expire_stale_services`), so a live row of its
+            // own brings it back (#531). One that holds a PTR, a goodbye
+            // included, still needs a live PTR.
+            let svc = &self.services[svc_idx];
+            let own =
+                rec.name
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(&crate::browse::instance_name(
+                        &svc.instance,
+                        &svc.service_type,
+                    ));
+            if own
+                && self
+                    .records
+                    .instance_ptrs(&svc.instance, &svc.service_type)
+                    .is_empty()
+            {
+                self.services[svc_idx].revive();
+            }
         }
         // Fresh answer resets the RFC 6762 §5.2 cache maintenance schedule, but only
         // if no row for this key is still inside its 80%-TTL window:

@@ -428,3 +428,48 @@ fn a_reverse_mapping_name_carries_no_host_state() {
         .clone();
     assert!(owner.get("state").is_none(), "{owner}");
 }
+
+#[test]
+fn a_service_known_only_by_its_srv_comes_back_with_its_srv() {
+    // Never enumerated: no PTR, so its own rows decide (as when it went).
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &srv_record(120));
+    assert_eq!(app.services().len(), 1);
+    age_service_rows(&mut app, 420);
+    app.evict_expired();
+    assert!(!app.services()[0].is_active, "gone");
+    ingest(&mut app, &srv_record(120));
+    app.evict_expired();
+    assert_eq!(app.services().len(), 1);
+    assert!(app.services()[0].is_active, "its live SRV brings it back");
+}
+
+#[test]
+fn a_gone_unresolved_instance_drops_its_address_denials() {
+    // An unresolved _dacp instance (PTR, no SRV) with a legacy NSEC
+    // denying AAAA; both TTL 120.
+    let mut app = App::new().unwrap();
+    ingest(
+        &mut app,
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 120),
+    );
+    ingest(&mut app, &legacy_aaaa_denial());
+    let key = service_key("iTunes_Ctrl", "_dacp._tcp.local");
+    assert!(!app.address_denials.denied_types(&key).is_empty());
+    let past = Instant::now() - Duration::from_secs(420);
+    for rec in app.records.ptrs_of_type_mut("_dacp._tcp.local") {
+        rec.received_at = past;
+    }
+    for rec in app.records.instance_rows_mut(&key) {
+        rec.received_at = past;
+    }
+    app.evict_expired();
+    assert!(app
+        .records
+        .instance_gone_since("iTunes_Ctrl", "_dacp._tcp.local")
+        .is_some());
+    assert!(
+        app.address_denials.denied_types(&key).is_empty(),
+        "gone, it drops its denials as a gone service does"
+    );
+}

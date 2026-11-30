@@ -95,13 +95,9 @@ impl App {
         }
         // Unknown hosts (empty key) sort last; gone hosts (#531) after
         // the live ones, so the live network stays on top.
-        groups.sort_by_cached_key(|g| {
-            (
-                g.label.is_empty(),
-                !g.label.is_empty() && self.host_is_gone(&g.label),
-                g.label.clone(),
-            )
-        });
+        let gone = self.gone_hosts();
+        groups
+            .sort_by_cached_key(|g| (g.label.is_empty(), gone.contains(&g.label), g.label.clone()));
         for g in &groups {
             let mut sorted = g.indices.clone();
             // Gone services after the live ones of their host (#531).
@@ -672,11 +668,7 @@ impl App {
     /// How many services, hosts and unresolved instances are gone (#531).
     pub(super) fn gone_counts(&self) -> (usize, usize, usize) {
         let services = self.services.iter().filter(|s| !s.is_active).count();
-        let hosts = self
-            .host_keys()
-            .iter()
-            .filter(|h| self.host_is_gone(h))
-            .count();
+        let hosts = self.gone_hosts().len();
         let unresolved = self
             .unresolved_instances
             .iter()
@@ -689,10 +681,40 @@ impl App {
         (services, hosts, unresolved)
     }
 
-    /// Whether the host `key` is gone (#531): kept and listed, but nothing
-    /// about it is live (`App::host_gone_since`).
-    pub fn host_is_gone(&self, key: &str) -> bool {
-        self.host_gone_since(key).is_some()
+    /// The Hosts pane's gone hosts (#531), found in one pass over the
+    /// services (the same rule as `host_gone_since`), so the pane's sort
+    /// and headers cost O(services) a frame rather than per host.
+    pub fn gone_hosts(&self) -> HashSet<String> {
+        let mut named_live: HashSet<String> = HashSet::new();
+        let mut has_live_service: HashSet<String> = HashSet::new();
+        for s in &self.services {
+            named_live.extend(
+                self.service_live_host_names(s)
+                    .iter()
+                    .map(|h| Self::host_key(h)),
+            );
+            if s.is_active {
+                has_live_service.insert(Self::host_key(&s.hostname));
+            }
+        }
+        self.host_keys()
+            .into_iter()
+            .filter(|h| !named_live.contains(h) && !has_live_service.contains(h))
+            .filter(|h| {
+                !self
+                    .records
+                    .host_rows(h)
+                    .iter()
+                    .any(|r| record_liveness(r) == RecordLiveness::Live)
+            })
+            .collect()
+    }
+
+    /// Whether the host `key` is gone (#531), as the Hosts pane reads it
+    /// (`App::gone_hosts`). Tests only: the pane computes the set once.
+    #[cfg(test)]
+    pub(super) fn host_is_gone(&self, key: &str) -> bool {
+        self.gone_hosts().contains(key)
     }
 
     pub fn host_service_count(&self, key: &str) -> usize {

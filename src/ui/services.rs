@@ -32,6 +32,7 @@ pub(super) fn draw_service_list(
         .set(area.height.saturating_sub(2) as usize);
     let items = app.display_items();
     let anomaly_counts = App::anomaly_counts_in(found);
+    let gone_hosts = app.gone_hosts();
 
     // An Instance is last in its group if the next row is not another
     // Instance (i.e. next is a Host header or end of list).
@@ -86,7 +87,7 @@ pub(super) fn draw_service_list(
                         Span::styled(format!(" ({count}){addr_suffix}"), base),
                     ];
                     // A gone host (#531) stays listed, after the live ones.
-                    if app.host_is_gone(label) {
+                    if gone_hosts.contains(label) {
                         spans.push(Span::styled(" gone", Style::default().fg(Color::DarkGray)));
                     }
                     if label != crate::app::ENUM_HOST {
