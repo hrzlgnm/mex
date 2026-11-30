@@ -238,6 +238,13 @@ impl AddressDenials {
         self.denials
             .retain(|d| d.is_live() && owners.contains(&d.service));
     }
+
+    /// Drop every denial of `service` (#531): it went gone, so a later
+    /// return starts without its previous life's denials, whether or not
+    /// an eviction pass runs in between.
+    pub(super) fn forget(&mut self, service: &str) {
+        self.denials.retain(|d| d.service != service);
+    }
 }
 
 impl App {

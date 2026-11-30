@@ -587,6 +587,9 @@ fn a_withdrawn_service_with_a_live_srv_gets_no_cache_maintenance() {
     app.evict_expired();
     assert!(!app.services()[0].is_active, "gone");
     age_srv_rows(&mut app, INSTANCE, 100);
+    // Nor is any projected: DUE must not promise it.
+    let key = Scheduler::provenance_key(INSTANCE, rtype::SRV);
+    assert_eq!(app.next_maintenance_due(&key), None);
     app.maintain_expiring();
     assert!(
         !app.scheduler
@@ -595,4 +598,120 @@ fn a_withdrawn_service_with_a_live_srv_gets_no_cache_maintenance() {
         "{:?}",
         app.scheduler.maintenance()
     );
+}
+
+#[test]
+fn the_selection_stays_on_its_service_when_another_goes_gone_and_reorders() {
+    let mut app = App::new().unwrap();
+    add_live_service(&mut app, "Alpha", "test.local.");
+    add_live_service(&mut app, "Zed", "test.local.");
+    select_instance(&mut app, "Zed");
+    assert_eq!(pane_order(&app), ["test.local", "Alpha", "Zed"]);
+    // Alpha's records lapse: it goes gone and sorts after Zed.
+    let past = Instant::now() - Duration::from_secs(420);
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local") {
+        if rec.rdata.starts_with("Alpha") {
+            rec.received_at = past;
+        }
+    }
+    for rec in app.records.instance_rows_mut("Alpha._http._tcp.local") {
+        rec.received_at = past;
+    }
+    app.tick();
+    assert_eq!(pane_order(&app), ["test.local", "Zed", "Alpha"]);
+    assert_eq!(
+        app.selected_service().map(|s| s.instance.as_str()),
+        Some("Zed"),
+        "the cursor follows its service, not its old row"
+    );
+}
+
+#[test]
+fn a_service_back_before_eviction_does_not_keep_its_old_denial() {
+    let mut app = knulp_app();
+    ingest(&mut app, &legacy_aaaa_denial());
+    let key = service_key("iTunes_Ctrl", "_dacp._tcp.local");
+    assert!(!app.address_denials.denied_types(&key).is_empty());
+    // Goodbye and return, with no eviction pass in between.
+    ingest(
+        &mut app,
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 0),
+    );
+    ingest(
+        &mut app,
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
+    );
+    assert!(app
+        .services
+        .iter()
+        .any(|s| s.instance == "iTunes_Ctrl" && s.is_active));
+    app.evict_expired();
+    assert!(
+        app.address_denials.denied_types(&key).is_empty(),
+        "the previous life's denial is gone"
+    );
+}
+
+#[test]
+fn a_host_is_gone_from_the_lapse_of_the_last_srv_naming_it() {
+    let mut app = service_with_host();
+    // PTR and A lapsed 300 s ago; the SRV naming test.local only 80 s ago.
+    age_service_rows(&mut app, 420);
+    age_host_rows(&mut app, 420);
+    age_srv_rows(&mut app, INSTANCE, 200);
+    app.evict_expired();
+    let (state, gone_for) = dumped_host(&app);
+    assert_eq!(state.as_deref(), Some("gone"));
+    let gone_for = gone_for.expect("gone_for_secs");
+    assert!((79..=81).contains(&gone_for), "gone for {gone_for} s");
+}
+
+#[test]
+fn a_host_a_service_moved_away_from_keeps_its_address_query_history() {
+    let mut app = service_with_host();
+    // A maintenance query at 83% of the A record's TTL gives it history.
+    age_host_rows(&mut app, 100);
+    app.maintain_expiring();
+    app.flush_outbox();
+    let key = Scheduler::provenance_key("test.local", rtype::A);
+    assert!(app.scheduler.history(&key).is_some(), "the A was asked");
+    // The service moves to new.local; test.local stays cached.
+    ingest(
+        &mut app,
+        &raw_record(INSTANCE, rtype::SRV, "SRV", "0 0 80 new.local.", 120),
+    );
+    app.services[0].hostname = "new.local.".to_string();
+    // The old SRV naming test.local lapses with the host's rows.
+    let past = Instant::now() - Duration::from_secs(420);
+    for rec in app.records.instance_rows_mut(INSTANCE) {
+        if rec.rdata.contains("test.local") {
+            rec.received_at = past;
+        }
+    }
+    age_host_rows(&mut app, 420);
+    app.evict_expired();
+    for state in app.scheduler.query_history_mut().values_mut() {
+        for t in [&mut state.transmitted, &mut state.suppressed]
+            .into_iter()
+            .flatten()
+        {
+            *t -= Duration::from_secs(400);
+        }
+    }
+    app.evict_expired();
+    assert!(
+        app.scheduler.history(&key).is_some(),
+        "kept with the cached host, past the old 120 s interest grace"
+    );
+}
+
+#[test]
+fn a_selected_item_that_vanished_leaves_the_cursor_where_it_is() {
+    let mut app = App::new().unwrap();
+    add_live_service(&mut app, "Alpha", "test.local.");
+    add_live_service(&mut app, "Zed", "test.local.");
+    select_instance(&mut app, "Zed");
+    let before = app.view_state.selected_display;
+    app.follow_selection(Some(DisplayItem::Instance { index: 99 }));
+    assert_eq!(app.view_state.selected_display, before);
 }

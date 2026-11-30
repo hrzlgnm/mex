@@ -939,6 +939,11 @@ impl App {
         if let Some(at) = Self::service_gone_since(&self.records, &self.services[idx]) {
             if self.services[idx].go(at) {
                 self.diagnostics.services_expired_total += 1;
+                let key = service_key(
+                    &self.services[idx].instance,
+                    &self.services[idx].service_type,
+                );
+                self.address_denials.forget(&key);
             }
         }
     }

@@ -647,6 +647,19 @@ impl App {
             if Self::host_key(&s.hostname) == key {
                 fold(s.gone_since?);
             }
+            // None of its SRVs naming the host is live (checked above):
+            // the last of them to lapse counts too, so a host named by an
+            // SRV that outlived the service's PTR goes when that SRV does.
+            for r in self
+                .records
+                .instance_rows(&service_key(&s.instance, &s.service_type))
+            {
+                if r.rtype == rtype::SRV
+                    && srv_target(&r.rdata).is_some_and(|t| Self::host_key(t) == key)
+                {
+                    fold(r.received_at + Duration::from_secs(u64::from(r.ttl)));
+                }
+            }
         }
         let rows = self.records.host_rows(key);
         if rows

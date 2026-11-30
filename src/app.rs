@@ -1487,10 +1487,35 @@ impl App {
     /// packets arrived (the TUI then redraws).
     fn tick(&mut self) -> bool {
         let packets_before = self.packet_count;
+        // The selected row by identity: a service going gone or coming
+        // back reorders the Hosts pane (#531), and a new host or service
+        // shifts it, so the cursor follows its item, not its old row.
+        // Services are never removed, so their index is a stable identity.
+        let anchor = self
+            .display_items()
+            .get(self.view_state.selected_display)
+            .cloned();
         self.drain_events();
         self.send_queries();
         self.evict_expired();
+        self.follow_selection(anchor);
         self.packet_count != packets_before
+    }
+
+    /// Put the cursor back on `anchor` (the item selected before this
+    /// tick) where it now sits, when it moved; a vanished item leaves the
+    /// clamped position as it is.
+    fn follow_selection(&mut self, anchor: Option<DisplayItem>) {
+        let Some(anchor) = anchor else { return };
+        let items = self.display_items();
+        let Some(pos) = items.iter().position(|it| *it == anchor) else {
+            return;
+        };
+        if pos != self.view_state.selected_display {
+            self.view_state.selected_display = pos;
+            self.clamp_selection();
+            self.touch();
+        }
     }
 
     /// Show `msg` in the status line (log write failures in the TUI).
@@ -1817,6 +1842,16 @@ impl App {
                     rec.name.trim_end_matches('.').to_ascii_lowercase(),
                     rec.rtype,
                 ));
+            }
+        }
+        // Every host the cache keeps (#531), gone or one a service moved
+        // away from, keeps its address interests' history; reverse names
+        // are no hosts. Kept keys start no query: only
+        // `desired_continuous` does.
+        for (owner, _) in self.records.owners(cache::Store::Hosts) {
+            if !anomalies::is_reverse_ptr(owner) {
+                live.insert((owner.to_string(), rtype::A));
+                live.insert((owner.to_string(), rtype::AAAA));
             }
         }
         for p in &self.unresolved_instances {

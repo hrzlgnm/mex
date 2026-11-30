@@ -29,11 +29,18 @@ A record sent with TTL 0: its owner withdraws it (RFC 6762 §10.1
 _Avoid_: withdrawal, expiry
 
 **Gone** (_mex_):
-A service, unresolved instance or host with nothing live left: every
-record of it lapsed or said goodbye (for a host, also no live SRV names
-it). mex keeps it for the session with its last-known records, asks
-nothing for it, and brings it back to life in place when one of its
-records returns (a service, with its PTR).
+A service, unresolved instance or host that mex keeps for the session
+after it went away, with its last-known records, asking nothing for it:
+- a service once its PTRs all lapsed or said goodbye, even while its
+  SRV is still live; one never enumerated (no PTR) once its own records
+  did;
+- an unresolved instance once its last record lapsed;
+- a host once no live SRV names it, none of its records is live and
+  every service under it is gone.
+
+It comes back to life in place when its records return: a service with
+a live PTR (one never enumerated, with a live record of its own), the
+others with any live record.
 _Avoid_: expired service (for the state), deleted, removed
 _Elsewhere_: avahi and mDNSResponder drop such cache entries and
 report the instance removed (`AVAHI_BROWSER_REMOVE`, a browse

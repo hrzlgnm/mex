@@ -697,15 +697,7 @@ impl App {
         // for every host a live SRV still names (#453) — one that
         // outlived its SRV is nobody's interest, and so is one only a
         // gone service names (#531).
-        let mut hosts: Vec<String> = Vec::new();
-        for svc in self.services.iter().filter(|s| s.is_active) {
-            for host in self.service_live_hosts(svc) {
-                if !hosts.contains(&host) {
-                    hosts.push(host);
-                }
-            }
-        }
-        for host in hosts {
+        for host in self.maintained_hosts() {
             for rec in self.records.host_rows(&host) {
                 scan(rec);
             }
@@ -1065,6 +1057,21 @@ impl App {
             })
     }
 
+    /// The hosts cache maintenance walks (#460, #453): every host a live
+    /// SRV of a live service names, once. One only a gone service names
+    /// is nobody's interest (#531).
+    pub(super) fn maintained_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = Vec::new();
+        for svc in self.services.iter().filter(|s| s.is_active) {
+            for host in self.service_live_hosts(svc) {
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+        }
+        hosts
+    }
+
     /// Earliest point at which the maintenance scan will trigger for an
     /// interest: 80% of TTL past each live row's receipt, minimum
     /// across rows. Matches the scan's coverage exactly (services,
@@ -1105,6 +1112,7 @@ impl App {
         let earliest = self
             .services
             .iter()
+            .filter(|s| s.is_active)
             .flat_map(|s| {
                 // The service's PTR rows are the cache's per-type
                 // store's (#462), alongside its instance's rows (#461).
@@ -1128,11 +1136,18 @@ impl App {
             )
             .filter_map(deadline)
             .min();
-        // The hosts' own rows, as the scan walks them: once per host,
-        // only where some service shows the family (#460).
+        // The hosts' own rows, as the scan walks them: once per host it
+        // maintains (live services' live hosts, #531), only where some
+        // service shows the family (#460).
+        let maintained: HashSet<String> = self
+            .maintained_hosts()
+            .iter()
+            .map(|h| anomalies::host_id(h))
+            .collect();
         let host_earliest = self
             .records
             .host_records()
+            .filter(|rec| maintained.contains(&anomalies::host_id(&rec.name)))
             .filter(|rec| self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype))
             .filter_map(deadline)
             .min();
