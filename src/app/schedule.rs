@@ -457,6 +457,12 @@ impl Scheduler {
         self.known_types.retain(|t| live_types.contains(t));
     }
 
+    /// Forget the duplicate questions overheard on `iface`, which went
+    /// away (#533): they can stand in for nothing there any more.
+    pub(super) fn forget_duplicates_on(&mut self, iface: &str) {
+        self.duplicate_questions.retain(|_, (_, _, on)| on != iface);
+    }
+
     /// Drop the duplicate copy of a question our own manual query just
     /// asked (#394): it must not stand in for a later scheduled send.
     pub(super) fn forget_duplicate(&mut self, name: &str, rtype: u16) {

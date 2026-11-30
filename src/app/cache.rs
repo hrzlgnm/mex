@@ -238,6 +238,34 @@ impl RecordCache {
         instances
     }
 
+    /// Lapse, as of `at`, every record that arrived on the interface
+    /// `name` (#533): by its name, or by its IPv6 `index` for a record
+    /// whose interface name was unresolved. Goodbyes and records already
+    /// lapsed stay as they are. Returns how many lapsed.
+    pub(super) fn lapse_iface(&mut self, name: &str, index: Option<u32>, at: Instant) -> usize {
+        let mut lapsed = 0;
+        let on_it = |r: &browse::RawRecord| {
+            r.iface == name || (r.iface.is_empty() && r.ifindex != 0 && index == Some(r.ifindex))
+        };
+        for rows in [
+            &mut self.ptr,
+            &mut self.subtypes,
+            &mut self.instances,
+            &mut self.hosts,
+        ]
+        .into_iter()
+        .flat_map(|store| store.values_mut())
+        {
+            for r in rows.iter_mut() {
+                if r.ttl > 0 && r.lapsed_at.is_none() && on_it(r) {
+                    r.lapsed_at = Some(at);
+                    lapsed += 1;
+                }
+            }
+        }
+        lapsed
+    }
+
     /// When the instance `(instance, service_type)` went gone (#531): the
     /// latest lapse of its rows, its PTR and subtype PTR rows and its own
     /// (a TXT or NSEC ahead of its SRV), once none of them is live; `None`

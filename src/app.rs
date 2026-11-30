@@ -6,7 +6,7 @@ use denials::AddressDenials;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -896,6 +896,10 @@ pub struct App {
     clamped_gen: Option<u64>,
     /// Cached usable/skipped interface snapshot, refreshed on the 10s tick.
     iface_stats: browse::InterfaceStats,
+    /// The usable interfaces the last eviction pass saw, each with its
+    /// IPv6 index when it has one (#533): one missing from the next pass
+    /// went away, and its records lapse. Empty until the first pass.
+    seen_ifaces: BTreeMap<String, Option<u32>>,
     /// Tests pinned `iface_stats` to fake interfaces: a snapshot refresh (the
     /// 10 s tick, a transmit-hold resume) keeps them.
     #[cfg(test)]
@@ -1352,6 +1356,7 @@ impl App {
             scheduler: Scheduler::default(),
             state_gen: 0,
             clamped_gen: None,
+            seen_ifaces: BTreeMap::new(),
             iface_stats,
             #[cfg(test)]
             ifaces_pinned: false,
@@ -1500,6 +1505,40 @@ impl App {
         self.evict_expired();
         self.follow_selection(anchor);
         self.packet_count != packets_before
+    }
+
+    /// Lapse the records of every interface that went away since the last
+    /// pass (#533): left the usable set, within the `-i` selection, at an
+    /// interface refresh. What was only heard there goes gone by the
+    /// usual rules (#531); copies heard on other interfaces stay live.
+    /// The first pass only learns the interfaces.
+    fn follow_lost_interfaces(&mut self, now: Instant) {
+        let index_of: HashMap<&str, u32> = self
+            .iface_stats
+            .v6
+            .iter()
+            .map(|(name, index)| (name.as_str(), *index))
+            .collect();
+        let current: BTreeMap<String, Option<u32>> = self
+            .query_ifaces()
+            .into_iter()
+            .map(|name| {
+                let index = index_of.get(name.as_str()).copied();
+                (name, index)
+            })
+            .collect();
+        let previous = std::mem::replace(&mut self.seen_ifaces, current);
+        for (name, index) in previous {
+            if self.seen_ifaces.contains_key(&name) {
+                continue;
+            }
+            let lapsed = self.records.lapse_iface(&name, index, now);
+            self.scheduler.forget_duplicates_on(&name);
+            if lapsed > 0 {
+                log::info!("mex: {name} went away; {lapsed} record(s) heard on it lapsed");
+                self.touch();
+            }
+        }
     }
 
     /// Put the cursor back on `anchor` (the item selected before this
@@ -1710,6 +1749,7 @@ impl App {
 
     fn evict_expired(&mut self) {
         let now = Instant::now();
+        self.follow_lost_interfaces(now);
         // Nothing seen is deleted (#531): the cache keeps every row as
         // its owner's last-known observation, and a service whose PTRs
         // all lapsed or said goodbye goes gone and stays for the session.

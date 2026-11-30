@@ -35,6 +35,7 @@ fn ingest(app: &mut App, rec: &browse::RawRecord) {
 }
 mod iface_scope;
 mod input;
+mod lost_iface;
 mod manual_query;
 mod out_of_scope;
 mod own_sends;
