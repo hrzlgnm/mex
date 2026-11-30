@@ -12,14 +12,14 @@ fn diagnostics_hosts_exclude_enumeration_group() {
         .into_iter()
         .find(|(k, _)| k == "hosts")
         .expect("hosts row");
-    assert_eq!(row.1, "0");
+    assert_eq!(row.1, "0 (0 gone)");
     let app = two_group_app();
     let row = app
         .diagnostics_rows()
         .into_iter()
         .find(|(k, _)| k == "hosts")
         .expect("hosts row");
-    assert_eq!(row.1, "2");
+    assert_eq!(row.1, "2 (0 gone)");
 }
 
 #[test]

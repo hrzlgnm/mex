@@ -252,3 +252,49 @@ fn a_gone_host_comes_back_with_its_address() {
     assert!(!app.host_is_gone("test.local"));
     assert_eq!(dumped_host(&app), (Some("live".to_string()), None));
 }
+
+#[test]
+fn the_dump_and_diagnostics_tell_gone_from_live() {
+    let mut app = gone_service();
+    // A second, live service keeps the counts honest.
+    ingest(
+        &mut app,
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Other._http._tcp.local.",
+            120,
+        ),
+    );
+    ingest(
+        &mut app,
+        &raw_record(
+            "Other._http._tcp.local.",
+            rtype::SRV,
+            "SRV",
+            "0 0 81 other.local.",
+            120,
+        ),
+    );
+    let dump = app.state_dump();
+    let state = |instance: &str| {
+        let s = dump
+            .services
+            .iter()
+            .find(|s| s.instance == instance)
+            .expect("dumped");
+        (s.state.clone(), s.gone_for_secs)
+    };
+    let (gone, gone_for) = state("Test");
+    assert_eq!(gone, "gone");
+    let gone_for = gone_for.expect("gone_for_secs");
+    assert!((599..=601).contains(&gone_for), "gone for {gone_for} s");
+    assert_eq!(state("Other"), ("live".to_string(), None));
+    let diag = &dump.diagnostics;
+    assert_eq!(diag.get("services_gone"), Some(&1));
+    assert_eq!(diag.get("hosts_gone"), Some(&1), "test.local is gone");
+    assert_eq!(diag.get("unresolved_gone"), Some(&0));
+    assert_eq!(diagnostics_value(&app, "services"), "2 (1 live, 1 gone)");
+    assert_eq!(diagnostics_value(&app, "hosts"), "2 (1 gone)");
+}

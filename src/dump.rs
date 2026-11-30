@@ -67,6 +67,11 @@ pub struct DumpService {
     /// Live TXT pairs, derived from the TXT records below.
     pub txt_records: Vec<String>,
     pub is_active: bool,
+    /// `live` or `gone` (#531): a gone service is kept for the session.
+    pub state: String,
+    /// How long a gone service has been gone (#531).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_for_secs: Option<u64>,
     pub last_seen_age_secs: u64,
     pub answers: Vec<DumpAnswer>,
     pub questions: Vec<DumpQuestion>,

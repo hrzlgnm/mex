@@ -655,6 +655,35 @@ impl App {
         since
     }
 
+    /// The host keys the Hosts pane groups services under, unknown left out.
+    pub(super) fn host_keys(&self) -> BTreeSet<String> {
+        self.services
+            .iter()
+            .map(|s| Self::host_key(&s.hostname))
+            .filter(|h| !h.is_empty())
+            .collect()
+    }
+
+    /// How many services, hosts and unresolved instances are gone (#531).
+    pub(super) fn gone_counts(&self) -> (usize, usize, usize) {
+        let services = self.services.iter().filter(|s| !s.is_active).count();
+        let hosts = self
+            .host_keys()
+            .iter()
+            .filter(|h| self.host_is_gone(h))
+            .count();
+        let unresolved = self
+            .unresolved_instances
+            .iter()
+            .filter(|p| {
+                self.records
+                    .instance_gone_since(&p.instance, &p.service_type)
+                    .is_some()
+            })
+            .count();
+        (services, hosts, unresolved)
+    }
+
     /// Whether the host `key` is gone (#531): kept and listed, but nothing
     /// about it is live (`App::host_gone_since`).
     pub fn host_is_gone(&self, key: &str) -> bool {

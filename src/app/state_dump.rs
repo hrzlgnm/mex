@@ -116,6 +116,8 @@ impl App {
             addresses,
             txt_records: self.txt_records_for_dump(svc),
             is_active: svc.is_active,
+            state: if svc.is_active { "live" } else { "gone" }.to_string(),
+            gone_for_secs: svc.gone_since.map(|t| t.elapsed().as_secs()),
             last_seen_age_secs: svc.last_seen.elapsed().as_secs(),
             subtypes,
             answers: self
@@ -241,6 +243,10 @@ impl App {
             self.services.iter().filter(|s| s.is_active).count() as u64,
         );
         diagnostics.insert("services_seen_total".to_string(), diag.services_seen_total);
+        let (services_gone, hosts_gone, unresolved_gone) = self.gone_counts();
+        diagnostics.insert("services_gone".to_string(), services_gone as u64);
+        diagnostics.insert("hosts_gone".to_string(), hosts_gone as u64);
+        diagnostics.insert("unresolved_gone".to_string(), unresolved_gone as u64);
         let (tx_v4, tx_v6) = self.query_tx.transmit().flags();
         diagnostics.insert("transmit_v4".to_string(), u64::from(tx_v4));
         diagnostics.insert("transmit_v6".to_string(), u64::from(tx_v6));

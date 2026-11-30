@@ -1076,15 +1076,12 @@ fn expire_answers(app: &mut App, rtype: u16) {
 #[test]
 fn a_service_whose_ptr_expires_turns_inactive_even_with_a_live_srv() {
     let mut app = test_service_app();
-    assert_eq!(
-        diagnostics_value(&app, "services"),
-        "1 (1 active, 0 inactive)"
-    );
+    assert_eq!(diagnostics_value(&app, "services"), "1 (1 live, 0 gone)");
     expire_answers(&mut app, rtype::PTR);
     app.evict_expired();
     assert_eq!(
         diagnostics_value(&app, "services"),
-        "1 (0 active, 1 inactive)",
+        "1 (0 live, 1 gone)",
         "withdrawn although the SRV is still answered"
     );
 }
@@ -1093,16 +1090,10 @@ fn a_service_whose_ptr_expires_turns_inactive_even_with_a_live_srv() {
 fn a_service_seen_only_by_its_srv_turns_inactive_when_it_expires() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &srv_record(120));
-    assert_eq!(
-        diagnostics_value(&app, "services"),
-        "1 (1 active, 0 inactive)"
-    );
+    assert_eq!(diagnostics_value(&app, "services"), "1 (1 live, 0 gone)");
     expire_answers(&mut app, rtype::SRV);
     app.evict_expired();
-    assert_eq!(
-        diagnostics_value(&app, "services"),
-        "1 (0 active, 1 inactive)"
-    );
+    assert_eq!(diagnostics_value(&app, "services"), "1 (0 live, 1 gone)");
 }
 
 #[test]
@@ -1444,7 +1435,7 @@ fn late_ptr_lands_on_confirmed_service_without_unresolved_copy() {
     assert_eq!(app.services.len(), 1);
     assert!(app.unresolved_instances.is_empty());
     assert_eq!(live_ptr_rows(&app).len(), 1);
-    assert_eq!(unresolved_instance_count(&app), "0");
+    assert_eq!(unresolved_instance_count(&app), "0 (0 gone)");
 }
 
 #[test]
@@ -1527,7 +1518,7 @@ fn ptr_before_srv_still_parks_unresolved_until_promotion() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     assert_eq!(app.unresolved_instances.len(), 1);
-    assert_eq!(unresolved_instance_count(&app), "1");
+    assert_eq!(unresolved_instance_count(&app), "1 (0 gone)");
     ingest(&mut app, &srv_record(120));
     assert!(app.unresolved_instances.is_empty());
     assert_eq!(live_ptr_rows(&app).len(), 1);
