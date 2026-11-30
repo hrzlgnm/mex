@@ -40,11 +40,11 @@ fn continuous_backoff_doubles_to_the_hourly_cap() {
 }
 
 #[test]
-fn refresh_postpones_the_stream_or_starts_one() {
+fn maintenance_postpones_the_query_or_starts_one() {
     let now = Instant::now();
     let k = key("_http._tcp.local", rtype::PTR);
     let mut s = seeded(&k.0, k.1, Duration::from_secs(8), now);
-    s.postpone_continuous_for_refresh(&key("_HTTP._tcp.local", rtype::PTR), now);
+    s.postpone_continuous_for_maintenance(&key("_HTTP._tcp.local", rtype::PTR), now);
     assert_eq!(
         s.continuous()[&k].next_due,
         now + Duration::from_secs(8),
@@ -53,14 +53,14 @@ fn refresh_postpones_the_stream_or_starts_one() {
 
     let mut fresh = Scheduler::default();
     let host = key("printer.local", rtype::A);
-    fresh.postpone_continuous_for_refresh(&host, now);
+    fresh.postpone_continuous_for_maintenance(&host, now);
     let entry = &fresh.continuous()[&Scheduler::continuous_key(&host.0, host.1)];
     assert_eq!(entry.next_due, now + Duration::from_secs(1));
     assert_eq!(entry.qname, "printer.local");
 }
 
 #[test]
-fn overheard_question_suppresses_our_duplicate_once() {
+fn duplicate_question_suppresses_our_send_once() {
     let q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
     let ka = raw_record(
         "_ipp._tcp.local.",
@@ -70,22 +70,22 @@ fn overheard_question_suppresses_our_duplicate_once() {
         4500,
     );
     let mut s = Scheduler::default();
-    s.note_overheard(&q, std::slice::from_ref(&ka));
+    s.note_duplicate(&q, std::slice::from_ref(&ka));
     let local = [browse::KnownAnswer {
         target: "Printer._ipp._tcp.local".to_string(),
         ttl: 4500,
         iface: String::new(),
     }];
     let k = key("_ipp._tcp.local", rtype::PTR);
-    assert!(s.suppressed_by_overheard(&k, &local), "remote KAs ⊆ ours");
+    assert!(s.suppressed_by_duplicate(&k, &local), "remote KAs ⊆ ours");
     assert!(
-        !s.suppressed_by_overheard(&k, &local),
-        "an overheard question suppresses only once"
+        !s.suppressed_by_duplicate(&k, &local),
+        "a duplicate question suppresses only once"
     );
 }
 
 #[test]
-fn overheard_question_with_extra_known_answers_does_not_suppress() {
+fn duplicate_question_with_extra_known_answers_does_not_suppress() {
     let q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
     let kas = [
         raw_record(
@@ -104,13 +104,13 @@ fn overheard_question_with_extra_known_answers_does_not_suppress() {
         ),
     ];
     let mut s = Scheduler::default();
-    s.note_overheard(&q, &kas);
+    s.note_duplicate(&q, &kas);
     let local = [browse::KnownAnswer {
         target: "a._ipp._tcp.local".to_string(),
         ttl: 4500,
         iface: String::new(),
     }];
-    assert!(!s.suppressed_by_overheard(&key("_ipp._tcp.local", rtype::PTR), &local));
+    assert!(!s.suppressed_by_duplicate(&key("_ipp._tcp.local", rtype::PTR), &local));
 }
 
 #[test]
@@ -185,13 +185,13 @@ fn a_response_to_questions_asked_together_names_one_question_every_time() {
 }
 
 #[test]
-fn refresh_postpones_the_stream_of_the_same_name_only() {
-    // RFC 6762 §16: A-Z fold, other bytes compare exactly. A refresh in
-    // another ASCII case postpones the stream of its name...
+fn maintenance_postpones_the_query_of_the_same_name_only() {
+    // RFC 6762 §16: A-Z fold, other bytes compare exactly. A maintenance query in
+    // another ASCII case postpones the query of its name...
     let now = Instant::now();
     let stream = Scheduler::continuous_key("\u{00C9}clair._http._tcp.local", rtype::SRV);
     let mut s = seeded(&stream.0, stream.1, Duration::from_secs(8), now);
-    s.postpone_continuous_for_refresh(&key("\u{00C9}CLAIR._HTTP._tcp.local", rtype::SRV), now);
+    s.postpone_continuous_for_maintenance(&key("\u{00C9}CLAIR._HTTP._tcp.local", rtype::SRV), now);
     assert_eq!(
         s.continuous()[&stream].next_due,
         now + Duration::from_secs(8),
@@ -202,10 +202,13 @@ fn refresh_postpones_the_stream_of_the_same_name_only() {
         1,
         "no second stream for the same name"
     );
-    // ...while `é` (U+00E9) is another name: its own stream starts,
-    // and the `É` stream keeps its time.
+    // ...while `é` (U+00E9) is another name: its own query starts,
+    // and the `É` query keeps its time.
     let later = now + Duration::from_secs(30);
-    s.postpone_continuous_for_refresh(&key("\u{00E9}clair._http._tcp.local", rtype::SRV), later);
+    s.postpone_continuous_for_maintenance(
+        &key("\u{00E9}clair._http._tcp.local", rtype::SRV),
+        later,
+    );
     assert_eq!(s.continuous().len(), 2);
     assert_eq!(
         s.continuous()[&stream].next_due,
@@ -214,21 +217,21 @@ fn refresh_postpones_the_stream_of_the_same_name_only() {
 }
 
 #[test]
-fn eviction_keeps_refresh_summaries_of_live_names_by_ascii_case_only() {
+fn eviction_keeps_maintenance_summaries_of_live_names_by_ascii_case_only() {
     // Requery keys keep wire case; live names are ASCII-lowercased.
     // `ÉCLAIR` is the live `Éclair`, while `éclair` (U+00E9) is another,
     // dead name (RFC 6762 §16).
     let now = Instant::now();
     let mut s = Scheduler::default();
-    s.requeries_mut()
+    s.maintenance_mut()
         .insert(key("\u{00C9}CLAIR._HTTP._tcp.local", rtype::SRV), (now, 1));
-    s.requeries_mut()
+    s.maintenance_mut()
         .insert(key("\u{00E9}clair._http._tcp.local", rtype::SRV), (now, 1));
     s.evict(HashSet::from([Scheduler::continuous_key(
         "\u{00C9}clair._http._tcp.local",
         rtype::SRV,
     )]));
-    let left: Vec<_> = s.requeries().keys().cloned().collect();
+    let left: Vec<_> = s.maintenance().keys().cloned().collect();
     assert_eq!(left, [key("\u{00C9}CLAIR._HTTP._tcp.local", rtype::SRV)]);
 }
 
@@ -254,21 +257,21 @@ fn enumeration_goodbye_drops_the_known_answer_but_keeps_the_type() {
 }
 
 #[test]
-fn stale_overheard_question_suppresses_nothing() {
-    let Some(old) = Instant::now().checked_sub(OVERHEARD_WINDOW + Duration::from_secs(1)) else {
+fn stale_duplicate_question_suppresses_nothing() {
+    let Some(old) = Instant::now().checked_sub(DUPLICATE_WINDOW + Duration::from_secs(1)) else {
         return; // host clock too young to backdate
     };
     let mut s = Scheduler::default();
     let q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
-    s.note_overheard(&q, &[]);
-    for (seen, _, _) in s.overheard_mut().values_mut() {
+    s.note_duplicate(&q, &[]);
+    for (seen, _, _) in s.duplicate_questions_mut().values_mut() {
         *seen = old;
     }
-    assert!(!s.suppressed_by_overheard(&key("_ipp._tcp.local", rtype::PTR), &[]));
+    assert!(!s.suppressed_by_duplicate(&key("_ipp._tcp.local", rtype::PTR), &[]));
 }
 
 #[test]
-fn overheard_known_answers_only_count_on_their_own_link() {
+fn duplicate_question_known_answers_only_count_on_their_own_iface() {
     let mut q = raw_record("_ipp._tcp.local.", rtype::PTR, "PTR", "", 0);
     q.iface = "eth0".to_string();
     let ka = raw_record(
@@ -287,40 +290,40 @@ fn overheard_known_answers_only_count_on_their_own_link() {
     };
     let k = key("_ipp._tcp.local", rtype::PTR);
     let mut s = Scheduler::default();
-    s.note_overheard(&q, std::slice::from_ref(&ka));
-    // The remote querier listed P; we know P only from another link,
+    s.note_duplicate(&q, std::slice::from_ref(&ka));
+    // The remote querier listed P; we know P only from another interface,
     // so our query would not carry it there: not a duplicate.
-    assert!(!s.suppressed_by_overheard(&k, &local("wlan0")));
-    // Known on the same link: the overheard query stands in for ours.
-    assert!(s.suppressed_by_overheard(&k, &local("eth0")));
+    assert!(!s.suppressed_by_duplicate(&k, &local("wlan0")));
+    // Known on the same interface: the duplicate question stands in for ours.
+    assert!(s.suppressed_by_duplicate(&k, &local("eth0")));
 }
 
 #[test]
 fn advancing_or_postponing_keeps_existing_deadlines_honest() {
     let now = Instant::now();
-    // No stream for the key: advancing creates none.
+    // No query for the key: advancing creates none.
     let mut s = Scheduler::default();
     s.advance_continuous(&key("_ipp._tcp.local", rtype::PTR), now);
     assert!(s.continuous().is_empty());
-    // A stream already due later than the refresh floor keeps its time.
+    // A query already due later than the maintenance floor keeps its time.
     let k = key("_http._tcp.local", rtype::PTR);
     let mut s = seeded(&k.0, k.1, Duration::from_secs(8), now);
     let later = now + Duration::from_secs(3600);
     s.continuous_mut().get_mut(&k).unwrap().next_due = later;
-    s.postpone_continuous_for_refresh(&k, now);
+    s.postpone_continuous_for_maintenance(&k, now);
     assert_eq!(s.continuous()[&k].next_due, later);
 }
 
 #[test]
-fn eviction_drops_refresh_summaries_of_dead_interests() {
+fn eviction_drops_maintenance_summaries_of_dead_interests() {
     let now = Instant::now();
     let mut s = Scheduler::default();
-    s.requeries_mut()
+    s.maintenance_mut()
         .insert(key("_HTTP._tcp.local", rtype::PTR), (now, 1));
-    s.requeries_mut()
+    s.maintenance_mut()
         .insert(key("gone.local", rtype::A), (now, 1));
     s.evict(HashSet::from([key("_http._tcp.local", rtype::PTR)]));
-    let left: Vec<_> = s.requeries().keys().cloned().collect();
+    let left: Vec<_> = s.maintenance().keys().cloned().collect();
     assert_eq!(
         left,
         [key("_HTTP._tcp.local", rtype::PTR)],

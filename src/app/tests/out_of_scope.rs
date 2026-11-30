@@ -142,7 +142,7 @@ fn sighting_on_shared_host_is_recorded_once_for_the_host() {
 }
 
 #[test]
-fn sighting_for_pending_instance_is_attributed() {
+fn sighting_for_unresolved_instance_is_attributed() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     assert!(app.services.is_empty(), "instance still pending");
@@ -267,11 +267,11 @@ fn out_of_scope_records_never_drive_queries() {
         &mut app,
         &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
-    assert!(!app.scheduler.requeries().keys().any(|k| k.1 == 6));
+    assert!(!app.scheduler.maintenance().keys().any(|k| k.1 == 6));
     assert!(!app.scheduler.continuous().keys().any(|k| k.1 == 6));
     assert!(!app
         .scheduler
-        .refresh_rows()
+        .maintenance_rows()
         .keys()
         .any(|r| r.1 == rtype::SOA));
 }
@@ -729,7 +729,7 @@ fn host_sighting_keeps_one_finding_per_source() {
         "[fe80::7eff:4dff:fe15:7f88%2]:5353".to_string(),
     ];
     want.sort();
-    assert_eq!(got, want, "one finding per responder and link");
+    assert_eq!(got, want, "one finding per responder and interface");
     // The service's host block shows one row per responder.
     app.evict_expired();
     select_instance(&mut app, "Fritzel");
@@ -741,9 +741,9 @@ fn host_sighting_keeps_one_finding_per_source() {
 }
 
 #[test]
-fn same_source_on_two_links_keeps_a_sighting_per_link() {
-    // One IPv4 address heard on two links: two responders. A goodbye
-    // on one link leaves the other link's finding in place.
+fn same_source_on_two_ifaces_keeps_a_sighting_per_iface() {
+    // One IPv4 address heard on two interfaces: two responders. A goodbye
+    // on one interface leaves the other interface's finding in place.
     let mut app = App::new().unwrap();
     let on = |ifindex: u32, iface: &str, ttl: u32| {
         let mut soa = raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=30", ttl);
@@ -794,9 +794,9 @@ fn expired_srv_no_longer_makes_its_target_an_owned_host() {
 }
 
 #[test]
-fn same_querier_on_two_links_keeps_a_question_finding_per_link() {
+fn same_querier_on_two_ifaces_keeps_a_question_finding_per_iface() {
     // One querier address asking an out-of-scope question on two
-    // links: two findings, named with their links.
+    // interfaces: two findings, named with their interfaces.
     let mut app = App::new().unwrap();
     let querier: SocketAddr = "169.254.1.1:5353".parse().unwrap();
     for (ifindex, iface) in [(2, "enp0s25"), (3, "wlan0")] {

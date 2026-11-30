@@ -86,7 +86,7 @@ fn subtype_after_srv_merges_into_live_service() {
         .iter()
         .any(|r| r.rtype == rtype::PTR && r.name == "_printer._sub._http._tcp.local."));
     // No stranded pending entry for the confirmed instance.
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn subtype_without_underscore_and_restricted_characters_is_valid() {
     );
 
     assert_eq!(
-        app.pending_instances[0].subtypes,
+        app.unresolved_instances[0].subtypes,
         vec![b"%%0B3BFD96-5017-44DB-96E1-BEC3451F7DE2".to_vec()]
     );
     assert!(!app
@@ -314,7 +314,7 @@ fn enum_subtype_targets_with_lossy_collisions_remain_distinct() {
 }
 
 #[test]
-fn reverse_ptr_creates_no_pending_service() {
+fn reverse_ptr_creates_no_unresolved_instance() {
     // Reverse-mapping PTRs map addresses to hostnames; they are not
     // service enumeration and must not seed (phantom) services.
     let mut app = App::new().unwrap();
@@ -338,7 +338,7 @@ fn reverse_ptr_creates_no_pending_service() {
     };
     app.ingest_event(&ev);
     assert!(app.services.is_empty());
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert!(
         app.anomalies()
             .iter()
@@ -1384,9 +1384,9 @@ fn txt_before_ptr_keeps_dotted_instance_label() {
         &mut app,
         &dotted_instance_record(rtype::TXT, "TXT", "uga=http://uga.bung"),
     );
-    assert_eq!(app.pending_instances.len(), 1);
-    assert_eq!(app.pending_instances[0].instance, "Á.a");
-    assert_eq!(app.pending_instances[0].service_type, "_test._tcp.local");
+    assert_eq!(app.unresolved_instances.len(), 1);
+    assert_eq!(app.unresolved_instances[0].instance, "Á.a");
+    assert_eq!(app.unresolved_instances[0].service_type, "_test._tcp.local");
 }
 
 #[test]
@@ -1422,11 +1422,11 @@ fn single_label_srv_and_txt_owners_are_ignored() {
         &raw_record("local.", rtype::TXT, "TXT", "k=v", 120),
     );
     assert!(app.services.is_empty());
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
 }
 
 /// The diagnostics "pending inst" value.
-fn pending_instance_count(app: &App) -> String {
+fn unresolved_instance_count(app: &App) -> String {
     let rows = app.diagnostics_rows();
     let (_, value) = rows
         .iter()
@@ -1436,14 +1436,14 @@ fn pending_instance_count(app: &App) -> String {
 }
 
 #[test]
-fn late_ptr_lands_on_confirmed_service_without_pending_copy() {
+fn late_ptr_lands_on_confirmed_service_without_unresolved_copy() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &srv_record(120));
     ingest(&mut app, &ptr_record(4500));
     assert_eq!(app.services.len(), 1);
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert_eq!(live_ptr_rows(&app).len(), 1);
-    assert_eq!(pending_instance_count(&app), "0");
+    assert_eq!(unresolved_instance_count(&app), "0");
 }
 
 #[test]
@@ -1453,12 +1453,12 @@ fn repeated_late_ptrs_refresh_the_service_row_only() {
     for _ in 0..3 {
         ingest(&mut app, &ptr_record(4500));
     }
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert_eq!(live_ptr_rows(&app).len(), 1);
 }
 
 #[test]
-fn late_ptr_after_goodbye_reactivates_without_pending_copy() {
+fn late_ptr_after_goodbye_reactivates_without_unresolved_copy() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &srv_record(120));
     ingest(&mut app, &ptr_record(4500));
@@ -1466,7 +1466,7 @@ fn late_ptr_after_goodbye_reactivates_without_pending_copy() {
     assert!(!app.services[0].is_active);
     ingest(&mut app, &ptr_record(4500));
     assert!(app.services[0].is_active);
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
 }
 
 #[test]
@@ -1484,7 +1484,7 @@ fn late_ptr_with_other_wire_case_matches_confirmed_service() {
         ),
     );
     assert_eq!(app.services.len(), 1);
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
 }
 
 #[test]
@@ -1508,7 +1508,7 @@ fn late_ptr_for_dotted_instance_lands_on_confirmed_service() {
     );
     ingest(&mut app, &ptr);
     assert_eq!(app.services.len(), 1);
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
 }
 
 #[test]
@@ -1518,17 +1518,17 @@ fn own_question_after_late_ptr_is_filed_once_on_the_service() {
     ingest(&mut app, &ptr_record(4500));
     app.route_own_question("Test._http._tcp.local.", rtype::TXT, false);
     assert_eq!(app.services[0].questions.len(), 1);
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
 }
 
 #[test]
-fn ptr_before_srv_still_parks_in_pending_until_promotion() {
+fn ptr_before_srv_still_parks_unresolved_until_promotion() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
-    assert_eq!(app.pending_instances.len(), 1);
-    assert_eq!(pending_instance_count(&app), "1");
+    assert_eq!(app.unresolved_instances.len(), 1);
+    assert_eq!(unresolved_instance_count(&app), "1");
     ingest(&mut app, &srv_record(120));
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert_eq!(live_ptr_rows(&app).len(), 1);
 }
 
@@ -1615,15 +1615,15 @@ fn a_query_s_additional_records_are_never_filed_nor_known_answers() {
     assert!(app.enum_ordered_answers(&app.enum_entries[0]).is_empty());
     assert!(app.scheduler.enum_known().is_empty());
     assert!(app.sightings.is_empty(), "{:#?}", app.sightings.len());
-    let overheard = app
+    let duplicate_questions = app
         .scheduler
-        .overheard()
+        .duplicate_questions()
         .get(&("_services._dns-sd._udp.local".to_string(), rtype::PTR))
-        .expect("the question is overheard");
+        .expect("the duplicate question is kept");
     assert!(
-        overheard.1.is_empty(),
+        duplicate_questions.1.is_empty(),
         "no known answers: {:?}",
-        overheard.1
+        duplicate_questions.1
     );
 }
 
@@ -1752,7 +1752,7 @@ fn nonzero_opcode_response_is_ignored_but_logged_and_counted() {
 
 #[test]
 fn nonzero_opcode_query_files_no_question_and_moves_no_schedule() {
-    // RFC 6762 §18.3 (#427): no Questions row, and no overheard entry
+    // RFC 6762 §18.3 (#427): no Questions row, and no duplicate-question entry
     // for §7.3 duplicate suppression.
     let mut app = App::new().unwrap();
     let mut ev = query_event(
@@ -1766,7 +1766,7 @@ fn nonzero_opcode_query_files_no_question_and_moves_no_schedule() {
     ev.raw_bytes = header(OPCODE_UPDATE);
     ingest_packet(&mut app, ev);
     assert!(app.enum_entries.iter().all(|e| e.questions.is_empty()));
-    assert!(app.scheduler.overheard().is_empty());
+    assert!(app.scheduler.duplicate_questions().is_empty());
     assert_eq!(app.diagnostics.opcode_ignored, 1);
     // OPCODE 0 is handled as before.
     let mut ev = query_event(
@@ -1780,7 +1780,7 @@ fn nonzero_opcode_query_files_no_question_and_moves_no_schedule() {
     ev.raw_bytes = header(0);
     ingest_packet(&mut app, ev);
     assert_eq!(app.enum_entries[0].questions.len(), 1);
-    assert!(!app.scheduler.overheard().is_empty());
+    assert!(!app.scheduler.duplicate_questions().is_empty());
     assert_eq!(app.diagnostics.opcode_ignored, 1);
 }
 
@@ -1827,10 +1827,10 @@ fn a_message_with_nonzero_opcode_and_rcode_is_still_counted() {
 }
 
 #[test]
-fn a_nonzero_rcode_response_never_decides_the_evidence_link() {
-    // #435: with the address query's links unknown, the unresolved-target
-    // evidence takes its link from the retained responses for the host. An
-    // RCODE 3 reply is ignored, so its link (eth9) never stands in.
+fn a_nonzero_rcode_response_never_decides_the_evidence_iface() {
+    // #435: with the address query's interfaces unknown, the unresolved-target
+    // evidence takes its interface from the retained responses for the host. An
+    // RCODE 3 reply is ignored, so its interface (eth9) never stands in.
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
@@ -2013,12 +2013,12 @@ fn stale_cached_ptr_does_not_reactivate_service_on_promotion() {
     assert!(!app.services[0].is_active);
 
     // A stale PTR (expired, still in grace) sitting in the cache for a
-    // pending instance of the same name. Promoting it must not replay it
+    // unresolved instance of the same name. Promoting it must not replay it
     // as a live announcement.
     let mut stale = ptr_record(10);
     stale.received_at = Instant::now() - Duration::from_secs(50);
     app.records.insert(&stale);
-    app.pending_instances.push(PendingService {
+    app.unresolved_instances.push(UnresolvedInstance {
         instance: "Test".to_string(),
         service_type: "_http._tcp.local.".to_string(),
         subtypes: Vec::new(),

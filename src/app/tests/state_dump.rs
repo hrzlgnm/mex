@@ -205,9 +205,9 @@ fn dump_reports_interest_query_state_and_truncation() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    // Age the SRV into the refresh window and drive one refresh.
+    // Age the SRV into the maintenance window and drive one maintenance query.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
-    app.requery_expiring();
+    app.maintain_expiring();
     app.flush_outbox();
     let dump = app.state_dump();
     let srv = dump
@@ -225,7 +225,7 @@ fn dump_reports_interest_query_state_and_truncation() {
     assert!(srv.last_observed_age_secs.is_none());
 
     // Flood one service question from distinct sources past the
-    // safety cap (the earlier self SRV refresh already holds one row,
+    // safety cap (the earlier self SRV maintenance query already holds one row,
     // so QUESTION_CAP more pushes evict exactly once).
     for i in 0..QUESTION_CAP {
         let src: std::net::SocketAddr = format!("192.168.{}.{}:5353", 1 + i / 200, 10 + i % 200)
@@ -247,7 +247,7 @@ fn dump_reports_interest_query_state_and_truncation() {
     assert_eq!(svc.questions.len(), QUESTION_CAP);
     assert!(svc.questions_truncated);
     assert_eq!(svc.questions_dropped, 1);
-    // The interest records who asked last and on which link.
+    // The interest records who asked last and on which interface.
     let ptr = dump
         .interests
         .iter()

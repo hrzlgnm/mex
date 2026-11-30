@@ -125,7 +125,7 @@ fn names_fold_ascii_only() {
 }
 
 #[test]
-fn one_asking_on_each_of_two_links_is_no_repeat() {
+fn one_asking_on_each_of_two_ifaces_is_no_repeat() {
     let mut app = App::new().unwrap();
     let now = Instant::now();
     for (i, (iface, ifindex)) in [("eth0", 2), ("wlan0", 3)].into_iter().enumerate() {
@@ -237,7 +237,7 @@ fn an_out_of_scope_question_still_expires_after_the_grace() {
 }
 
 #[test]
-fn a_storm_for_a_pending_instance_parks_on_it_and_moves_on_promotion() {
+fn a_storm_for_an_unresolved_instance_parks_on_it_and_moves_on_promotion() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     let before = app.sightings.len();
@@ -265,7 +265,7 @@ fn a_storm_for_a_pending_instance_parks_on_it_and_moves_on_promotion() {
 }
 
 #[test]
-fn a_pending_instance_of_another_name_leaves_the_storm_unowned() {
+fn an_unresolved_instance_of_another_name_leaves_the_storm_unowned() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     storm_at(&mut app, "echo-dot.local.", 4, Duration::from_millis(200));
@@ -295,7 +295,7 @@ fn a_storm_claimed_by_a_new_row_is_counted_once() {
 }
 
 #[test]
-fn a_violation_on_one_link_stays_on_that_link() {
+fn a_violation_on_one_iface_stays_on_that_iface() {
     let mut app = App::new().unwrap();
     storm_at(&mut app, "echo-dot.local.", 2, Duration::from_millis(200));
     let mut ev = query_event(

@@ -22,7 +22,7 @@ struct AaCount {
 /// ignore it). Every querier is held to it, one-shot or probing alike.
 /// Each finding goes on the querier's Questions row of every service the
 /// question files under, with how many of that question's retained
-/// queries carried the bit, counted per link as `QuestionTally` says.
+/// queries carried the bit, counted per interface as `QuestionTally` says.
 pub(super) fn check_query_aa_bit(
     questions: &[QuestionView<'_>],
     events: &[Event],

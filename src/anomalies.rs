@@ -36,7 +36,7 @@ pub(crate) use scope::visible_scope;
 pub const ENUMERATION_SERVICE: &str = "enumeration";
 
 /// Catch-all service identity for out-of-scope sightings whose owner
-/// name matches no known service, pending instance or host (e.g. a
+/// name matches no known service, unresolved instance or host (e.g. a
 /// router's `fritz.box.` SOA). Shown in the diagnostics overlay and dumps.
 pub const UNATTRIBUTED_SERVICE: &str = "unattributed";
 
@@ -75,7 +75,7 @@ pub(crate) fn is_mdns_question_type(rtype: u16) -> bool {
     is_mdns_common_type(rtype) || rtype == rtype::ANY
 }
 
-/// Service identity for a confirmed or pending instance: its
+/// Service identity for a confirmed or unresolved instance: its
 /// presentation-form name (`browse::instance_name`), so a dot inside
 /// the instance label never merges two instances (#386).
 pub fn service_id(instance: &str, service_type: &str) -> String {
@@ -96,7 +96,7 @@ pub fn name_key(name: &str) -> String {
     name.trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// The one-second floor between two multicasts of one thing on one link
+/// The one-second floor between two multicasts of one thing on one interface
 /// (RFC 6762 §5.2, §6), also how far back a copy's trigger can lie.
 pub(crate) use rate::MIN_GAP;
 
@@ -286,7 +286,7 @@ pub struct Anomaly {
 }
 
 /// Sources that announce the same address set for a hostname on one
-/// link, with the device name behind them when one is known (#246).
+/// interface, with the device name behind them when one is known (#246).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Responder {
     pub sources: Vec<String>,
@@ -323,7 +323,7 @@ pub struct Snapshot<'a> {
     /// Lowercased hostnames with a queued address (suppresses
     /// `unresolved-srv-target` while the address is in flight).
     pub pending_hosts: HashSet<String>,
-    /// Observed questions flattened across services, pending instances,
+    /// Observed questions flattened across services, unresolved instances,
     /// and enumeration rows. The owning service id rides along
     /// (`service_id`, or `enumeration`).
     pub questions: Vec<QuestionView<'a>>,
@@ -387,14 +387,14 @@ pub struct QuestionView<'a> {
     /// port-0 sends) need it as an address.
     pub source: SocketAddr,
     /// The querier as findings name it: `address@iface` (or the IPv6
-    /// zone) when the ingress link is known, like
-    /// `RawRecord::source_label`, so one address on two links stays two
+    /// zone) when the ingress interface is known, like
+    /// `RawRecord::source_label`, so one address on two interfaces stays two
     /// findings.
     pub source_label: String,
-    /// The ingress link it was asked on (interface name and index), when
+    /// The ingress interface it was asked on (interface name and index), when
     /// the view stands for one asking: a question sighting. `None` for a
-    /// Questions row, which stands for every link the querier asked on.
-    pub link: Option<(&'a str, u32)>,
+    /// Questions row, which stands for every interface the querier asked on.
+    pub iface: Option<(&'a str, u32)>,
 }
 
 /// One transmitted A/AAAA lookup for a live SRV target.
@@ -411,11 +411,11 @@ fn is_live(rec: &RawRecord, now: Instant) -> bool {
     rec.ttl > 0 && now.duration_since(rec.received_at).as_secs() as u32 <= rec.ttl
 }
 
-/// Responders on one link announcing different live address sets for one
+/// Responders on one interface announcing different live address sets for one
 /// hostname and family (#247). Sources with identical sets form one
 /// responder group (one device on several transports); a source with no
 /// address of a family is absent from that family. Groups that answer
-/// from an address the hostname announces on that link (either family)
+/// from an address the hostname announces on that interface (either family)
 /// are the host itself, one NIC each, and merge into one responder: a
 /// multi-homed host answering per interface (RFC 6762 §6.2, §14) is not
 /// a conflict (#271). Warning when any
@@ -429,12 +429,12 @@ fn check_conflicting_answers(
     out: &mut Vec<Anomaly>,
 ) {
     use std::collections::{BTreeMap, BTreeSet};
-    // (family, link) -> source -> (label, addresses), plus any flush bit.
+    // (family, interface) -> source -> (label, addresses), plus any flush bit.
     type Sets = BTreeMap<SocketAddr, (String, BTreeSet<String>)>;
-    // Link = interface name plus index: a name can be unknown, and two
-    // unnamed links must not merge.
+    // Interface = interface name plus index: a name can be unknown, and two
+    // unnamed interfaces must not merge.
     let mut groups: BTreeMap<(u16, String, u32), (Sets, bool)> = BTreeMap::new();
-    // (link) -> every address the hostname announces there, both families.
+    // (interface) -> every address the hostname announces there, both families.
     let mut host_ips: BTreeMap<(String, u32), BTreeSet<std::net::IpAddr>> = BTreeMap::new();
     for rec in &view.records {
         if !matches!(rec.rtype, rtype::A | rtype::AAAA) || !is_live(rec, now) {
@@ -503,7 +503,7 @@ fn check_conflicting_answers(
         } else {
             Severity::Info
         };
-        let link = match (iface.is_empty(), ifindex) {
+        let iface = match (iface.is_empty(), ifindex) {
             (false, _) => format!(" on {iface}"),
             (true, 0) => String::new(),
             (true, index) => format!(" on #{index}"),
@@ -529,7 +529,7 @@ fn check_conflicting_answers(
             rdata: None,
             source: None,
             message: format!(
-                "{} responders disagree on {} {family}{link}: {}",
+                "{} responders disagree on {} {family}{iface}: {}",
                 responders.len(),
                 view.host,
                 detail.join("; ")
@@ -803,7 +803,7 @@ fn dedup(mut items: Vec<Anomaly>) -> Vec<Anomaly> {
         // sources (IPv4 and IPv6, several NICs) must keep a finding per
         // source, or only the first source's row would show it. Record
         // findings name the interface-qualified `source_label()`, so one
-        // address heard on two links also keeps a finding per link.
+        // address heard on two interfaces also keeps a finding per interface.
         // Context-gated kinds also key on the message below, where the
         // same rdata via multicast vs unicast (or answer vs authority) is
         // a different verdict and must not collapse.
@@ -813,8 +813,8 @@ fn dedup(mut items: Vec<Anomaly>) -> Vec<Anomaly> {
             | AnomalyKind::UnsupportedType
             | AnomalyKind::NoFlush
             | AnomalyKind::UnresolvedSrvTarget => a.message.clone(),
-            // One finding per (host, family, link): the analyzer emits
-            // one per group, and the message names the link.
+            // One finding per (host, family, interface): the analyzer emits
+            // one per group, and the message names the interface.
             AnomalyKind::ConflictingAnswers => a.message.clone(),
             _ => String::new(),
         };

@@ -8,11 +8,11 @@ mod answer_sections;
 mod answers_scroll;
 mod apple_shaped;
 mod batches;
-mod browse_due;
 mod cache;
 mod capture;
 mod capture_snapshots;
 mod conflicting_answers;
+mod continuous_due;
 mod denials;
 mod devices;
 mod diagnostics;
@@ -32,13 +32,13 @@ fn ingest(app: &mut App, rec: &browse::RawRecord) {
     let ev = event_for(rec);
     app.ingest_event(&ev);
 }
+mod iface_scope;
 mod input;
-mod link_scope;
-mod manual_refresh;
+mod manual_query;
 mod out_of_scope;
 mod own_sends;
-mod per_link;
-mod per_link_copies;
+mod per_iface;
+mod per_iface_copies;
 mod per_nic_answers;
 mod question_window;
 mod questions;
@@ -131,10 +131,10 @@ fn event_for(rec: &browse::RawRecord) -> browse::Event {
     }
 }
 
-/// Backdate the refresh schedule of every tracked row of a question
-/// so the next `requery_expiring` pass treats its attempt as due.
-fn make_refresh_due(app: &mut App, name: &str, rtype: u16) {
-    for (row, state) in app.scheduler.refresh_rows_mut().iter_mut() {
+/// Backdate the maintenance schedule of every tracked row of a question
+/// so the next `maintain_expiring` pass treats its attempt as due.
+fn make_maintenance_due(app: &mut App, name: &str, rtype: u16) {
+    for (row, state) in app.scheduler.maintenance_rows_mut().iter_mut() {
         if row.0 == name && row.1 == rtype {
             state.next_due = Instant::now() - Duration::from_millis(1);
         }
@@ -298,7 +298,7 @@ fn select_instance(app: &mut App, instance: &str) {
     app.clamp_selection();
 }
 
-/// Enumeration rows from two responders share one refresh key: a
+/// Enumeration rows from two responders share one maintenance key: a
 /// short-TTL row that keeps being answered, and a long-TTL row whose
 /// responder went silent, sitting inside its 80-100% window.
 fn app_with_stale_enum_row() -> App {
@@ -668,7 +668,7 @@ fn conflicts(app: &App) -> Vec<anomalies::Anomaly> {
     findings_of(app, anomalies::AnomalyKind::ConflictingAnswers)
 }
 
-fn on_link(mut rec: browse::RawRecord, iface: &str, ifindex: u32) -> browse::RawRecord {
+fn on_iface(mut rec: browse::RawRecord, iface: &str, ifindex: u32) -> browse::RawRecord {
     rec.iface = iface.to_string();
     rec.ifindex = ifindex;
     rec

@@ -633,12 +633,12 @@ fn headless_a_replay_runs_to_the_end_of_its_capture() {
 }
 
 #[test]
-fn a_replay_never_takes_this_hosts_links_or_addresses() {
+fn a_replay_never_takes_this_hosts_ifaces_or_addresses() {
     let mut app = replay(pcap(&[]), 0.0, None);
     app.last_ip_refresh = Instant::now() - Duration::from_secs(3600);
     app.tick();
     assert!(app.local_ips.is_empty());
-    assert!(app.link_stats.v4.is_empty() && app.link_stats.v6.is_empty());
+    assert!(app.iface_stats.v4.is_empty() && app.iface_stats.v6.is_empty());
 }
 
 #[test]

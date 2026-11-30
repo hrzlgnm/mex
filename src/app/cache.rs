@@ -13,8 +13,8 @@
 //! the per-instance store's, read through the service view, and the
 //! live-SRV host rule (#453) is a cache lookup. Since #462 the PTR
 //! and subtype PTR stores hold those rows per type, so services,
-//! pending instances and enumeration rows are views over them: a
-//! pending instance is a cache entry without an SRV yet, and
+//! unresolved instances and enumeration rows are views over them: a
+//! unresolved instance is a cache entry without an SRV yet, and
 //! promotion moves no records.
 
 use super::*;
@@ -54,7 +54,7 @@ impl Store {
 
 /// The record cache (#459): one store per record kind.
 ///
-/// Each entry holds one observation per source and ingress link (#264),
+/// Each entry holds one observation per source and ingress interface (#264),
 /// the full raw record as seen — the identity `push_record` replaces by
 /// today: ASCII-folded owner name (the store key already folds it),
 /// exact rdata, source, ifindex.
@@ -105,7 +105,7 @@ impl RecordCache {
 
     /// The PTR and subtype PTR observations that name one service
     /// instance `(instance, service_type)`: the rows `handle_ptr`
-    /// files on the service (or its pending instance) — its type's
+    /// files on the service (or its unresolved instance) — its type's
     /// PTRs, a shorter type's PTRs whose multi-label target names it
     /// as the deeper type, and the subtype PTRs naming it. First-seen
     /// order. What the per-service copies held until #462.
@@ -362,7 +362,7 @@ impl RecordCache {
     }
 
     /// Replace-by-identity insert (`push_record` semantics): one row per
-    /// (owner, rtype, rdata, source, link); the newest observation wins
+    /// (owner, rtype, rdata, source, interface); the newest observation wins
     /// and keeps the first-seen position, returning the observation it
     /// replaced.
     fn push(
@@ -380,7 +380,7 @@ impl RecordCache {
 
 /// The observation identity `push_record` replaced by: ASCII-folded
 /// owner name (the store key already folds it, so the name comparison
-/// normalizes root-dot variants too), rdata, source and ingress link
+/// normalizes root-dot variants too), rdata, source and ingress interface
 /// (#264). A PTR target is a name and folds ASCII case
 /// (`same_ptr_target`); any other rdata is exact (TXT data is
 /// case-sensitive).

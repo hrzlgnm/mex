@@ -112,7 +112,7 @@ fn local_hostname_or_flush_bit_makes_it_a_warning() {
 }
 
 #[test]
-fn responders_on_different_links_do_not_conflict() {
+fn responders_on_different_ifaces_do_not_conflict() {
     let mut app = fritz_mesh();
     let mut a = aaaa("fritz.box.", BOX_ULA, BOX_V4);
     a.iface = "eth0".to_string();
@@ -319,7 +319,7 @@ fn dump_masks_prefix_overlapping_addresses_whole() {
 }
 
 #[test]
-fn unnamed_links_stay_apart_by_index() {
+fn unnamed_ifaces_stay_apart_by_index() {
     let mut app = fritz_mesh();
     let mut a = aaaa("fritz.box.", BOX_ULA, BOX_V4);
     a.ifindex = 7;
@@ -328,7 +328,7 @@ fn unnamed_links_stay_apart_by_index() {
     ingest(&mut app, &a);
     ingest(&mut app, &b);
     assert!(conflicts(&app).is_empty(), "no names, different links");
-    // Same unnamed link: a conflict, named by its index.
+    // Same unnamed interface: a conflict, named by its index.
     let mut c = aaaa("fritz.box.", REP_GUA, REPEATER);
     c.ifindex = 7;
     ingest(&mut app, &c);

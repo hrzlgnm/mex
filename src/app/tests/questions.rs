@@ -56,14 +56,14 @@ fn discovery_self_question_survives_promotion() {
     // PTR first: the instance lives in pending, no service yet.
     ingest(&mut app, &ptr_record(120));
     assert!(app.services.is_empty());
-    assert_eq!(app.pending_instances.len(), 1);
+    assert_eq!(app.unresolved_instances.len(), 1);
     // Our continuous stream asks for the pending SRV: parked, not dropped.
     app.route_own_question("Test._http._tcp.local.", rtype::SRV, false);
     assert!(app.services.is_empty());
-    assert_eq!(app.pending_instances[0].questions.len(), 1);
+    assert_eq!(app.unresolved_instances[0].questions.len(), 1);
     // The SRV reply promotes the service with the question kept.
     ingest(&mut app, &srv_record(120));
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     let filed: Vec<_> = app.services[0]
         .questions
         .iter()
@@ -78,9 +78,9 @@ fn active_sends_file_self_questions() {
     let mut app = due_query_setup();
     assert!(app.services[0].questions.is_empty());
     app.send_queries();
-    assert_eq!(app.diagnostics.q_sent_refresh, 1);
-    // Dampened interests with cached unique answers file pending
-    // rows too; the refresh send itself files exactly one PTR row.
+    assert_eq!(app.diagnostics.q_sent_maintenance, 1);
+    // Interests at the steady state with cached unique answers file pending
+    // rows too; the maintenance send itself files exactly one PTR row.
     let filed: Vec<_> = app.services[0]
         .questions
         .iter()
@@ -173,11 +173,11 @@ fn questions_pane_shows_last_and_due() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     select_instance(&mut app, "Test");
-    // Continuous stream exists (browse timer); SRV refresh due now.
+    // Continuous query exists (continuous timer); SRV maintenance query due now.
     app.poll_continuous();
     app.flush_outbox();
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
-    app.requery_expiring();
+    app.maintain_expiring();
     app.flush_outbox();
     // An observed PTR question from a peer.
     let ev = query_event(
@@ -223,7 +223,7 @@ fn questions_pane_shows_last_and_due() {
         "full kind word shown:\n{text}"
     );
     assert!(text.contains("refresh"), "refresh timer shown:\n{text}");
-    // Foreign rows no longer inherit the interest's browse timer;
+    // Foreign rows no longer inherit the interest's continuous timer;
     // only self rows are schedule-driven, and this scenario has no
     // self PTR row, so "browse" is not rendered here.
     assert!(
@@ -240,8 +240,8 @@ fn questions_pane_last_self_suppressed() {
     select_instance(&mut app, "Test");
     app.poll_continuous();
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
-    app.requery_expiring();
-    // Overhear a peer's SRV question so the next refresh is suppressed.
+    app.maintain_expiring();
+    // Overhear a peer's SRV question so the next maintenance query is suppressed.
     let ev = query_event(
         "Test._http._tcp.local.",
         rtype::SRV,
@@ -251,8 +251,8 @@ fn questions_pane_last_self_suppressed() {
         remote_source(),
     );
     app.ingest_event(&ev);
-    make_refresh_due(&mut app, "Test._http._tcp.local", rtype::SRV);
-    app.requery_expiring();
+    make_maintenance_due(&mut app, "Test._http._tcp.local", rtype::SRV);
+    app.maintain_expiring();
     let text = questions_pane_text(&app);
     assert!(
         text.contains("suppressed"),
@@ -377,8 +377,8 @@ fn querier_repeating_a_question_gets_a_rate_finding_on_its_row() {
             Vec::new(),
             chatty,
         );
-        // On a named link, as live traffic is: the Questions row itself
-        // keeps no link, and must still get the finding.
+        // On a named interface, as live traffic is: the Questions row itself
+        // keeps no interface, and must still get the finding.
         ev.questions[0].iface = "eth0".to_string();
         ev.questions[0].ifindex = 2;
         ingest_packet(&mut app, ev);
@@ -405,8 +405,8 @@ fn querier_repeating_a_question_gets_a_rate_finding_on_its_row() {
 
 #[test]
 fn querier_setting_the_aa_bit_gets_a_finding_on_its_row() {
-    // #423: the query arrives on a named link, as live traffic does; the
-    // Questions row keeps no link and must still get the finding.
+    // #423: the query arrives on a named interface, as live traffic does; the
+    // Questions row keeps no interface and must still get the finding.
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2");
     let querier: SocketAddr = "192.168.1.70:5353".parse().unwrap();

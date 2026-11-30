@@ -102,7 +102,7 @@ pub(crate) fn record_liveness(rec: &browse::RawRecord) -> RecordLiveness {
     }
 }
 
-/// Identity of one expandable TXT row: per link, like every row (#264).
+/// Identity of one expandable TXT row: per interface, like every row (#264).
 type TxtKey = (String, String, std::net::SocketAddr, u32);
 
 /// Identity of a detail row (record or question), so the cursor and
@@ -236,7 +236,7 @@ fn same_rdata(rtype: u16, a: &str, b: &str) -> bool {
     }
 }
 
-struct PendingService {
+struct UnresolvedInstance {
     instance: String,
     service_type: String,
     subtypes: Vec<Vec<u8>>,
@@ -285,27 +285,27 @@ pub(crate) enum OwnQuery {
     Suppressed,
 }
 
-/// Which schedule owns an interest's next query: the TTL refresh
-/// stream, the continuous browse stream, or neither (terminal). Read
-/// from the live `requeries`/`continuous` maps, never stored.
+/// Which schedule owns an interest's next query: the cache maintenance
+/// query, the continuous query, or neither (terminal). Read
+/// from the live `maintenance`/`continuous` maps, never stored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TimerKind {
-    Refresh,
-    Browse,
+    Maintenance,
+    Continuous,
     Expired,
 }
 
 impl TimerKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            TimerKind::Refresh => "refresh",
-            TimerKind::Browse => "browse",
+            TimerKind::Maintenance => "refresh",
+            TimerKind::Continuous => "browse",
             TimerKind::Expired => "expired",
         }
     }
 }
 
-/// Lifecycle of an interest's refresh demand: a pending refresh was
+/// Lifecycle of an interest's maintenance demand: a pending maintenance query was
 /// sent or suppressed, a fresh answer arrived, or the interest went
 /// quiet with nothing to show for it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -328,18 +328,18 @@ impl InterestStatus {
 }
 
 /// Computed per-interest query snapshot for dumps and the TUI: last
-/// query event, refresh attempt count, next deadline, owning timer,
+/// query event, maintenance attempt count, next deadline, owning timer,
 /// and lifecycle status. Schedules stay authoritative in
-/// `requeries`/`continuous`; nothing here is stored.
+/// `maintenance`/`continuous`; nothing here is stored.
 struct InterestView {
     state: Option<InterestQueryState>,
     attempt: u8,
     next_due: Option<Instant>,
     timer: TimerKind,
     status: InterestStatus,
-    /// The links a browse DUE asks, when fewer than every usable link
-    /// (#510); empty for a browse on every link, or no browse DUE.
-    browse_links: Vec<String>,
+    /// The interfaces a continuous DUE asks, when fewer than every usable interface
+    /// (#510); empty for a continuous query on every interface, or no continuous DUE.
+    continuous_ifaces: Vec<String>,
 }
 
 impl InterestView {
@@ -367,7 +367,7 @@ impl InterestView {
     }
 }
 
-/// One observed remote question: when, from whom, on which link.
+/// One observed remote question: when, from whom, on which interface.
 #[derive(Clone, Debug)]
 struct ObservedQuery {
     at: Instant,
@@ -380,9 +380,9 @@ struct ObservedQuery {
 #[derive(Clone, Debug)]
 pub struct InterestSummary {
     pub timer: TimerKind,
-    /// The links a browse DUE asks, when fewer than every usable link
+    /// The interfaces a continuous DUE asks, when fewer than every usable interface
     /// (#510); empty otherwise.
-    pub browse_links: Vec<String>,
+    pub continuous_ifaces: Vec<String>,
     pub next_due_in_secs: Option<u64>,
     /// Whether we ever transmitted or stood down for this interest.
     /// Distinguishes a lapsed local demand ("expired") from a
@@ -402,8 +402,8 @@ pub struct InterestSummary {
 /// down to §7.3 suppression, and last saw a remote querier ask. Keyed
 /// like `continuous` by (lowercased name, type) — see
 /// `provenance_key`. Schedules stay authoritative in
-/// `requeries`/`continuous`; this records what *happened* so dumps and
-/// the TUI can tell a sent refresh from suppression and from someone
+/// `maintenance`/`continuous`; this records what *happened* so dumps and
+/// the TUI can tell a sent maintenance query from suppression and from someone
 /// else's question.
 #[derive(Clone, Debug, Default)]
 struct InterestQueryState {
@@ -438,7 +438,7 @@ impl InterestQueryState {
 /// its terminal state in dumps.
 const INTEREST_GRACE: Duration = Duration::from_secs(120);
 
-/// Continuous-browse state per (name, type), RFC 6762 §5.2: first query
+/// Continuous query state per (name, type), RFC 6762 §5.2: first query
 /// after 20-120ms, then >=1s, doubling each time, capped at 1/hour.
 struct ContinuousQuery {
     next_due: Instant,
@@ -449,9 +449,9 @@ struct ContinuousQuery {
     qname: String,
 }
 
-/// A question's startup stream on one newly usable link (#441): asked
-/// there alone, doubling until it catches up with the question's stream.
-pub(super) struct LinkStream {
+/// A question's startup query on one newly usable interface (#441): asked
+/// there alone, doubling until it catches up with the question's query.
+pub(super) struct InterfaceStartup {
     pub(super) next_due: Instant,
     pub(super) interval: Duration,
 }
@@ -554,7 +554,7 @@ fn srv_target(rdata: &str) -> Option<&str> {
 const MAX_CONTINUOUS_INTERVAL: Duration = Duration::from_secs(3600);
 /// Minimum gap between a manual query and any earlier send of the same
 /// question (#394; RFC 6762 §5.2 spacing).
-const MANUAL_REFRESH_SPACING: Duration = Duration::from_secs(1);
+const MANUAL_QUERY_SPACING: Duration = Duration::from_secs(1);
 /// Local address refresh is unrelated to querying; keep it on its own timer.
 const LOCAL_IPS_REFRESH: Duration = Duration::from_secs(10);
 
@@ -569,34 +569,34 @@ pub const SELF_SOURCE: std::net::SocketAddr =
 /// pane, state dump), instead of the meaningless `0.0.0.0:0`.
 pub const SELF_SOURCE_LABEL: &str = "self";
 
-/// Whether a record `elapsed` seconds old has reached its 80%-TTL refresh
+/// Whether a record `elapsed` seconds old has reached its 80%-TTL cache maintenance
 /// window (RFC 6762 §5.2). Widened to u64: TTLs are unbounded u32 from the
 /// wire, so `ttl * 4` would overflow for TTLs of 2^30 s or more.
-fn in_refresh_window(elapsed: u32, ttl: u32) -> bool {
+fn in_maintenance_window(elapsed: u32, ttl: u32) -> bool {
     u64::from(elapsed) * 5 >= u64::from(ttl) * 4
 }
 
-/// Identity of one cached row for refresh bookkeeping: refresh key, then
+/// Identity of one cached row for maintenance bookkeeping: maintenance key, then
 /// source, rdata and receive time. A re-announcement replaces the row
 /// with a new `received_at`, so it gets a fresh identity.
-type RefreshRow = (String, u16, std::net::SocketAddr, String, Instant);
+type MaintenanceRow = (String, u16, std::net::SocketAddr, String, Instant);
 
-/// A row inside its refresh window this pass: identity, TTL, and
+/// A row inside its maintenance window this pass: identity, TTL, and
 /// whether its own next attempt is due.
-type PendingRow = (RefreshRow, u32, bool);
+type PendingRow = (MaintenanceRow, u32, bool);
 
-/// Refresh progress of one cached row: queries so far (sent or
+/// Maintenance progress of one cached row: queries so far (sent or
 /// suppressed) and when the next one is due.
 #[derive(Clone, Copy, Debug)]
-struct RowRefresh {
+struct RowMaintenance {
     next_due: Instant,
     attempts: u8,
 }
 
-/// Refresh queries per row before it is left to expire (RFC 6762 §5.2).
-const REFRESH_ATTEMPTS: u8 = 4;
+/// Maintenance queries per row before it is left to expire (RFC 6762 §5.2).
+const MAINTENANCE_ATTEMPTS: u8 = 4;
 
-fn refresh_row(rec: &browse::RawRecord) -> RefreshRow {
+fn maintenance_row(rec: &browse::RawRecord) -> MaintenanceRow {
     (
         rec.name.trim_end_matches('.').to_string(),
         rec.rtype,
@@ -606,19 +606,19 @@ fn refresh_row(rec: &browse::RawRecord) -> RefreshRow {
     )
 }
 
-/// Cache-refresh spacing: 5% of the TTL plus 0-2% random variation, so
+/// Cache-maintenance spacing: 5% of the TTL plus 0-2% random variation, so
 /// queries land at ~80/85/90/95% with 80-82/85-87/90-92/95-97% jitter
 /// (RFC 6762 §5.2). No 1s floor: the >=1s rule governs the continuous
-/// stream, while refresh must still hit its windows for small TTLs.
-fn refresh_step(ttl_secs: u32, jitter_pct: u32) -> Duration {
+/// query, while cache maintenance must still hit its windows for small TTLs.
+fn maintenance_step(ttl_secs: u32, jitter_pct: u32) -> Duration {
     let step_millis = (ttl_secs as u64) * 50 + (ttl_secs as u64) * (jitter_pct as u64) / 10;
     Duration::from_millis(step_millis.max(1))
 }
 
-/// How long an overheard QM query suppresses our own duplicate (RFC 6762
+/// How long a duplicate QM question suppresses our own send (RFC 6762
 /// §7.3). Checked only when our query is due, so this is the window for
 /// near-simultaneous queries from multiple queriers.
-const OVERHEARD_WINDOW: Duration = Duration::from_secs(2);
+const DUPLICATE_WINDOW: Duration = Duration::from_secs(2);
 
 /// How long after a question a unicast-style response is still
 /// attributed to it. RFC 6762 §6 delays responses by at most ~500ms
@@ -639,12 +639,12 @@ const SIGHTINGS_CAP: usize = 256;
 const SOURCE_RX_CAP: usize = 256;
 /// Our own sent query copies kept for the multicast-rate check (#431):
 /// twice the 2000 retained packets, so a busy round of ours on several
-/// links still covers the whole retained window.
+/// interfaces still covers the whole retained window.
 const OWN_SENDS_CAP: usize = 4000;
 
 /// How long a Questions-pane row lives after its querier last asked
 /// (#238). Equal to the long mDNS TTL (4500 s): our own steady demand
-/// (continuous browsing capped hourly, refreshes at 80–95% of a 4500 s
+/// (continuous querying capped hourly, cache maintenance at 80–95% of a 4500 s
 /// TTL) and any well-behaved steady querier re-ask inside it, so their
 /// rows don't flicker out between asks. Revisit if either changes.
 pub(crate) const QUESTION_WINDOW: Duration = Duration::from_secs(4500);
@@ -708,9 +708,9 @@ impl Sighting {
     }
 
     /// The record a goodbye withdraws: same kind, owner, type, source
-    /// and ingress link, in any response context. The link counts
+    /// and ingress interface, in any response context. The interface counts
     /// because an IPv4 source carries no scope: the same address on two
-    /// links is two responders, each with its own finding.
+    /// interfaces is two responders, each with its own finding.
     fn same_record(&self, kind: SightingKind, rec: &browse::RawRecord) -> bool {
         self.kind == kind
             && self.rec.rtype == rec.rtype
@@ -757,13 +757,13 @@ pub struct DiagnosticsCounters {
     pub iface_rx: HashMap<String, u64>,
     pub source_rx: HashMap<std::net::SocketAddr, u64>,
     pub q_sent_continuous: u64,
-    pub q_sent_refresh: u64,
+    pub q_sent_maintenance: u64,
     /// Queries sent by hand (`r` on a `self` question row).
     pub q_sent_manual: u64,
     pub qu_sent: u64,
     pub ka_sent: u64,
     pub suppressed_continuous: u64,
-    pub suppressed_refresh: u64,
+    pub suppressed_maintenance: u64,
     /// When each §7.3 suppression happened (sliding window for recency).
     pub suppressed_times: VecDeque<Instant>,
     pub services_seen_total: u64,
@@ -868,7 +868,7 @@ struct Transport {
     rx: mpsc::Receiver<browse::Event>,
     own_rx: mpsc::Receiver<browse::OwnSend>,
     drop_stats: Arc<browse::DropStats>,
-    link_stats: browse::LinkStats,
+    iface_stats: browse::InterfaceStats,
     local_ips: HashSet<std::net::IpAddr>,
 }
 
@@ -882,9 +882,9 @@ pub struct App {
     /// Finding kinds not reported (`--no-<kind>`, #506): dropped from
     /// every view and dump. Empty by default: every kind is reported.
     disabled_findings: HashSet<anomalies::AnomalyKind>,
-    /// Explicit interface selection (`-i/--interfaces`): `None` browses
-    /// all usable links; `Some` restricts joins, queries, and ingress to
-    /// the named links. Local-address detection stays global.
+    /// Explicit interface selection (`-i/--interfaces`): `None` asks on
+    /// all usable interfaces; `Some` restricts joins, queries, and ingress to
+    /// the named interfaces. Local-address detection stays global.
     interfaces: Option<HashSet<String>>,
     /// Cumulative v2 counters (traffic, queries, suppressions).
     diagnostics: DiagnosticsCounters,
@@ -893,12 +893,12 @@ pub struct App {
     /// only when it moved past `clamped_gen`, not on every idle tick.
     state_gen: u64,
     clamped_gen: Option<u64>,
-    /// Cached usable/skipped link snapshot, refreshed on the 10s tick.
-    link_stats: browse::LinkStats,
-    /// Tests pinned `link_stats` to fake links: a snapshot refresh (the
+    /// Cached usable/skipped interface snapshot, refreshed on the 10s tick.
+    iface_stats: browse::InterfaceStats,
+    /// Tests pinned `iface_stats` to fake interfaces: a snapshot refresh (the
     /// 10 s tick, a transmit-hold resume) keeps them.
     #[cfg(test)]
-    links_pinned: bool,
+    ifaces_pinned: bool,
     /// Refused-packet accounting from the listener thread (RFC 6762 §11).
     drop_stats: Arc<browse::DropStats>,
     /// Where Ctrl+J writes state dumps: the working directory (empty
@@ -953,11 +953,11 @@ pub struct App {
     /// demand has a home; answers and questions file here instead of
     /// being skipped as noise.
     enum_entries: Vec<EnumEntry>,
-    pending_instances: Vec<PendingService>,
+    unresolved_instances: Vec<UnresolvedInstance>,
     /// Every in-scope record as observed, one store per kind (#456):
     /// A/AAAA and host-owned rows per host (#460), SRV, TXT and
     /// instance NSEC rows per instance (#461), PTR and subtype PTR
-    /// rows per type (#462). Services, pending instances and
+    /// rows per type (#462). Services, unresolved instances and
     /// enumeration rows are views over it.
     records: cache::RecordCache,
     /// The retained packets: the newest `RETAINED_PACKETS` that mDNS
@@ -1217,19 +1217,19 @@ impl App {
         self.touch();
     }
 
-    /// `passive` listens only: no QU batch, no continuous stream, no
-    /// TTL refreshes. Everything else (ingest, expiry, display) runs
+    /// `passive` listens only: no QU batch, no continuous query, no
+    /// cache maintenance. Everything else (ingest, expiry, display) runs
     /// as usual, so the view shows recently heard traffic decaying by
     /// TTL instead of actively maintained state.
-    /// `interfaces` restricts discovery to the named links (`None`
-    /// browses all usable links).
+    /// `interfaces` restricts discovery to the named interfaces (`None`
+    /// asks on every usable interface).
     pub fn new_with(passive: bool, interfaces: Option<HashSet<String>>) -> Result<Self> {
         let (query_tx, rx, own_rx, drop_stats) = browse::spawn(interfaces.clone())?;
         // Tests must not depend on the host's interfaces: pin both
         // families to "can transmit"; hold tests pin their own state.
         #[cfg(test)]
         query_tx.transmit().pin(true, true);
-        let link_stats = browse::link_stats(interfaces.as_ref());
+        let iface_stats = browse::iface_stats(interfaces.as_ref());
         log::info!(
             "mex: app created (passive={}, interfaces={:?})",
             passive,
@@ -1243,7 +1243,7 @@ impl App {
                 rx,
                 own_rx,
                 drop_stats,
-                link_stats,
+                iface_stats,
                 local_ips: browse::local_ips(),
             },
             None,
@@ -1251,7 +1251,7 @@ impl App {
     }
 
     /// An app fed from a capture replay (#471): passive, no sockets, no
-    /// host links or local addresses (the capture's traffic is not this
+    /// host interfaces or local addresses (the capture's traffic is not this
     /// host's), events through the same drain and ingest as live ones.
     pub fn from_capture(replay: crate::capture::Replay) -> Result<Self> {
         let (_own_tx, own_rx) = mpsc::channel();
@@ -1264,7 +1264,7 @@ impl App {
                 rx: replay.events,
                 own_rx,
                 drop_stats: replay.drops,
-                link_stats: browse::LinkStats::default(),
+                iface_stats: browse::InterfaceStats::default(),
                 local_ips: HashSet::new(),
             },
             Some(replay.info),
@@ -1282,7 +1282,7 @@ impl App {
             rx,
             own_rx,
             drop_stats,
-            link_stats,
+            iface_stats,
             local_ips,
         } = transport;
         Self {
@@ -1321,7 +1321,7 @@ impl App {
                 last_seen: Instant::now(),
                 last_event: None,
             }],
-            pending_instances: Vec::new(),
+            unresolved_instances: Vec::new(),
             records: cache::RecordCache::default(),
             raw_events: Vec::new(),
             ignored_events: Vec::new(),
@@ -1332,9 +1332,9 @@ impl App {
             scheduler: Scheduler::default(),
             state_gen: 0,
             clamped_gen: None,
-            link_stats,
+            iface_stats,
             #[cfg(test)]
-            links_pinned: false,
+            ifaces_pinned: false,
             drop_stats,
             state_dump_dir: std::path::PathBuf::new(),
             capture,
@@ -1603,9 +1603,9 @@ impl App {
         }
     }
 
-    /// Display key for an ingress link: the interface name, or the
+    /// Display key for an ingress interface: the interface name, or the
     /// kernel index when the name never resolved.
-    fn link_key(iface: &str, ifindex: u32) -> String {
+    fn iface_key(iface: &str, ifindex: u32) -> String {
         if iface.is_empty() {
             format!("if#{ifindex}")
         } else {
@@ -1613,21 +1613,21 @@ impl App {
         }
     }
 
-    /// Re-read local addresses and per-link interface stats (the
+    /// Re-read local addresses and interface stats (the
     /// snapshot `note_query` records as a query's interfaces).
-    fn refresh_link_snapshot(&mut self) {
+    fn refresh_iface_snapshot(&mut self) {
         self.last_ip_refresh = Instant::now();
-        // A replay's traffic was captured elsewhere: this host's links
+        // A replay's traffic was captured elsewhere: this host's interfaces
         // and addresses say nothing about it.
         if self.capture.is_some() {
             return;
         }
         self.local_ips = browse::local_ips();
         #[cfg(test)]
-        if self.links_pinned {
+        if self.ifaces_pinned {
             return;
         }
-        self.link_stats = browse::link_stats(self.interfaces.as_ref());
+        self.iface_stats = browse::iface_stats(self.interfaces.as_ref());
     }
 
     /// Flip services with no live browse (PTR) record left to inactive
@@ -1683,10 +1683,10 @@ impl App {
         if services_expired > 0 {
             self.touch();
         }
-        self.pending_instances
+        self.unresolved_instances
             .retain(|p| now.duration_since(p.last_seen) < grace);
         // Denials live for their NSEC's TTL and only while their service
-        // (or pending instance) does: pruned after both were pruned, so a
+        // (or unresolved instance) does: pruned after both were pruned, so a
         // returning instance never inherits a stale denial.
         let owners = self.live_service_keys();
         self.address_denials.retain_owned_by(&owners);
@@ -1698,7 +1698,11 @@ impl App {
             .services
             .iter_mut()
             .map(|s| &mut s.questions)
-            .chain(self.pending_instances.iter_mut().map(|p| &mut p.questions))
+            .chain(
+                self.unresolved_instances
+                    .iter_mut()
+                    .map(|p| &mut p.questions),
+            )
             .chain(self.enum_entries.iter_mut().map(|e| &mut e.questions))
         {
             let before = rows.len();
@@ -1795,7 +1799,7 @@ impl App {
                 ));
             }
         }
-        for p in &self.pending_instances {
+        for p in &self.unresolved_instances {
             live.insert((p.service_type.to_ascii_lowercase(), rtype::PTR));
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();

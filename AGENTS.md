@@ -31,7 +31,7 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   `take_log_error` for the TUI status line.
 * `src/browse.rs` — raw mDNS transport: v4/v6 sockets on `224.0.0.251:5353` /
   `[FF02::FB]:5353` via `socket-pktinfo`, query batches (`QueryBatch`:
-  one tick's questions, each QM/QU with its known answers and the links it
+  one tick's questions, each QM/QU with its known answers and the interfaces it
   goes out on, packed into as few packets as fit per egress interface, one
   copy per interface that has a question for it),
   packet parse with ingress interface.
@@ -44,14 +44,14 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   v6-only. Startup fails only when neither family's socket opens.
   Down, point-to-point, `lo`/`docker`/`veth` interfaces are skipped,
   unless explicitly selected via `-i/--interfaces` (user intent wins;
-  selected-but-down links wait for the rejoin refresh). A family with no
-  usable link sends nothing (no unpinned fallback); its pause and resume
+  selected-but-down interfaces wait for the next interface refresh). A family with no
+  usable interface sends nothing (no unpinned fallback); its pause and resume
   are logged once each.
   Multicast loop enabled, so responders on this host (avahi,
   python-zeroconf) hear our queries; our own looped-back query copies are
   dropped by exact bytes (`SentCopies`, one drop per sent copy); each
   copy that left is instead reported to the app as a `browse::OwnSend`
-  (questions, egress link, family, send instant) on its own channel. The
+  (questions, egress interface, family, send instant) on its own channel. The
   loopback interface stays out unless selected with `-i`. Unicast-dst
   packets from off-link subnets are refused (RFC 6762 §11) with a diagnostics
   counter.
@@ -74,7 +74,7 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   sending events on the channel the listener would; closing it ends the
   replay. Paced by `--replay-speed` (0: all at once, the last packet now, or
   the first with `--replay-anchor first`, later ones in the future).
-  `App::from_capture` builds the app with no sockets, no host links or
+  `App::from_capture` builds the app with no sockets, no host interfaces or
   local addresses, passive; `App::replay_to_end` ticks until the channel
   closed and drained (`--dump-state`, tests). Child modules: `pcap`
   (file reader, pcapng refused), `frame` (link layer, VLAN, IPv4/IPv6,
@@ -109,13 +109,13 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   unowned in-scope question lives as long as a Questions row), with
   owners resolved at analysis time: instance names to their service,
   hostnames once to the host (`anomalies::host_id`), shown in every
-  sibling service's pane. Questions for a pending instance park on it,
+  sibling service's pane. Questions for an unresolved instance park on it,
   ours and other queriers' alike, and move to the service on promotion.
   A service lives on a host only while a live SRV of its names it
   (the live-SRV rule, #453, answered by the cache:
   `RecordCache::live_hosts_of`/`live_host_names_of` behind
   `App::service_live_hosts`/`service_live_host_names`) for question
-  routing, sightings and its A/AAAA refreshes; address queries and
+  routing, sightings and its A/AAAA cache maintenance; address queries and
   interest pruning ask every live host (wire case kept, alternate
   targets included). `hostname` stays the last known host for pane grouping and record
   routing, so a device that goes quiet keeps its header and its rows.
@@ -123,15 +123,15 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   store per kind (#456): A/AAAA and host-owned records (HINFO, host
   NSEC, NS, CNAME) per host (#460), SRV/TXT and instance NSEC per
   instance (#461), and PTR/subtype PTR per type (#462). Services,
-  pending instances and enumeration rows are views over the cache, not
-  owners of copies; a pending instance is a cache entry without an SRV
+  unresolved instances and enumeration rows are views over the cache, not
+  owners of copies; an unresolved instance is a cache entry without an SRV
   yet and promotion moves no records. Reverse-mapping PTRs (#480) file in
   the host store under their reverse name, next to its NSEC, and never
   seed services, enumeration rows or queries (#130). `App::service_answers`
   composes the instance's PTR and instance rows plus its hosts' rows and
   the reverse rows resolving to those hosts, with NSEC address denials
   applied at view time; `App::enum_ordered_answers`
-  and `App::pending_answers` read the per-type/instance stores.
+  and `App::unresolved_answers` read the per-type/instance stores.
   `App::service_hosts` is the live-SRV target set plus the last-known
   hostname. Ingest files every observation in the cache
   (`RecordCache::insert` returns the replaced observation, so the SRV
@@ -150,8 +150,8 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   SRV/TXT and instance NSEC per instance, #461; PTR and subtype PTR
   per type, #462), `schedule`
   (continuous
-  browsing, cache refresh, known answers, §7.3 suppression; its state and
-  the cache-independent rules (backoff, refresh postponing, §7.3
+  query, cache maintenance, known answers, §7.3 Duplicate Question Suppression; its state and
+  the cache-independent rules (backoff, maintenance postponing, §7.3
   duplicate suppression, provenance, response triggers) live on
   `Scheduler`, unit-tested without an `App` in `app/tests/scheduler.rs`), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
@@ -177,7 +177,7 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   label and subtype checks), `questions` (question verdicts), `rate`
   (sends repeated within a second and answers to queries that already
   listed them, `known-answer-ignored`, over the retained packets, and
-  `QuestionTally`, the per-question, per-link query count `header` and
+  `QuestionTally`, the per-question, per-interface query count `header` and
   `placement` share; a probe exempts a copy only when it conflicts with
   the responder's own data, RFC 6762 §6/§8.2/§9), `header`
   (query header bits, over the retained packets), `placement` (records in
@@ -222,87 +222,99 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   `diagnostics` (overlay); `ui.rs` keeps terminal init/restore/suspend, the
   frame layout and shared cell/finding helpers.
 
-## Query scheduling (RFC 6762 §5.2, §5.4, §7.1)
+## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 
-* Continuous browsing (`App::continuous`): first query after 20–120ms random,
-  then ≥1s, doubling each time, capped at 1/hour. No fixed 60s re-poll.
-  Streams first created in one pass share one 20–120ms delay, so questions
-  learned together stay due on the same tick.
-* Packing (#430): every question due in one tick (continuous and refresh,
-  §7.3-suppressed ones left out, a question due twice in once with the
-  union of its known answers) goes into `App::outbox` and leaves as one
-  `QueryBatch` at the end of `send_queries`. The listener encodes it per
-  egress interface into as few packets as fit 9000 bytes (§17), splitting
-  at question boundaries; only a question too large alone sheds known
-  answers. The send budget counts packets. The manual refresh sends its
-  own one-question batch at once.
-* Cache refresh (`App::requeries`): re-ask at ~80/85/90/95% of TTL with 0–2%
-  random variation; after four misses the record expires at 100% TTL.
-  The refresh itself never goes hourly; hourly is only the
-  continuous-browsing cap. Each address is asked once however many
-  services live on its host: the scan walks the cache's host rows
-  directly (#460), and each instance's SRV/TXT rows once (#461).
-* Known-answer suppression is PTR-only (shared records, §7.1): only answers
-  with ≥half the original TTL remaining, sent with remaining TTL, scoped to
-  the egress interface.
+The words below are the glossary's (`GLOSSARY.md`): RFC 6762/6763
+terms where they exist, mex's own marked there.
+
+* Continuous query (`Scheduler::continuous`): first query after 20–120ms
+  random, then ≥1s, doubling each time, up to the steady state of
+  1/hour. No fixed 60s re-poll. Continuous queries first created in one
+  pass share one 20–120ms delay, so questions learned together stay due
+  on the same tick.
+* Packing (#430): every question due in one tick (continuous query and
+  cache maintenance, §7.3-suppressed ones left out, a question due twice
+  in once with the union of its known answers) goes into `App::outbox`
+  and leaves as one `QueryBatch` at the end of `send_queries`. The
+  listener encodes it per egress interface into as few packets as fit
+  9000 bytes (§17), splitting at question boundaries; only a question
+  too large alone sheds known answers. The send budget counts packets.
+  The manual query sends its own one-question batch at once.
+* Cache maintenance (`Scheduler::maintenance`, per row in
+  `maintenance_rows`): re-ask at ~80/85/90/95% of TTL with 0–2% random
+  variation; after four misses the record expires at 100% TTL. Cache
+  maintenance never goes hourly; hourly is only the continuous query's
+  steady state. Each address is asked once however many services live
+  on its host: the scan walks the cache's host rows directly (#460), and
+  each instance's SRV/TXT rows once (#461).
+* Known-Answer Suppression is PTR-only (shared records, §7.1): only
+  answers with ≥half the original TTL remaining, sent with remaining
+  TTL, scoped to the egress interface.
 * QU bit only on the startup enumeration batch; everything else is QM.
 * A/AAAA query names keep wire case.
 * No queries for dead interests: `evict_expired` prunes `continuous`,
-  `requeries`, `enum_known`, `known_types` to live names.
+  `maintenance`, `enum_known`, `known_types` to live names.
 * Records show the ingress interface (`%iface` for IPv6 link-local,
   `@iface` otherwise) from IP_PKTINFO.
 * Unique answers (flush bit, or SRV/TXT/A/AAAA, unique by type even when a
-  responder leaves the bit off; RFC 6762 §7.1, #438) dampen the exponential
-  stream per link (#441): an answer covers the link it came in on
-  (`Scheduler::covered`, by interface name, or the IPv6 index when the name
-  is unresolved), the stream then asks only the other usable links
-  (`QueryRequest::links`), and drops to hourly once every usable link is
-  covered (or at once for an answer whose link is unknown, which covers
-  every link usable then). A link that becomes usable (new, newly
-  selected, or back after going away) gets a link stream per question
-  (`Scheduler::link_streams`): the startup schedule on that link alone,
-  so a reconnecting Wi-Fi never restarts discovery on the other links; it
-  ends when the link is covered, or joins the question's stream once its
-  interval catches up. A link that goes away is dropped from the covered
-  links. Reaching the hourly cap by backoff restarts nothing. A §7.3
-  overheard query stands in for
-  ours, continuous or refresh, only on its own link, and for nothing when
-  that's a link we don't ask (`App::overheard_scope`). One usable
-  link behaves as before: the stream dampens to hourly,
-  also when cached before the interest appeared (e.g. A/AAAA additionals);
-  the 80%-TTL refresh takes over.
-* `Scheduler::browse_links` decides the links a stream's next browse
-  tick asks, for both the poll and the interest view (#509): DUE shows
-  a browse only when that tick, or one of the question's link streams,
-  sends on some link (never in passive mode or while transmission is
-  on hold), and comes before any pending refresh; otherwise the
-  refresh (pending or projected), or none. A browse on fewer
-  than every usable link names them (`… browse wlan0`, #510), in the
-  Questions pane and the dump's `browse_links`.
-* Unique streams ask only where their interest was seen (#511,
-  `App::candidate_links`): an instance's SRV/TXT on the links its live
-  PTR or own SRV/TXT rows came in on, a host's A/AAAA on those of the
-  live SRVs naming it and its own live address rows; a goodbye or an
-  expired row places nothing (no live row: asked nowhere), an unknown
-  link makes every usable link a candidate. PTR and enumeration browse every
-  usable link. A candidate link that appears later, or a link that
-  becomes usable, gets a link stream only for the questions it is a
-  candidate of; the stream dampens once every candidate is covered.
-  Refresh and manual refresh are unscoped.
+  responder leaves the bit off; RFC 6762 §7.1, #438) settle the
+  continuous query per interface (#441): an answer marks the interface it
+  came in on answered (`Scheduler::answered_ifaces`, by interface name,
+  or the IPv6 index when the name is unresolved), the continuous query
+  then asks only the other usable interfaces (`QueryRequest::ifaces`),
+  and drops to the steady state once every usable interface is answered
+  (or at once for an answer whose interface is unknown, which marks every
+  interface usable then answered). An interface that becomes usable
+  (new, newly selected, or back after going away) gets an interface
+  startup per question (`Scheduler::interface_startups`): the startup
+  schedule on that interface alone, so a reconnecting Wi-Fi never
+  restarts discovery on the other interfaces; it ends when the interface
+  is answered, or joins the question's continuous query once its
+  interval catches up. An interface that goes away is dropped from the
+  answered interfaces. Reaching the steady state by backoff restarts
+  nothing. A §7.3 duplicate question stands in for ours, continuous
+  query or cache maintenance, only on its own interface, and for nothing
+  when that's an interface we don't ask (`App::duplicate_scope`). One
+  usable interface behaves as before: the continuous query drops to the
+  steady state, also when cached before the interest appeared (e.g.
+  A/AAAA additionals); the 80%-TTL cache maintenance takes over.
+* `Scheduler::continuous_ifaces` decides the interfaces a continuous
+  query's next tick asks, for both the poll and the interest view
+  (#509): DUE shows the continuous query (still labelled `browse` in
+  the pane) only when that tick, or one of the question's interface
+  startups, sends on some interface (never in passive mode or while
+  transmission is on hold), and comes before any pending cache
+  maintenance; otherwise the cache maintenance (pending or projected),
+  or none. One on fewer than every usable interface names them
+  (`… browse wlan0`, #510), in the Questions pane and the dump's
+  `browse_links`.
+* Unique records' continuous queries ask only on their candidate
+  interfaces, where their interest was seen (#511,
+  `App::candidate_ifaces`): an instance's SRV/TXT on the interfaces its
+  live PTR or own SRV/TXT rows came in on, a host's A/AAAA on those of
+  the live SRVs naming it and its own live address rows; a goodbye or
+  an expired row places nothing (no live row: asked nowhere), an unknown
+  interface makes every usable interface a candidate. PTR and
+  enumeration ask on every usable interface. A candidate interface that
+  appears later, or an interface that becomes usable, gets an interface
+  startup only for the questions it is a candidate of; the continuous
+  query settles once every candidate is answered. Cache maintenance and
+  the manual query are unscoped.
 * While no family can transmit (`browse::TransmitState`, set by the
-  listener's pause/resume), both schedules hold: nothing is counted as
-  sent, discovery doesn't back off, refresh attempts aren't used (records
-  still expire at 100% TTL). On resume `continuous` is cleared, so
-  discovery restarts with the startup schedule (jitter, startup QU).
-* Manual refresh (`r` on a `self` Questions row): one QM query now, with
+  listener's pause/resume), the transmit hold: both schedules hold,
+  nothing is counted as sent, discovery doesn't back off, maintenance
+  attempts aren't used (records still expire at 100% TTL). On resume
+  `continuous` is cleared, so discovery restarts with the startup
+  schedule (jitter, startup QU).
+* Manual query (`r` on a `self` Questions row): one QM query now, with
   the scheduled known answers, recorded as `QueryOrigin::Manual` (LAST
-  reads `manual`; no popup). Not §7.3-suppressed (and it consumes an
-  overheard entry), uses no refresh attempt, moves no backoff, starts no
-  stream (only postpones an existing one, and that question's link
-  streams, by at least 1 s), and a refresh due within 1 s after it
-  waits. Held back within 1 s of any send of that question, for
-  NSEC-denied address types, in passive mode and while transmission is
-  on hold.
+  reads `manual`; no popup). Not §7.3-suppressed (and it consumes a
+  duplicate-question entry), uses no maintenance attempt, moves no
+  backoff, starts no continuous query (only postpones an existing one,
+  and that question's interface startups, by at least 1 s), and cache
+  maintenance due within 1 s after it waits. Held back within 1 s of
+  any send of that question, for NSEC-denied address types, in passive
+  mode and while transmission is on hold.
 
 ## Workflow
 

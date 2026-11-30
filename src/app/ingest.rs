@@ -95,7 +95,7 @@ impl App {
                 self.ingest_sighting(SightingKind::Question, q.clone());
                 continue;
             }
-            self.note_overheard(q, ev);
+            self.note_duplicate(q, ev);
             self.route_question(q, ev);
         }
         // Out-of-scope known answers are beliefs, not facts, but still
@@ -107,13 +107,13 @@ impl App {
         }
     }
 
-    /// Lowercased keys of every live and pending service instance.
+    /// Lowercased keys of every live service and unresolved instance.
     pub(super) fn live_service_keys(&self) -> HashSet<String> {
         self.services
             .iter()
             .map(|s| service_key(&s.instance, &s.service_type))
             .chain(
-                self.pending_instances
+                self.unresolved_instances
                     .iter()
                     .map(|p| service_key(&p.instance, &p.service_type)),
             )
@@ -209,7 +209,7 @@ impl App {
 
         if is_enum_name(st) {
             // Track enumeration answers for known-answer suppression and
-            // for the continuous browse set; polling itself runs through
+            // for the continuous query set; polling itself runs through
             // the §5.2 backoff in poll_continuous. Keys are lowercased so
             // `_HTTP` and `_http` announcements coalesce (RFC 6763 §7).
             // The answer itself files in the cache's PTR store under the
@@ -223,16 +223,16 @@ impl App {
             {
                 entry.last_seen = Instant::now();
                 entry.last_event = Some(ev.clone());
-                // A fresh answer resets the requery schedule unless a
+                // A fresh answer resets the cache maintenance schedule unless a
                 // sibling row is still inside its 80%-TTL window.
                 let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
                 let still_expiring = self
                     .records
                     .ptrs_of_type(&rec.name)
                     .into_iter()
-                    .any(|r| row_in_refresh_window(r, &key));
+                    .any(|r| row_in_maintenance_window(r, &key));
                 if !still_expiring {
-                    self.scheduler.refresh_answered(&key);
+                    self.scheduler.maintenance_answered(&key);
                 }
             }
             return;
@@ -241,7 +241,7 @@ impl App {
         // Reverse-mapping PTRs (in-addr.arpa / ip6.arpa) map addresses to
         // hostnames: the cache already filed them as host records under
         // their reverse name (#480). They are not service enumeration and
-        // must not seed pending services (which check_type_format would
+        // must not seed unresolved instances (which check_type_format would
         // then flag).
         if crate::anomalies::is_reverse_ptr(st) {
             return;
@@ -272,13 +272,13 @@ impl App {
                 self.note_filed_record(idx, rec);
                 return;
             }
-            let pi = self.ensure_pending(instance, &svc_type);
-            if !self.pending_instances[pi]
+            let pi = self.ensure_unresolved(instance, &svc_type);
+            if !self.unresolved_instances[pi]
                 .subtypes
                 .iter()
                 .any(|s| s.as_slice().eq_ignore_ascii_case(&subtype))
             {
-                self.pending_instances[pi].subtypes.push(subtype);
+                self.unresolved_instances[pi].subtypes.push(subtype);
             }
             return;
         }
@@ -303,7 +303,7 @@ impl App {
         }
         // No service yet: the row waits in the cache as a pending
         // instance's PTR (PTR seen, SRV not yet, #462).
-        self.ensure_pending(instance, st);
+        self.ensure_unresolved(instance, st);
     }
 
     /// (instance, service type) a PTR target names under the browsed
@@ -427,7 +427,7 @@ impl App {
         for s in &self.services {
             consider(&s.service_type);
         }
-        for p in &self.pending_instances {
+        for p in &self.unresolved_instances {
             consider(&p.service_type);
         }
         for t in self.scheduler.type_names() {
@@ -505,7 +505,7 @@ impl App {
         // PTR and subtype PTR rows per type (#462), so a service promoted
         // after they arrived reads them like every sibling.
 
-        // Merge the matching pending instance's non-record state:
+        // Merge the matching unresolved instance's non-record state:
         // subtypes and parked questions move, and the pending's rows —
         // the cache's already — only run their filing effects on the
         // service, live PTRs reactivating a returned one (and goodbye
@@ -514,15 +514,15 @@ impl App {
         let svc_idx = idx;
         let mut promoted: Vec<(String, String)> = Vec::new();
         let mut i = 0;
-        while i < self.pending_instances.len() {
-            if self.pending_instances[i]
+        while i < self.unresolved_instances.len() {
+            if self.unresolved_instances[i]
                 .instance
                 .eq_ignore_ascii_case(&instance)
-                && self.pending_instances[i]
+                && self.unresolved_instances[i]
                     .service_type
                     .eq_ignore_ascii_case(&service_type)
             {
-                let p = self.pending_instances.swap_remove(i);
+                let p = self.unresolved_instances.swap_remove(i);
                 for sub in p.subtypes {
                     if !self.services[svc_idx]
                         .subtypes
@@ -591,48 +591,49 @@ impl App {
             self.note_filed_record(idx, rec);
             return;
         }
-        self.ensure_pending(&instance, &service_type);
-        // The pending instance already drives the TXT stream: a TXT
+        self.ensure_unresolved(&instance, &service_type);
+        // The unresolved instance already drives the TXT query: a TXT
         // arriving before its SRV answers it too (#438).
-        self.dampen_if_unique(rec);
+        self.mark_answered_if_unique(rec);
     }
 
     /// RFC 6762 §5.2: a unique answer (`is_unique_answer`: cache-flush
     /// bit, or a type unique by definition) means no other answers are
-    /// forthcoming, so dampen its question's exponential discovery stream
-    /// and let the 80%-TTL refresh take over. Only a fresh answer does,
-    /// as at stream creation (`has_fresh_unique_answer`): a goodbye, or a
-    /// row that expired or reached its refresh window while it waited on a
-    /// pending instance, leaves the stream asking, since the refresh won't
+    /// forthcoming, so move its question's exponential continuous query
+    /// and let the 80%-TTL cache maintenance take over. Only a fresh answer does,
+    /// as at query creation (`has_fresh_unique_answer`): a goodbye, or a
+    /// row that expired or reached its maintenance window while it waited on a
+    /// unresolved instance, leaves the query asking, since cache maintenance won't
     /// maintain it.
-    fn dampen_if_unique(&mut self, rec: &browse::RawRecord) {
+    fn mark_answered_if_unique(&mut self, rec: &browse::RawRecord) {
         let elapsed = rec.received_at.elapsed().as_secs() as u32;
-        let fresh = rec.ttl > 0 && elapsed < rec.ttl && !in_refresh_window(elapsed, rec.ttl);
+        let fresh = rec.ttl > 0 && elapsed < rec.ttl && !in_maintenance_window(elapsed, rec.ttl);
         if fresh && is_unique_answer(rec) {
             let ckey = Scheduler::continuous_key(rec.name.trim_end_matches('.'), rec.rtype);
-            // Per link (#441): the answer covers the link it came in on;
-            // the stream is dampened once every link it asks (its
-            // candidates, #511) is covered, or at once when the answer's
-            // link is unknown.
-            let candidates = self.candidate_links(&ckey, &self.query_links());
-            let Some(link) = self.answer_link(rec) else {
-                // An unknown link covers every link usable now (dampening
-                // at once, as before), so a link appearing later is still
+            // Per interface (#441): the answer marks the interface it came in on answered;
+            // the query reaches the steady state once every interface it asks (its
+            // candidates, #511) is answered, or at once when the answer's
+            // interface is unknown.
+            let candidates = self.candidate_ifaces(&ckey, &self.query_ifaces());
+            let Some(iface) = self.answer_iface(rec) else {
+                // An unknown interface marks every interface usable now answered
+                // (steady state at once, as before), so an interface appearing later is still
                 // noticed and asked.
-                for link in &candidates {
-                    self.scheduler.cover(&ckey, link.clone(), &candidates);
+                for iface in &candidates {
+                    self.scheduler
+                        .mark_answered(&ckey, iface.clone(), &candidates);
                 }
-                self.scheduler.dampen(&ckey);
+                self.scheduler.enter_steady_state(&ckey);
                 return;
             };
-            if self.scheduler.cover(&ckey, link, &candidates) {
-                self.scheduler.dampen(&ckey);
+            if self.scheduler.mark_answered(&ckey, iface, &candidates) {
+                self.scheduler.enter_steady_state(&ckey);
             }
         }
     }
 
     /// File an address with its host, once (#460): the cache holds the
-    /// observation per source and link, and every service on the host
+    /// observation per source and interface, and every service on the host
     /// shows it through the host rule — the selected hostname or any
     /// live SRV target, as the hit scan that decides which services the
     /// packet touched.
@@ -662,7 +663,7 @@ impl App {
         if !files_on {
             return;
         }
-        // Fresh answer resets the RFC 6762 §5.2 requery schedule, but only
+        // Fresh answer resets the RFC 6762 §5.2 cache maintenance schedule, but only
         // if no row for this key is still inside its 80%-TTL window —
         // read off the host's own rows, the one copy there is.
         let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
@@ -673,12 +674,12 @@ impl App {
             let elapsed = r.received_at.elapsed().as_secs() as u32;
             r.name.trim_end_matches('.') == key.0.as_str()
                 && elapsed <= r.ttl
-                && in_refresh_window(elapsed, r.ttl)
+                && in_maintenance_window(elapsed, r.ttl)
         });
         if !still_expiring {
-            self.scheduler.refresh_answered(&key);
+            self.scheduler.maintenance_answered(&key);
         }
-        self.dampen_if_unique(rec);
+        self.mark_answered_if_unique(rec);
     }
 
     /// In-scope records other than PTR/SRV/TXT/A/AAAA (NS, CNAME,
@@ -711,10 +712,10 @@ impl App {
                 self.note_filed_record(i, rec);
             }
             // An instance NSEC before the SRV: the row is the cache's
-            // per-instance already (#462); the pending instance only
+            // per-instance already (#462); the unresolved instance only
             // notes the packet.
             if rec.rtype == rtype::NSEC {
-                for p in &mut self.pending_instances {
+                for p in &mut self.unresolved_instances {
                     let full = crate::browse::instance_name(&p.instance, &p.service_type)
                         .to_ascii_lowercase();
                     if full != name {
@@ -737,26 +738,26 @@ impl App {
                 let elapsed = r.received_at.elapsed().as_secs() as u32;
                 r.name.trim_end_matches('.') == key.0.as_str()
                     && elapsed <= r.ttl
-                    && in_refresh_window(elapsed, r.ttl)
+                    && in_maintenance_window(elapsed, r.ttl)
             });
             if !still_expiring {
-                self.scheduler.refresh_answered(&key);
+                self.scheduler.maintenance_answered(&key);
             }
-            self.dampen_if_unique(rec);
+            self.mark_answered_if_unique(rec);
         }
     }
 
-    pub(super) fn ensure_pending(&mut self, instance: &str, service_type: &str) -> usize {
-        for (i, p) in self.pending_instances.iter().enumerate() {
+    pub(super) fn ensure_unresolved(&mut self, instance: &str, service_type: &str) -> usize {
+        for (i, p) in self.unresolved_instances.iter().enumerate() {
             if p.instance.eq_ignore_ascii_case(instance)
                 && p.service_type.eq_ignore_ascii_case(service_type)
             {
-                self.pending_instances[i].last_seen = Instant::now();
+                self.unresolved_instances[i].last_seen = Instant::now();
                 return i;
             }
         }
-        let i = self.pending_instances.len();
-        self.pending_instances.push(PendingService {
+        let i = self.unresolved_instances.len();
+        self.unresolved_instances.push(UnresolvedInstance {
             instance: instance.to_string(),
             service_type: service_type.to_string(),
             subtypes: Vec::new(),
@@ -797,7 +798,7 @@ impl App {
     /// the cache (PTRs and subtype PTRs per type since #462, the
     /// instance kinds per instance #461, host rows per host #460) and
     /// was inserted there before dispatch. Activity, reactivation on a
-    /// live PTR, the RFC 6762 §5.2 requery reset and §7.1 dampening
+    /// live PTR, the RFC 6762 §5.2 cache maintenance reset and §7.1 steady state
     /// are what remains of the old `push_record`; a goodbye (TTL 0)
     /// passes through with its packet noted and nothing reactivated.
     fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
@@ -816,7 +817,7 @@ impl App {
             // runs first anyway.
             self.services[svc_idx].is_active = true;
         }
-        // Fresh answer resets the RFC 6762 §5.2 requery schedule, but only
+        // Fresh answer resets the RFC 6762 §5.2 cache maintenance schedule, but only
         // if no row for this key is still inside its 80%-TTL window:
         // sibling rows with other rdata/sources may still need their
         // backoff, and clearing on every unrelated answer re-arms the
@@ -834,7 +835,7 @@ impl App {
                         &self.services[svc_idx].service_type,
                     )
                     .into_iter()
-                    .any(|r| row_in_refresh_window(r, &key))
+                    .any(|r| row_in_maintenance_window(r, &key))
             } else {
                 let instance = service_key(
                     &self.services[svc_idx].instance,
@@ -843,12 +844,12 @@ impl App {
                 self.records
                     .instance_rows(&instance)
                     .into_iter()
-                    .any(|r| row_in_refresh_window(r, &key))
+                    .any(|r| row_in_maintenance_window(r, &key))
             };
             if !still_expiring {
-                self.scheduler.refresh_answered(&key);
+                self.scheduler.maintenance_answered(&key);
             }
-            self.dampen_if_unique(rec);
+            self.mark_answered_if_unique(rec);
         }
         // Host-owned records (addresses, and e.g. HINFO for the host
         // name) say the host is alive, not the service. They never
@@ -882,7 +883,7 @@ impl App {
             return;
         };
         // Another live copy of the withdrawn record (another source, or
-        // the same source on another link, #264) keeps the service up:
+        // the same source on another interface, #264) keeps the service up:
         // only this copy's row goes `bye`. The goodbye already replaced
         // its own observation in the cache, so every kind reads its
         // rows there (#461, #462).
@@ -921,13 +922,13 @@ impl App {
     }
 }
 
-/// Whether `r` is a live row of `key` still inside its 80%-TTL refresh
+/// Whether `r` is a live row of `key` still inside its 80%-TTL cache maintenance
 /// window — the sibling that keeps a fresh answer from resetting the
-/// question's requery schedule.
-fn row_in_refresh_window(r: &browse::RawRecord, key: &(String, u16)) -> bool {
+/// question's cache maintenance schedule.
+fn row_in_maintenance_window(r: &browse::RawRecord, key: &(String, u16)) -> bool {
     if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1 {
         return false;
     }
     let elapsed = r.received_at.elapsed().as_secs() as u32;
-    elapsed <= r.ttl && in_refresh_window(elapsed, r.ttl)
+    elapsed <= r.ttl && in_maintenance_window(elapsed, r.ttl)
 }

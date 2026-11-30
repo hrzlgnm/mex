@@ -96,7 +96,7 @@ fn out_of_scope_enumeration_question_is_attributed_to_enumeration() {
 }
 
 #[test]
-fn pending_ptr_flush_is_analyzed() {
+fn unresolved_ptr_flush_is_analyzed() {
     // PTR with flush bit but no SRV yet: the row lives in pending, and
     // the analyzer must still see it.
     let mut app = App::new().unwrap();
@@ -104,7 +104,7 @@ fn pending_ptr_flush_is_analyzed() {
     bad.flush_bit = true;
     ingest(&mut app, &bad);
     assert!(app.services.is_empty());
-    assert!(!app.pending_instances.is_empty());
+    assert!(!app.unresolved_instances.is_empty());
     assert!(app
         .anomalies()
         .iter()

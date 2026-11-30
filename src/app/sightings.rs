@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// Finding owners for an out-of-scope record or question:
     /// * enumeration names belong to the enumeration row;
-    /// * an instance name belongs to that live or pending service
+    /// * an instance name belongs to that live service or unresolved instance
     ///   (questions also match the service type, like `route_question`);
     /// * a hostname any live service lives on belongs to the host
     ///   itself (`anomalies::host_id`), once, not to each service on it.
@@ -34,7 +34,7 @@ impl App {
         if !self.records.instances_on(&name).is_empty() {
             add(anomalies::host_id(&name));
         }
-        for p in &self.pending_instances {
+        for p in &self.unresolved_instances {
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
             if full == name || (question && p.service_type.to_ascii_lowercase() == name) {
@@ -51,7 +51,7 @@ impl App {
     /// known answer is never a goodbye. Re-filing moves the sighting to
     /// the back, so the cap evicts the one seen least recently.
     /// Drop the question sightings a Questions row now stands for (#450):
-    /// same name (ASCII-folded), type and querier, on any link, since the
+    /// same name (ASCII-folded), type and querier, on any interface, since the
     /// row keeps none.
     pub(super) fn drop_question_sightings(&mut self, q: &browse::RawRecord) {
         let before = self.sightings.len();

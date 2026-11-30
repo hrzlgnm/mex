@@ -1,13 +1,13 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-// --- #264: one source heard on two links keeps a copy per link ---
+// --- #264: one source heard on two interfaces keeps a copy per interface ---
 
 use super::*;
 
 #[test]
-fn one_source_on_two_links_keeps_a_row_per_link() {
-    let app = two_link_service();
+fn one_source_on_two_ifaces_keeps_a_row_per_iface() {
+    let app = two_iface_service();
     let rows = rows_with(&app, "192.168.1.10");
     assert_eq!(rows.len(), 2, "{rows:#?}");
     assert!(rows.iter().any(|r| r.contains("@eth0")), "{rows:#?}");
@@ -24,9 +24,9 @@ fn one_source_on_two_links_keeps_a_row_per_link() {
 }
 
 #[test]
-fn reannouncement_refreshes_only_its_link() {
-    let mut app = two_link_service();
-    // Age both links' copies by re-announcing them backdated: the
+fn reannouncement_refreshes_only_its_iface() {
+    let mut app = two_iface_service();
+    // Age both interfaces' copies by re-announcing them backdated: the
     // newest observation of an identity wins, receipt time included.
     for ifindex in [2, 3] {
         let iface = if ifindex == 2 { "eth0" } else { "wlan0" };
@@ -48,8 +48,8 @@ fn reannouncement_refreshes_only_its_link() {
 }
 
 #[test]
-fn goodbye_on_one_link_withdraws_only_that_row() {
-    let mut app = two_link_service();
+fn goodbye_on_one_iface_withdraws_only_that_row() {
+    let mut app = two_iface_service();
     ingest(
         &mut app,
         &a_on("test.local.", "192.168.1.10", "wlan0", 3, 0),
@@ -63,9 +63,9 @@ fn goodbye_on_one_link_withdraws_only_that_row() {
 }
 
 #[test]
-fn unclaimed_address_keeps_its_links_until_claimed() {
+fn unclaimed_address_keeps_its_ifaces_until_claimed() {
     let mut app = App::new().unwrap();
-    // Addresses first, on two links, before any service points there.
+    // Addresses first, on two interfaces, before any service points there.
     ingest(
         &mut app,
         &a_on("test.local.", "192.168.1.10", "eth0", 2, 120),
@@ -82,7 +82,7 @@ fn unclaimed_address_keeps_its_links_until_claimed() {
 }
 
 #[test]
-fn withheld_address_survives_a_goodbye_on_the_other_link() {
+fn withheld_address_survives_a_goodbye_on_the_other_iface() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,
@@ -90,13 +90,13 @@ fn withheld_address_survives_a_goodbye_on_the_other_link() {
     );
     ingest(&mut app, &srv_on_knulp(DACP));
     ingest(&mut app, &legacy_aaaa_denial());
-    ingest(&mut app, &on_link(aaaa_knulp(), "eth0", 2));
-    ingest(&mut app, &on_link(aaaa_knulp(), "wlan0", 3));
+    ingest(&mut app, &on_iface(aaaa_knulp(), "eth0", 2));
+    ingest(&mut app, &on_iface(aaaa_knulp(), "wlan0", 3));
     assert!(
         !live_rows(&app, DACP).contains(&rtype::AAAA),
         "denied on the service"
     );
-    let mut bye = on_link(aaaa_knulp(), "eth0", 2);
+    let mut bye = on_iface(aaaa_knulp(), "eth0", 2);
     bye.ttl = 0;
     ingest(&mut app, &bye);
     assert!(
@@ -108,9 +108,9 @@ fn withheld_address_survives_a_goodbye_on_the_other_link() {
 }
 
 #[test]
-fn conflict_on_a_second_link_is_not_hidden_by_an_overwrite() {
+fn conflict_on_a_second_iface_is_not_hidden_by_an_overwrite() {
     let mut app = fritz_mesh();
-    // The box announces the same address on both links, wlan0 first;
+    // The box announces the same address on both interfaces, wlan0 first;
     // the repeater disagrees on wlan0 only.
     let mut wlan = aaaa("fritz.box.", BOX_ULA, BOX_V4);
     wlan.iface = "wlan0".into();
@@ -134,10 +134,10 @@ fn conflict_on_a_second_link_is_not_hidden_by_an_overwrite() {
 }
 
 fn a_on(host: &str, addr: &str, iface: &str, ifindex: u32, ttl: u32) -> browse::RawRecord {
-    on_link(raw_record(host, rtype::A, "A", addr, ttl), iface, ifindex)
+    on_iface(raw_record(host, rtype::A, "A", addr, ttl), iface, ifindex)
 }
 
-fn two_link_service() -> App {
+fn two_iface_service() -> App {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));

@@ -233,7 +233,7 @@ impl AddressDenials {
     }
 
     /// Denials live for their NSEC's TTL and only while their service
-    /// (or pending instance) does.
+    /// (or unresolved instance) does.
     pub(super) fn retain_owned_by(&mut self, owners: &HashSet<String>) {
         self.denials
             .retain(|d| d.is_live() && owners.contains(&d.service));

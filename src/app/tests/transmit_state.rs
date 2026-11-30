@@ -56,28 +56,28 @@ fn one_family_transmitting_keeps_queries_going() {
 }
 
 #[test]
-fn refresh_attempts_are_kept_while_held() {
+fn maintenance_attempts_are_kept_while_held() {
     let mut app = app_with_stale_enum_row();
     app.query_tx.transmit().pin(false, false);
     for _ in 0..8 {
         app.send_queries();
-        make_refresh_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
+        make_maintenance_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
     }
     assert_eq!(
-        app.diagnostics.q_sent_refresh, 0,
+        app.diagnostics.q_sent_maintenance, 0,
         "no attempt used while held"
     );
     app.query_tx.transmit().pin(true, true);
     app.send_queries();
     assert_eq!(
-        app.diagnostics.q_sent_refresh, 1,
-        "refresh goes out on resume"
+        app.diagnostics.q_sent_maintenance, 1,
+        "cache maintenance goes out on resume"
     );
 }
 
 #[test]
 fn held_records_still_expire_at_ttl() {
-    // Holding keeps refresh attempts, not freshness: a record whose
+    // Holding keeps maintenance attempts, not freshness: a record whose
     // TTL runs out during the outage expires as usual.
     let mut app = app_with_stale_enum_row();
     app.query_tx.transmit().pin(false, false);
@@ -85,7 +85,7 @@ fn held_records_still_expire_at_ttl() {
         .ptrs_of_type_mut("_services._dns-sd._udp.local.")[1]
         .received_at = Instant::now() - Duration::from_secs(4600);
     app.send_queries();
-    assert_eq!(app.diagnostics.q_sent_refresh, 0);
+    assert_eq!(app.diagnostics.q_sent_maintenance, 0);
     assert_eq!(
         record_liveness(app.records.ptrs_of_type("_services._dns-sd._udp.local.")[1]),
         RecordLiveness::Expired
@@ -127,17 +127,17 @@ fn transmit_state_shows_in_diagnostics_and_dump() {
 }
 
 #[test]
-fn hold_drops_expired_refresh_summaries_and_keeps_live_attempts() {
+fn hold_drops_expired_maintenance_summaries_and_keeps_live_attempts() {
     let mut app = app_with_stale_enum_row();
     let key = ("_services._dns-sd._udp.local".to_string(), rtype::PTR);
-    app.requery_expiring();
+    app.maintain_expiring();
     assert!(
-        app.scheduler.requeries().contains_key(&key),
-        "refresh scheduled"
+        app.scheduler.maintenance().contains_key(&key),
+        "cache maintenance scheduled"
     );
     let attempts = |app: &App| {
         app.scheduler
-            .refresh_rows()
+            .maintenance_rows()
             .values()
             .map(|s| s.attempts)
             .sum::<u8>()
@@ -145,25 +145,25 @@ fn hold_drops_expired_refresh_summaries_and_keeps_live_attempts() {
     assert_eq!(attempts(&app), 1);
     // Held: the live row keeps its attempt; nothing is sent.
     app.query_tx.transmit().pin(false, false);
-    make_refresh_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
+    make_maintenance_due(&mut app, "_services._dns-sd._udp.local", rtype::PTR);
     app.send_queries();
     assert_eq!(attempts(&app), 1, "no attempt used while held");
-    assert_eq!(app.diagnostics.q_sent_refresh, 1);
+    assert_eq!(app.diagnostics.q_sent_maintenance, 1);
     // The record expires during the hold: its summary goes too.
     app.records
         .ptrs_of_type_mut("_services._dns-sd._udp.local.")[1]
         .received_at = Instant::now() - Duration::from_secs(4600);
     app.send_queries();
     assert!(
-        !app.scheduler.requeries().contains_key(&key),
-        "no refresh shown for it"
+        !app.scheduler.maintenance().contains_key(&key),
+        "no cache maintenance shown for it"
     );
-    assert!(app.scheduler.refresh_rows().is_empty());
-    assert_eq!(app.requery_overdue(), 0);
+    assert!(app.scheduler.maintenance_rows().is_empty());
+    assert_eq!(app.maintenance_overdue(), 0);
 }
 
 #[test]
-fn resume_refreshes_the_link_snapshot_before_queries() {
+fn resume_refreshes_the_iface_snapshot_before_queries() {
     let mut app = App::new().unwrap();
     due_http_stream(&mut app);
     app.query_tx.transmit().pin(false, false);

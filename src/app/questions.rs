@@ -60,7 +60,7 @@ impl App {
         // as our own do (`route_own_question`), and move to the service on
         // promotion.
         if !is_enum_name(&name) {
-            for p in &mut self.pending_instances {
+            for p in &mut self.unresolved_instances {
                 let full =
                     crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
                 if full == name || p.service_type.to_ascii_lowercase() == name {
@@ -165,8 +165,8 @@ impl App {
     /// the listener drops our own looped-back copies, so our transmissions
     /// never arrive as events. Store a minimal query packet for the question fields rather
     /// than reusing unrelated latest-event bytes. Filed for real sends and
-    /// §7.3 suppressions alike: both are browse demand. Discovery sends
-    /// precede the service, so matching pending instances park them until
+    /// §7.3 suppressions alike: both are continuous-query demand. Discovery sends
+    /// precede the service, so matching unresolved instances park them until
     /// `handle_srv` moves them over on promotion. Passive mode sends nothing.
     pub(super) fn route_own_question(&mut self, name: &str, rtype: u16, qu: bool) {
         // Display in the same fully-qualified form as observed questions
@@ -215,7 +215,7 @@ impl App {
                 );
             }
         }
-        for p in &mut self.pending_instances {
+        for p in &mut self.unresolved_instances {
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
             if full == key || p.service_type.to_ascii_lowercase() == key {

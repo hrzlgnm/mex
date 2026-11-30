@@ -11,14 +11,14 @@ pub fn local_ips() -> HashSet<IpAddr> {
     out
 }
 
-/// Snapshot of usable vs skipped links for the diagnostics view. Refreshed on
+/// Snapshot of usable vs skipped interfaces for the diagnostics view. Refreshed on
 /// demand from `if_addrs` (same source as the listener joins), so the App
-/// thread sees link changes without new thread communication.
+/// thread sees interface changes without new thread communication.
 #[derive(Debug, Clone, Default)]
-pub struct LinkStats {
-    /// Usable v4 links: (interface name, address).
+pub struct InterfaceStats {
+    /// Usable v4 interfaces: (interface name, address).
     pub v4: Vec<(String, Ipv4Addr)>,
-    /// Usable v6 links: (interface name, index).
+    /// Usable v6 interfaces: (interface name, index).
     pub v6: Vec<(String, u32)>,
     /// Distinct names skipped by policy (`lo`/`docker`/`veth`), or
     /// excluded by an explicit interface selection.
@@ -27,20 +27,20 @@ pub struct LinkStats {
     pub inactive: Vec<String>,
 }
 
-/// Effective join set for the diagnostics view: usable links under the
-/// default skip policy, or the selected usable links under an explicit
-/// selection (which overrides the policy). Unselected usable links are
-/// reported as skipped so the snapshot still enumerates every link.
-pub fn link_stats(selection: Option<&HashSet<String>>) -> LinkStats {
-    link_stats_in(&if_addrs::get_if_addrs().unwrap_or_default(), selection)
+/// Effective join set for the diagnostics view: usable interfaces under the
+/// default skip policy, or the selected usable interfaces under an explicit
+/// selection (which overrides the policy). Unselected usable interfaces are
+/// reported as skipped so the snapshot still enumerates every interface.
+pub fn iface_stats(selection: Option<&HashSet<String>>) -> InterfaceStats {
+    iface_stats_in(&if_addrs::get_if_addrs().unwrap_or_default(), selection)
 }
 
-/// `link_stats` over a given if-addrs listing.
-pub(super) fn link_stats_in(
+/// `iface_stats` over a given if-addrs listing.
+pub(super) fn iface_stats_in(
     ifaces: &[if_addrs::Interface],
     selection: Option<&HashSet<String>>,
-) -> LinkStats {
-    let mut stats = LinkStats::default();
+) -> InterfaceStats {
+    let mut stats = InterfaceStats::default();
     let mut seen_v4 = HashSet::new();
     let mut seen_v6 = HashSet::new();
     let mut seen_skipped = HashSet::new();
@@ -48,8 +48,8 @@ pub(super) fn link_stats_in(
     for iface in ifaces {
         let usable = usable_interface(iface);
         if !join_candidate(&iface.name, usable, selection) {
-            // Not joined: policy skip, selection exclusion (usable links
-            // only), or unusable. A selected-but-down link lands in
+            // Not joined: policy skip, selection exclusion (usable interfaces
+            // only), or unusable. A selected-but-down interface lands in
             // inactive, visibly waiting for the rejoin refresh.
             if skipped_interface(&iface.name) || (usable && selection.is_some()) {
                 if seen_skipped.insert(iface.name.clone()) {
@@ -82,13 +82,13 @@ pub(super) fn link_stats_in(
     stats
 }
 
-/// Per-link ingress data in one if-addrs pass: index → name plus
+/// Per-interface ingress data in one if-addrs pass: index → name plus
 /// index → [(address, netmask)] for the RFC 6762 §11 locality test.
 /// Unfiltered on purpose: locality labeling and subnet checks must see
-/// every link, including ones skipped for multicast joins.
+/// every interface, including ones skipped for multicast joins.
 pub(super) type SubnetMap = HashMap<u32, Vec<(IpAddr, IpAddr)>>;
 
-pub(super) fn link_maps() -> (HashMap<u32, String>, SubnetMap) {
+pub(super) fn iface_maps() -> (HashMap<u32, String>, SubnetMap) {
     let mut names = HashMap::new();
     let mut subnets: SubnetMap = HashMap::new();
     for iface in if_addrs::get_if_addrs().unwrap_or_default() {
@@ -103,12 +103,12 @@ pub(super) fn link_maps() -> (HashMap<u32, String>, SubnetMap) {
     (names, subnets)
 }
 
-/// Fill gaps in the cached link maps: the interface may have appeared
+/// Fill gaps in the cached interface maps: the interface may have appeared
 /// since the last 10s refresh. Re-queries if-addrs once per unknown
 /// index (remembered in `unknown` until the next refresh) so a
 /// permanently unmapped index costs one scan, not one per packet.
-/// The scan is injected for testing; the listener passes `link_maps`.
-pub(super) fn backfill_link(
+/// The scan is injected for testing; the listener passes `iface_maps`.
+pub(super) fn backfill_iface(
     ifindex: u32,
     ifnames: &mut HashMap<u32, String>,
     subnets: &mut SubnetMap,
@@ -133,8 +133,8 @@ pub(super) fn mdns_multicast_dest(dst: &IpAddr) -> bool {
 }
 
 /// RFC 6762 §11 locality test for unicast-destination packets: the
-/// source shares a local subnet ((I&M)==(P&M)) on the ingress link.
-/// Unknown links and family mismatches fail closed (refuse).
+/// source shares a local subnet ((I&M)==(P&M)) on the ingress interface.
+/// Unknown interfaces and family mismatches fail closed (refuse).
 pub(super) fn source_on_link(subnets: &SubnetMap, ifindex: u32, src: &IpAddr) -> bool {
     let Some(nets) = subnets.get(&ifindex) else {
         return false;
@@ -153,7 +153,7 @@ pub(super) fn source_on_link(subnets: &SubnetMap, ifindex: u32, src: &IpAddr) ->
 }
 
 /// Whether an interface is usable for mDNS: it must be operationally
-/// up, and point-to-point links are skipped (they have no multicast
+/// up, and point-to-point interfaces are skipped (they have no multicast
 /// group to browse). Sourced from if-addrs so this stays cross-platform.
 pub(super) fn usable_interface(iface: &if_addrs::Interface) -> bool {
     !iface.is_p2p() && iface.is_oper_up()
@@ -164,7 +164,7 @@ pub(super) fn skipped_interface(name: &str) -> bool {
 }
 
 /// All OS interface names in any state (up, down, point-to-point): the
-/// validation universe for an explicit selection. Down links validate
+/// validation universe for an explicit selection. Down interfaces validate
 /// fine and are picked up by the periodic rejoin once they come up.
 pub fn available_interfaces() -> HashSet<String> {
     available_interfaces_in(&if_addrs::get_if_addrs().unwrap_or_default())
@@ -200,15 +200,15 @@ pub fn validate_selection(
 }
 
 /// Whether ingress from `name` is kept under an explicit selection:
-/// unset keeps every link, set keeps only named ones. Unmapped ingress
+/// unset keeps every interface, set keeps only named ones. Unmapped ingress
 /// (empty name) fails closed under a selection.
 pub(super) fn interface_selected(name: &str, selection: Option<&HashSet<String>>) -> bool {
     selection.is_none_or(|sel| sel.contains(name))
 }
 
-/// Whether a link is a multicast-join candidate: an explicit selection
+/// Whether an interface is a multicast-join candidate: an explicit selection
 /// overrides the loopback/container skip policy (user intent wins) but
-/// still requires the link to be usable; down links wait for the
+/// still requires the interface to be usable; down interfaces wait for the
 /// periodic refresh instead of erroring.
 pub(super) fn join_candidate(
     name: &str,

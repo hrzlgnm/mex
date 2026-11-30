@@ -6,9 +6,9 @@ use super::*;
 /// What a send outcome means for the log, after dedup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SendLog {
-    /// First failure of this kind on this link: log it at error.
+    /// First failure of this kind on this interface: log it at error.
     Failed,
-    /// The link sent successfully after failing: log one recovery line.
+    /// The interface sent successfully after failing: log one recovery line.
     Recovered,
 }
 
@@ -24,7 +24,7 @@ pub(super) enum SendOp {
 /// How long a sent query copy can take to loop back to us.
 pub(super) const OWN_COPY_WINDOW: Duration = Duration::from_secs(2);
 
-/// Bound on remembered sent copies (one per link per query).
+/// Bound on remembered sent copies (one per interface per query).
 pub(super) const OWN_COPY_CAP: usize = 512;
 
 /// Recently sent query copies, by exact bytes. With multicast loop on,
@@ -80,9 +80,9 @@ impl SentCopies {
     }
 }
 
-/// Send-failure dedup per (family, link): a broken link logs each
+/// Send-failure dedup per (family, interface): a broken interface logs each
 /// (operation, error kind) once until it sends successfully again, then
-/// logs one recovery line, instead of once per query. Links that leave
+/// logs one recovery line, instead of once per query. Interfaces that leave
 /// the interface list forget their state.
 #[derive(Debug, Default)]
 pub(super) struct SendFailures {
@@ -91,7 +91,7 @@ pub(super) struct SendFailures {
 
 impl SendFailures {
     /// Record a failed pin or send on `iface`, returning `Failed` the
-    /// first time this (operation, kind) fails since the link last sent.
+    /// first time this (operation, kind) fails since the interface last sent.
     pub(super) fn record_failure(
         &mut self,
         family: Family,
@@ -107,20 +107,20 @@ impl SendFailures {
     }
 
     /// Record a successful send on `iface`, returning `Recovered` when
-    /// the link had failed since its last successful send.
+    /// the interface had failed since its last successful send.
     pub(super) fn record_success(&mut self, family: Family, iface: &str) -> Option<SendLog> {
         self.failing
             .remove(&(family, iface.to_string()))
             .map(|_| SendLog::Recovered)
     }
 
-    /// Forget links of `family` no longer in `links`.
-    pub(super) fn retain_links<'a>(
+    /// Forget interfaces of `family` no longer in `ifaces`.
+    pub(super) fn retain_ifaces<'a>(
         &mut self,
         family: Family,
-        links: impl IntoIterator<Item = &'a str>,
+        ifaces: impl IntoIterator<Item = &'a str>,
     ) {
-        let keep: HashSet<&str> = links.into_iter().collect();
+        let keep: HashSet<&str> = ifaces.into_iter().collect();
         self.failing
             .retain(|(f, name), _| *f != family || keep.contains(name.as_str()));
     }
@@ -133,7 +133,7 @@ pub(super) enum Egress {
     V6(u32),
 }
 
-/// The two socket calls the send path makes, so the per-link pin/send
+/// The two socket calls the send path makes, so the per-interface pin/send
 /// sequence can be checked without a network.
 pub(super) trait QuerySocket {
     /// Pin the multicast egress interface (socket-wide).
@@ -141,19 +141,19 @@ pub(super) trait QuerySocket {
     fn send_to(&self, bytes: &[u8], dest: SocketAddr) -> std::io::Result<()>;
 }
 
-/// One query copy: the link it leaves on, its destination, and the
+/// One query copy: the interface it leaves on, its destination, and the
 /// egress interface pinned for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SendTarget<'a> {
-    pub(super) link: &'a str,
+    pub(super) iface: &'a str,
     pub(super) dest: SocketAddr,
     pub(super) egress: Egress,
 }
 
-/// One target per usable link of `family`. An empty list means no
+/// One target per usable interface of `family`. An empty list means no
 /// target at all: no copy is sent unpinned (it would leave by the
 /// kernel's default multicast interface, possibly one the user did not
-/// select). The interface refresh picks links up again once they gain
+/// select). The interface refresh picks interfaces up again once they gain
 /// an address or come up.
 pub(super) fn send_targets<'a>(
     family: Family,
@@ -164,7 +164,7 @@ pub(super) fn send_targets<'a>(
         Family::V4 => ifaces_v4
             .iter()
             .map(|(name, ip)| SendTarget {
-                link: name,
+                iface: name,
                 dest: SocketAddr::from(SocketAddrV4::new(MDNS_V4, MDNS_PORT)),
                 egress: Egress::V4(*ip),
             })
@@ -172,7 +172,7 @@ pub(super) fn send_targets<'a>(
         Family::V6 => ifaces_v6
             .iter()
             .map(|(name, idx)| SendTarget {
-                link: name,
+                iface: name,
                 dest: mdns_dest_v6(*idx),
                 egress: Egress::V6(*idx),
             })
@@ -180,15 +180,15 @@ pub(super) fn send_targets<'a>(
     }
 }
 
-/// One copy of each packet of the batch per usable link, each forced out
-/// its own link: without the per-packet interface the kernel sends
-/// everything via the default multicast interface and other links (e.g.
-/// a bridge) never see our queries. The batch is encoded per link, since
-/// known answers are scoped to it (`encode_batch`). No usable link means
+/// One copy of each packet of the batch per usable interface, each forced out
+/// its own interface: without the per-packet interface the kernel sends
+/// everything via the default multicast interface and other interfaces (e.g.
+/// a bridge) never see our queries. The batch is encoded per interface, since
+/// known answers are scoped to it (`encode_batch`). No usable interface means
 /// no copy (`send_targets`). Returns one `OwnSend` per copy that left
 /// without error (#431), with every question it asked: a failed pin or
 /// send, or a question that can't be encoded, reports nothing. An IPv4
-/// copy's link index is left 0 for the caller, which knows the names.
+/// copy's interface index is left 0 for the caller, which knows the names.
 pub(super) fn send_on_all_interfaces(
     socket: &impl QuerySocket,
     batch: &[QueryRequest],
@@ -201,22 +201,26 @@ pub(super) fn send_on_all_interfaces(
     let family_label = family.label();
     let mut sent_ok = Vec::new();
     for target in send_targets(family, ifaces_v4, ifaces_v6) {
-        let SendTarget { link, dest, egress } = target;
-        // Only the questions still asked on this link (#441); none, and
-        // the link gets no copy at all.
-        let on_link: std::borrow::Cow<'_, [QueryRequest]> =
-            if batch.iter().all(|q| q.links.is_empty()) {
+        let SendTarget {
+            iface,
+            dest,
+            egress,
+        } = target;
+        // Only the questions still asked on this interface (#441); none, and
+        // the interface gets no copy at all.
+        let on_iface: std::borrow::Cow<'_, [QueryRequest]> =
+            if batch.iter().all(|q| q.ifaces.is_empty()) {
                 std::borrow::Cow::Borrowed(batch)
             } else {
                 std::borrow::Cow::Owned(
                     batch
                         .iter()
-                        .filter(|q| q.links.is_empty() || q.links.iter().any(|l| l == link))
+                        .filter(|q| q.ifaces.is_empty() || q.ifaces.iter().any(|l| l == iface))
                         .cloned()
                         .collect(),
                 )
             };
-        if on_link.is_empty() {
+        if on_iface.is_empty() {
             continue;
         }
         // The egress pin is socket-wide: set it right before this copy.
@@ -224,14 +228,14 @@ pub(super) fn send_on_all_interfaces(
         // interface instead: skip it.
         if let Err(e) = socket.pin(egress) {
             if failures
-                .record_failure(family, link, SendOp::Pin, e.kind())
+                .record_failure(family, iface, SendOp::Pin, e.kind())
                 .is_some()
             {
-                log::error!("mex: {family_label} egress pin on {link} failed: {e}; copy skipped");
+                log::error!("mex: {family_label} egress pin on {iface} failed: {e}; copy skipped");
             }
             continue;
         }
-        for (bytes, asked) in encode_batch(&on_link, link) {
+        for (bytes, asked) in encode_batch(&on_iface, iface) {
             match socket.send_to(&bytes, dest) {
                 Ok(()) => {
                     let now = Instant::now();
@@ -239,9 +243,11 @@ pub(super) fn send_on_all_interfaces(
                     sent_ok.push(OwnSend {
                         questions: asked
                             .iter()
-                            .map(|&i| (on_link[i].name.clone(), u16::from(on_link[i].record_type)))
+                            .map(|&i| {
+                                (on_iface[i].name.clone(), u16::from(on_iface[i].record_type))
+                            })
                             .collect(),
-                        iface: link.to_string(),
+                        iface: iface.to_string(),
                         // An IPv6 copy is pinned by index; an IPv4 one by
                         // address, so the listener fills its index in.
                         ifindex: match egress {
@@ -253,23 +259,23 @@ pub(super) fn send_on_all_interfaces(
                         known_answers: asked
                             .iter()
                             .flat_map(|&i| {
-                                let q = &on_link[i];
-                                known_answers_for_iface(&q.known_answers, link)
+                                let q = &on_iface[i];
+                                known_answers_for_iface(&q.known_answers, iface)
                                     .into_iter()
                                     .map(|(target, ttl)| (q.name.clone(), target.to_string(), ttl))
                             })
                             .collect(),
                     });
-                    if failures.record_success(family, link).is_some() {
-                        log::info!("mex: {family_label} send on {link} recovered");
+                    if failures.record_success(family, iface).is_some() {
+                        log::info!("mex: {family_label} send on {iface} recovered");
                     }
                 }
                 Err(e) => {
                     if failures
-                        .record_failure(family, link, SendOp::Send, e.kind())
+                        .record_failure(family, iface, SendOp::Send, e.kind())
                         .is_some()
                     {
-                        log::error!("mex: {family_label} send on {link} to {dest} failed: {e}");
+                        log::error!("mex: {family_label} send on {iface} to {dest} failed: {e}");
                     }
                 }
             }
@@ -279,9 +285,9 @@ pub(super) fn send_on_all_interfaces(
 }
 
 /// Known answers relevant to one egress interface: suppression only
-/// helps if a responder on *that* link holds the record, so answers
+/// helps if a responder on *that* interface holds the record, so answers
 /// learned elsewhere are left out (empty origin means unknown, sent
-/// everywhere; an empty egress means an unknown link, keep everything).
+/// everywhere; an empty egress means an unknown interface, keep everything).
 pub(super) fn known_answers_for_iface<'a>(
     kas: &'a [KnownAnswer],
     iface: &str,

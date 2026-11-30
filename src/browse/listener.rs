@@ -6,9 +6,9 @@ use super::*;
 /// A transmit-state change worth one log line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PauseLog {
-    /// The family's link list became empty: its queries stop.
+    /// The family's interface list became empty: its queries stop.
     Paused,
-    /// The family has a usable link again: its queries resume.
+    /// The family has a usable interface again: its queries resume.
     Resumed,
 }
 
@@ -157,11 +157,11 @@ pub(super) fn drain_budgeted(budget: usize, mut read: impl FnMut() -> ReadStep) 
 /// Poll timeout: zero while a socket has unread datagrams left over
 /// from its budget, else the time until the next interface refresh,
 /// at least 1 ms so a due refresh never spins.
-pub(super) fn poll_timeout(now: Instant, next_refresh: Instant, pending: bool) -> Duration {
+pub(super) fn poll_timeout(now: Instant, next_maintenance: Instant, pending: bool) -> Duration {
     if pending {
         return Duration::ZERO;
     }
-    next_refresh
+    next_maintenance
         .saturating_duration_since(now)
         .max(Duration::from_millis(1))
 }
@@ -219,9 +219,9 @@ pub(super) fn drain_queries<T>(
     (sent, QueueState::More)
 }
 
-/// The kernel index of the link named `name`, as received packets carry
+/// The kernel index of the interface named `name`, as received packets carry
 /// it (`ifnames` is the same map that names them), or 0 when unknown.
-pub(super) fn link_index(ifnames: &HashMap<u32, String>, name: &str) -> u32 {
+pub(super) fn iface_index(ifnames: &HashMap<u32, String>, name: &str) -> u32 {
     ifnames
         .iter()
         .find_map(|(idx, n)| (n == name).then_some(*idx))
@@ -240,7 +240,7 @@ pub(super) struct SharedWithApp {
 }
 
 /// The single listener: one thread, one poll loop over both family
-/// sockets and the query waker. Per-link state (interface lists, name
+/// sockets and the query waker. Per-interface state (interface lists, name
 /// and subnet maps) is shared by both families and refreshed once per
 /// `IFACE_REFRESH`, which also bounds the poll timeout: an idle network
 /// wakes the thread once per refresh.
@@ -257,7 +257,7 @@ pub(super) struct Listener {
     pub(super) ifnames: HashMap<u32, String>,
     pub(super) subnets: SubnetMap,
     pub(super) unknown: HashSet<u32>,
-    pub(super) next_refresh: Instant,
+    pub(super) next_maintenance: Instant,
     /// The last pass stopped at `QUERY_BUDGET`: more may be queued,
     /// and the waker won't announce them again.
     pub(super) queries_pending: bool,
@@ -300,7 +300,7 @@ impl Listener {
             ifnames: HashMap::new(),
             subnets: HashMap::new(),
             unknown: HashSet::new(),
-            next_refresh: Instant::now(),
+            next_maintenance: Instant::now(),
             queries_pending: false,
             send_failures: SendFailures::default(),
             sent_copies: SentCopies::default(),
@@ -314,9 +314,9 @@ impl Listener {
     pub(super) fn run(&mut self) {
         let mut events = mio::Events::with_capacity(16);
         loop {
-            if Instant::now() >= self.next_refresh {
+            if Instant::now() >= self.next_maintenance {
                 self.refresh();
-                self.next_refresh = Instant::now() + IFACE_REFRESH;
+                self.next_maintenance = Instant::now() + IFACE_REFRESH;
             }
             if !self.send_queued() {
                 return;
@@ -332,7 +332,7 @@ impl Listener {
                     .into_iter()
                     .flatten()
                     .any(|s| s.pending);
-            let timeout = poll_timeout(Instant::now(), self.next_refresh, pending);
+            let timeout = poll_timeout(Instant::now(), self.next_maintenance, pending);
             if let Err(e) = self.poll.poll(&mut events, Some(timeout)) {
                 if e.kind() != std::io::ErrorKind::Interrupted {
                     log::error!("mex: poll error: {e}");
@@ -361,14 +361,14 @@ impl Listener {
         }
     }
 
-    /// Recompute both families' interface lists and the shared link
-    /// maps, and (re)join the mDNS group on every listed link. Joins run
+    /// Recompute both families' interface lists and the shared interface
+    /// maps, and (re)join the mDNS group on every listed interface. Joins run
     /// unconditionally every pass: they are idempotent, and a rejoin is
     /// required after an interface went away and came back (same name,
     /// new incarnation).
     pub(super) fn refresh(&mut self) {
         log::debug!("mex: refreshing interface list");
-        (self.ifnames, self.subnets) = link_maps();
+        (self.ifnames, self.subnets) = iface_maps();
         self.unknown.clear();
         if let Some(socket) = &self.v4 {
             self.ifaces_v4 = v4_interfaces(self.selection.as_ref());
@@ -392,16 +392,16 @@ impl Listener {
                 }
             }
         }
-        // Links gone from the lists forget their send-failure state.
-        self.send_failures.retain_links(
+        // Interfaces gone from the lists forget their send-failure state.
+        self.send_failures.retain_ifaces(
             Family::V4,
             self.ifaces_v4.iter().map(|(name, _)| name.as_str()),
         );
-        self.send_failures.retain_links(
+        self.send_failures.retain_ifaces(
             Family::V6,
             self.ifaces_v6.iter().map(|(name, _)| name.as_str()),
         );
-        // A family with an open socket but no usable link sends nothing;
+        // A family with an open socket but no usable interface sends nothing;
         // publish both families in one step and log each pause and
         // resume once.
         let v4 = self.v4.as_ref().map(|_| !self.ifaces_v4.is_empty());
@@ -450,7 +450,7 @@ impl Listener {
                 ) {
                     let mut sent = sent;
                     if sent.ifindex == 0 {
-                        sent.ifindex = link_index(ifnames, &sent.iface);
+                        sent.ifindex = iface_index(ifnames, &sent.iface);
                     }
                     packets += 1;
                     // A closed channel means the app is gone; the closed
@@ -525,12 +525,12 @@ impl Listener {
             // Stale maps (interface appeared mid-window) or an index
             // if-addrs never reports: re-query once instead of waiting
             // out the 10s refresh.
-            backfill_link(
+            backfill_iface(
                 ifindex,
                 &mut self.ifnames,
                 &mut self.subnets,
                 &mut self.unknown,
-                &link_maps,
+                &iface_maps,
             );
         }
         // RFC 6762 §11: multicast-destination packets are local

@@ -40,7 +40,7 @@ fn answers(r: &RawRecord, q: &RawRecord) -> bool {
 /// the question it answers, so a query asking two things marks only the
 /// rows its misplaced records answer. Each finding goes on the querier's
 /// Questions row of every service the question files under, naming the
-/// misplaced record and counting the queries per link as `QuestionTally`
+/// misplaced record and counting the queries per interface as `QuestionTally`
 /// says.
 pub(super) fn check_misplaced_known_answers(
     questions: &[QuestionView<'_>],

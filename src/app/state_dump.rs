@@ -212,7 +212,7 @@ impl App {
         diagnostics.insert("goodbyes_seen".to_string(), diag.goodbyes_seen);
         diagnostics.insert("flush_seen".to_string(), diag.flush_seen);
         diagnostics.insert("q_sent_continuous".to_string(), diag.q_sent_continuous);
-        diagnostics.insert("q_sent_refresh".to_string(), diag.q_sent_refresh);
+        diagnostics.insert("q_sent_refresh".to_string(), diag.q_sent_maintenance);
         diagnostics.insert("q_sent_manual".to_string(), diag.q_sent_manual);
         diagnostics.insert("qu_sent".to_string(), diag.qu_sent);
         diagnostics.insert("ka_sent".to_string(), diag.ka_sent);
@@ -220,7 +220,10 @@ impl App {
             "suppressed_continuous".to_string(),
             diag.suppressed_continuous,
         );
-        diagnostics.insert("suppressed_refresh".to_string(), diag.suppressed_refresh);
+        diagnostics.insert(
+            "suppressed_refresh".to_string(),
+            diag.suppressed_maintenance,
+        );
         diagnostics.insert("services_current".to_string(), self.services.len() as u64);
         diagnostics.insert(
             "services_active".to_string(),
@@ -247,7 +250,7 @@ impl App {
         );
         diagnostics.insert(
             "requery_pending".to_string(),
-            self.scheduler.requeries().len() as u64,
+            self.scheduler.maintenance().len() as u64,
         );
         diagnostics.insert(
             "uptime_secs".to_string(),
@@ -256,7 +259,7 @@ impl App {
         let now = Instant::now();
         let mut interest_keys: HashSet<(String, u16)> =
             self.scheduler.query_history().keys().cloned().collect();
-        for key in self.scheduler.requeries().keys() {
+        for key in self.scheduler.maintenance().keys() {
             interest_keys.insert(Scheduler::provenance_key(&key.0, key.1));
         }
         for key in self.scheduler.continuous().keys() {
@@ -303,8 +306,8 @@ impl App {
                 answer_key(&rec.name, rec.rtype);
             }
         }
-        for p in &self.pending_instances {
-            for rec in self.pending_answers(p) {
+        for p in &self.unresolved_instances {
+            for rec in self.unresolved_answers(p) {
                 answer_key(&rec.name, rec.rtype);
             }
         }
@@ -329,7 +332,7 @@ impl App {
                     next_due_in_secs: view
                         .next_due
                         .map(|d| d.saturating_duration_since(now).as_secs()),
-                    browse_links: view.browse_links.clone(),
+                    browse_links: view.continuous_ifaces.clone(),
                     last_origin: view.origin().map(|o| o.as_str().to_string()),
                     last_event_age_secs: view
                         .last_at()
@@ -442,12 +445,12 @@ impl App {
                 })
                 .collect(),
             pending: self
-                .pending_instances
+                .unresolved_instances
                 .iter()
                 .map(|p| dump::RawGroup {
                     name: crate::browse::instance_name(&p.instance, &p.service_type),
                     answers: self
-                        .pending_answers(p)
+                        .unresolved_answers(p)
                         .into_iter()
                         .map(|r| Self::dump_answer_row(r, &book))
                         .collect(),

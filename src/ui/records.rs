@@ -265,10 +265,10 @@ fn max_row_offset(viewport: usize, heights: &[u16]) -> usize {
     first_row_showing(heights.len(), viewport, heights).min(heights.len().saturating_sub(1))
 }
 
-/// Heat color for the TTL cell, aligned to the RFC 6762 §5.2 requery
-/// schedule (`requery_expiring` in `app.rs` fires at ~80/85/90/95% of
-/// the TTL): yellow while inside the refresh window (elapsed >= 80%,
-/// a requery is due or in flight), red past the final refresh
+/// Heat color for the TTL cell, aligned to RFC 6762 §5.2 cache
+/// maintenance (`maintain_expiring` in `app.rs` fires at ~80/85/90/95% of
+/// the TTL): yellow while inside the maintenance window (elapsed >= 80%,
+/// a maintenance query is due or in flight), red past the final one
 /// (elapsed >= 95%) or expired, `None` for a healthy record (keep the
 /// row style). A goodbye (TTL 0) is a clean withdrawal, not a fault:
 /// dark gray, distinct from both red and the gray of live rows.

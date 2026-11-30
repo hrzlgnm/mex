@@ -7,9 +7,9 @@ use super::*;
 fn pause_and_resume_log_once_per_transition() {
     use PauseLog::{Paused, Resumed};
     let state = TransmitState::new(true, true);
-    // Starting with links: nothing to say.
+    // Starting with interfaces: nothing to say.
     assert_eq!(state.update(None, Some(true)), [None, None]);
-    // Links gone: one pause line, then silence while it stays empty.
+    // Interfaces gone: one pause line, then silence while it stays empty.
     assert_eq!(state.update(None, Some(false)), [None, Some(Paused)]);
     assert_eq!(state.update(None, Some(false)), [None, None]);
     // Back: one resume line, then silence.

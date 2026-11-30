@@ -81,7 +81,7 @@ fn query_send_wakes_the_poll_and_is_drained() {
         record_type: TYPE::PTR,
         known_answers: Vec::new(),
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     };
     assert!(query_tx.send(vec![req.clone()]));
     assert!(query_tx.send(vec![req]));
@@ -141,7 +141,7 @@ fn dropping_the_query_sender_stops_the_listener() {
         },
         Some(HashSet::new()),
     );
-    listener.next_refresh = Instant::now() + IFACE_REFRESH;
+    listener.next_maintenance = Instant::now() + IFACE_REFRESH;
     let (done_tx, done_rx) = mpsc::channel();
     let thread = thread::spawn(move || {
         listener.run();
@@ -173,7 +173,7 @@ fn query_drain_is_budgeted_per_pass() {
             record_type: TYPE::A,
             known_answers: Vec::new(),
             qu: false,
-            links: Vec::new(),
+            ifaces: Vec::new(),
         }])
         .unwrap();
     }
@@ -266,10 +266,10 @@ fn malformed_packets_are_counted_with_source() {
     assert!(drops.last().is_none());
 }
 
-/// Ingress index of the one link `bare_listener` knows.
-const TEST_LINK: u32 = 42;
+/// Ingress index of the one interface `bare_listener` knows.
+const TEST_IFINDEX: u32 = 42;
 
-/// A listener with no sockets that knows one link (`eth-test`,
+/// A listener with no sockets that knows one interface (`eth-test`,
 /// 192.168.178.0/24, matching `test_source()`), for driving datagram
 /// handling without network traffic.
 fn bare_listener(
@@ -294,9 +294,11 @@ fn bare_listener(
         },
         selection,
     );
-    listener.ifnames.insert(TEST_LINK, "eth-test".to_string());
+    listener
+        .ifnames
+        .insert(TEST_IFINDEX, "eth-test".to_string());
     listener.subnets.insert(
-        TEST_LINK,
+        TEST_IFINDEX,
         vec![(
             IpAddr::V4(Ipv4Addr::new(192, 168, 178, 1)),
             IpAddr::V4(Ipv4Addr::new(255, 255, 255, 0)),
@@ -348,7 +350,7 @@ fn malformed_datagram_is_counted_not_forwarded() {
         &[0xde, 0xad, 0xbe],
         test_source(),
         multicast_v4(),
-        TEST_LINK,
+        TEST_IFINDEX,
     );
     assert!(matches!(step, ReadStep::Handled));
     assert_eq!(drops.malformed_total(), 1);
@@ -378,11 +380,17 @@ fn recv_error_ends_the_drain_like_would_block() {
 #[test]
 fn off_link_unicast_is_refused_and_counted() {
     // RFC 6762 §11: a unicast-destination packet must come from a
-    // local subnet of its ingress link.
+    // local subnet of its ingress interface.
     let (mut listener, events, drops) = bare_listener(None);
     let unicast = IpAddr::V4(Ipv4Addr::new(192, 168, 178, 5));
     let spoofer: SocketAddr = "10.9.9.9:5353".parse().unwrap();
-    let step = deliver(&mut listener, &query_bytes(), spoofer, unicast, TEST_LINK);
+    let step = deliver(
+        &mut listener,
+        &query_bytes(),
+        spoofer,
+        unicast,
+        TEST_IFINDEX,
+    );
     assert!(matches!(step, ReadStep::Handled));
     assert_eq!(drops.total(), 1);
     assert_eq!(drops.last().unwrap().0, spoofer);
@@ -394,7 +402,7 @@ fn off_link_unicast_is_refused_and_counted() {
         &query_bytes(),
         test_source(),
         unicast,
-        TEST_LINK,
+        TEST_IFINDEX,
     );
     assert!(matches!(step, ReadStep::Handled));
     assert_eq!(events.try_recv().unwrap().source, test_source());
@@ -403,7 +411,7 @@ fn off_link_unicast_is_refused_and_counted() {
 
 #[test]
 fn off_selection_ingress_is_dropped_silently() {
-    // An explicit `-i` selection drops ingress from other links,
+    // An explicit `-i` selection drops ingress from other interfaces,
     // without counting it as off-link or malformed.
     let selection = HashSet::from(["other".to_string()]);
     let (mut listener, events, drops) = bare_listener(Some(selection));
@@ -412,7 +420,7 @@ fn off_selection_ingress_is_dropped_silently() {
         &query_bytes(),
         test_source(),
         multicast_v4(),
-        TEST_LINK,
+        TEST_IFINDEX,
     );
     assert!(matches!(step, ReadStep::Handled));
     assert!(events.try_recv().is_err());
@@ -420,7 +428,7 @@ fn off_selection_ingress_is_dropped_silently() {
 }
 
 #[test]
-fn unknown_ingress_link_is_backfilled_once_and_still_delivered() {
+fn unknown_ingress_iface_is_backfilled_once_and_still_delivered() {
     // An index no host reports: the backfill scan finds nothing and
     // remembers the index, so later packets don't rescan.
     let (mut listener, events, _drops) = bare_listener(None);
@@ -439,15 +447,15 @@ fn unknown_ingress_link_is_backfilled_once_and_still_delivered() {
     let ev = events.try_recv().unwrap();
     assert_eq!(ev.questions[0].iface, "");
 
-    // A link the host does report but the cached maps miss: the scan
+    // An interface the host does report but the cached maps miss: the scan
     // fills its name in before the packet is filed. Hosts with no
-    // addressed link (isolated sandboxes) have nothing to backfill.
-    let (host_links, _) = link_maps();
-    let Some((&idx, name)) = host_links.iter().next() else {
+    // addressed interface (isolated sandboxes) have nothing to backfill.
+    let (host_ifaces, _) = iface_maps();
+    let Some((&idx, name)) = host_ifaces.iter().next() else {
         eprintln!("skipping backfill hit: host reports no addressed link");
         return;
     };
-    // Force the miss even if the host link shares `TEST_LINK`'s index.
+    // Force the miss even if the host interface shares `TEST_IFINDEX`'s index.
     listener.ifnames.remove(&idx);
     listener.subnets.remove(&idx);
     deliver(
@@ -471,7 +479,7 @@ fn own_query_copy_is_dropped_on_loopback() {
         &bytes,
         test_source(),
         multicast_v4(),
-        TEST_LINK,
+        TEST_IFINDEX,
     );
     assert!(matches!(step, ReadStep::Handled));
     assert!(events.try_recv().is_err(), "our own copy is not a querier");
@@ -482,7 +490,7 @@ fn own_query_copy_is_dropped_on_loopback() {
         &bytes,
         test_source(),
         multicast_v4(),
-        TEST_LINK,
+        TEST_IFINDEX,
     );
     assert!(events.try_recv().is_ok());
 }
@@ -496,7 +504,7 @@ fn closed_event_receiver_stops_the_drain() {
         &query_bytes(),
         test_source(),
         multicast_v4(),
-        TEST_LINK,
+        TEST_IFINDEX,
     );
     assert!(matches!(step, ReadStep::Closed));
 }
@@ -519,9 +527,9 @@ fn run_refreshes_interfaces_when_due() {
     drop(query_tx);
     listener.query_rx = query_rx;
     let started = Instant::now();
-    listener.next_refresh = started;
+    listener.next_maintenance = started;
     listener.run();
-    assert!(listener.next_refresh >= started + IFACE_REFRESH);
+    assert!(listener.next_maintenance >= started + IFACE_REFRESH);
 }
 
 #[test]
@@ -542,7 +550,7 @@ fn query_send_fails_once_the_listener_is_gone() {
         record_type: TYPE::PTR,
         known_answers: Vec::new(),
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     }]));
 }
 
@@ -567,12 +575,16 @@ fn drop_counts_survive_a_poisoned_last_source_lock() {
 }
 
 #[test]
-fn an_ipv4_copy_s_link_index_comes_from_the_name_map() {
+fn an_ipv4_copy_s_iface_index_comes_from_the_name_map() {
     // #431: received records carry the index `ifnames` names; our IPv4
     // copies are pinned by address, so their index is looked up by name.
     let ifnames = HashMap::from([(2, "eth0".to_string()), (3, "wlan0".to_string())]);
-    assert_eq!(link_index(&ifnames, "wlan0"), 3);
-    assert_eq!(link_index(&ifnames, "gone0"), 0, "unknown: matches no copy");
+    assert_eq!(iface_index(&ifnames, "wlan0"), 3);
+    assert_eq!(
+        iface_index(&ifnames, "gone0"),
+        0,
+        "unknown: matches no copy"
+    );
 }
 
 #[test]

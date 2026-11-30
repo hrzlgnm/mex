@@ -11,7 +11,7 @@ fn backdated(mut rec: browse::RawRecord, secs: u64) -> browse::RawRecord {
     rec
 }
 
-fn on_link(mut rec: browse::RawRecord, ifindex: u32) -> browse::RawRecord {
+fn on_iface(mut rec: browse::RawRecord, ifindex: u32) -> browse::RawRecord {
     rec.ifindex = ifindex;
     rec
 }
@@ -33,7 +33,7 @@ fn insert_replaces_by_identity_newest_wins() {
         "Test._http._tcp.local.",
         4500,
     ));
-    // Same owner (ASCII case varied), rdata, source and link: one row,
+    // Same owner (ASCII case varied), rdata, source and interface: one row,
     // refreshed in place.
     cache.insert(&ptr_for("_HTTP._tcp.local.", "Test._http._tcp.local.", 120));
     let rows = cache.ptrs_of_type("_http._tcp.local.");
@@ -54,11 +54,11 @@ fn insert_replaces_by_identity_newest_wins() {
 }
 
 #[test]
-fn one_row_per_source_and_ingress_link() {
+fn one_row_per_source_and_ingress_iface() {
     let mut cache = RecordCache::default();
     let base = ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 4500);
     cache.insert(&base);
-    cache.insert(&on_link(base.clone(), 2));
+    cache.insert(&on_iface(base.clone(), 2));
     cache.insert(&from_source(base.clone(), "192.168.1.9"));
     assert_eq!(cache.ptrs_of_type("_http._tcp.local").len(), 3, "#264");
 }
