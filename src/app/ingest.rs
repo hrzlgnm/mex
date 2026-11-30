@@ -107,7 +107,25 @@ impl App {
         }
     }
 
-    /// Lowercased keys of every live service and unresolved instance.
+    /// Lowercased keys of the services and unresolved instances that are
+    /// live (#531): the owners a denial may outlast eviction with. A gone
+    /// service loses its denials when it goes, so a returning one never
+    /// inherits a stale one; its fresh NSECs file them again.
+    pub(super) fn live_owner_keys(&self) -> HashSet<String> {
+        self.services
+            .iter()
+            .filter(|s| s.is_active)
+            .map(|s| service_key(&s.instance, &s.service_type))
+            .chain(
+                self.unresolved_instances
+                    .iter()
+                    .map(|p| service_key(&p.instance, &p.service_type)),
+            )
+            .collect()
+    }
+
+    /// Lowercased keys of every kept service and unresolved instance,
+    /// live or gone.
     pub(super) fn live_service_keys(&self) -> HashSet<String> {
         self.services
             .iter()
@@ -788,6 +806,7 @@ impl App {
             questions_dropped: 0,
             last_seen: now,
             is_active: true,
+            gone_since: None,
             last_event: None,
         });
         self.diagnostics.services_seen_total += 1;
@@ -815,7 +834,7 @@ impl App {
             // network and answers, but it no longer browses the service.
             // TTL 0 goodbyes pass through without reactivating; mark_goodbye
             // runs first anyway.
-            self.services[svc_idx].is_active = true;
+            self.services[svc_idx].revive();
         }
         // Fresh answer resets the RFC 6762 §5.2 cache maintenance schedule, but only
         // if no row for this key is still inside its 80%-TTL window:
@@ -916,8 +935,8 @@ impl App {
                     && record_liveness(r) == RecordLiveness::Live
             })
         };
-        if !still_announced {
-            self.services[idx].is_active = false;
+        if !still_announced && self.services[idx].go(Instant::now()) {
+            self.diagnostics.services_expired_total += 1;
         }
     }
 }

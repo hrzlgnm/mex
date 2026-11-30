@@ -586,20 +586,22 @@ fn backfill_keeps_the_hosts_withheld_copy() {
 }
 
 #[test]
-fn evicted_owner_takes_its_denial_in_the_same_pass() {
+fn a_gone_owner_takes_its_denial_in_the_same_pass() {
     let mut app = knulp_app();
     ingest(&mut app, &legacy_aaaa_denial());
-    // _dacp is withdrawn and past its grace period.
+    // _dacp is withdrawn: gone, but kept (#531).
     for s in app
         .services
         .iter_mut()
         .filter(|s| s.instance == "iTunes_Ctrl")
     {
-        s.is_active = false;
-        s.last_seen = Instant::now() - Duration::from_secs(600);
+        s.go(Instant::now() - Duration::from_secs(600));
     }
     app.evict_expired();
-    assert!(app.services.iter().all(|s| s.instance != "iTunes_Ctrl"));
+    assert!(app
+        .services
+        .iter()
+        .any(|s| s.instance == "iTunes_Ctrl" && !s.is_active));
     // It returns before any later pass: no stale denial.
     ingest(
         &mut app,

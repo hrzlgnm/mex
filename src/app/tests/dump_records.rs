@@ -270,9 +270,9 @@ fn a_goodbye_lists_as_a_ttl_zero_row() {
 }
 
 #[test]
-fn expired_rows_list_until_eviction_drops_their_entry() {
+fn expired_rows_stay_listed_for_the_session() {
     let mut app = App::new_with(true, None).unwrap();
-    // Expired 40 s ago, still inside the entry grace (ttl + 120 s).
+    // Expired 40 s ago.
     ingest(
         &mut app,
         &backdated(
@@ -280,7 +280,7 @@ fn expired_rows_list_until_eviction_drops_their_entry() {
             50,
         ),
     );
-    // Past ttl + grace: eviction drops the whole entry.
+    // Expired 190 s ago, past the old 120 s entry grace: kept too (#531).
     ingest(
         &mut app,
         &backdated(
@@ -290,13 +290,15 @@ fn expired_rows_list_until_eviction_drops_their_entry() {
     );
     app.evict_expired();
     let records = records(&app);
-    assert_eq!(owners(&records, "hosts"), ["stale.local"]);
-    let stale = &records["hosts"][0]["answers"][0];
-    assert_eq!(stale["ttl"], 10);
-    assert_eq!(stale["ttl_remaining"], 0);
+    assert_eq!(owners(&records, "hosts"), ["gone.local", "stale.local"]);
+    for owner in records["hosts"].as_array().unwrap() {
+        let row = &owner["answers"][0];
+        assert_eq!(row["ttl"], 10);
+        assert_eq!(row["ttl_remaining"], 0);
+    }
     assert_eq!(
         app.state_dump().diagnostics.get("cache_hosts_rows"),
-        Some(&1)
+        Some(&2)
     );
 }
 

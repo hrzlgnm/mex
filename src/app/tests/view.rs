@@ -121,6 +121,7 @@ fn groups_by_hostname_with_unknown_last() {
         questions_dropped: 0,
         last_seen: Instant::now(),
         is_active: true,
+        gone_since: None,
         last_event: None,
     });
     app.evict_expired();
@@ -508,6 +509,7 @@ fn bare_service(instance: &str, hostname: &str, port: u16) -> ServiceEntry {
         questions_dropped: 0,
         last_seen: Instant::now(),
         is_active: true,
+        gone_since: None,
         last_event: None,
     }
 }

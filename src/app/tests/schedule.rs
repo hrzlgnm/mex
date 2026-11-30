@@ -1215,6 +1215,7 @@ fn a_service_without_a_hostname_asks_for_no_addresses() {
         questions_dropped: 0,
         last_seen: Instant::now(),
         is_active: true,
+        gone_since: None,
         last_event: None,
     });
     let desired = app.desired_continuous();

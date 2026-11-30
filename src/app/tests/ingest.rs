@@ -923,18 +923,18 @@ fn repeated_unmatched_addresses_do_not_accumulate() {
 }
 
 #[test]
-fn expired_unmatched_addresses_are_evicted() {
+fn expired_unmatched_addresses_stay_as_last_known() {
     let mut app = App::new().unwrap();
     let mut rec = raw_record("lonely.local.", rtype::A, "A", "192.168.1.9", 1);
     rec.received_at = Instant::now() - Duration::from_secs(122);
     ingest(&mut app, &rec);
     assert_eq!(app.records.host_rows("lonely.local").len(), 1);
 
-    // Stale rows stay readable for the entry grace, then the host
-    // entry goes (`ttl` + 120, like the enumeration prune).
+    // Nothing seen is deleted (#531): the expired row stays as the
+    // host's last-known address.
     app.evict_expired();
 
-    assert!(app.records.host_rows("lonely.local").is_empty());
+    assert_eq!(app.records.host_rows("lonely.local").len(), 1);
 }
 
 #[test]
@@ -1268,16 +1268,17 @@ fn srv_without_target_claims_no_pending_addresses() {
 }
 
 #[test]
-fn enumeration_rows_long_past_ttl_expire_with_their_entry() {
+fn enumeration_rows_long_past_ttl_stay_as_expired() {
     // The enumeration row's PTRs live in the cache's store under the
-    // enumeration name (#462): a row long past its TTL goes with its
-    // whole entry (`ttl` + 120, like every other kind), not per-row.
+    // enumeration name (#462): a row long past its TTL stays, expired,
+    // like every other kind (#531).
     let mut app = App::new().unwrap();
     let stale = enum_row("_http._tcp.local.", 10, "192.168.1.2:5353", 200);
     app.records.ptrs_of_type_mut(ENUM_SERVICE).push(stale);
     app.evict_expired();
-    assert!(app.records.ptrs_of_type(ENUM_SERVICE).is_empty());
-    assert!(app.enum_ordered_answers(&app.enum_entries[0]).is_empty());
+    let rows = app.records.ptrs_of_type(ENUM_SERVICE);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(record_liveness(rows[0]), RecordLiveness::Expired);
 }
 
 #[test]

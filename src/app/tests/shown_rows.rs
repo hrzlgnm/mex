@@ -79,8 +79,9 @@ fn an_expired_row_keeps_the_repeats_finding() {
 }
 
 #[test]
-fn the_finding_goes_with_the_evicted_row() {
-    // TTL 1 s: the entry goes 120 s after expiry, and its finding too.
+fn the_finding_stays_with_the_gone_row() {
+    // TTL 1 s, 130 s later: the row is long expired, but kept (#531), so
+    // the finding it carries stays where it is shown.
     let app = replay(
         &[
             (0, HOST, announce(1)),
@@ -93,7 +94,7 @@ fn the_finding_goes_with_the_evicted_row() {
         ],
         true,
     );
-    assert!(owners(&app).is_empty(), "{:?}", owners(&app));
+    assert!(!owners(&app).is_empty(), "{:?}", owners(&app));
 }
 
 #[test]
