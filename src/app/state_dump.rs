@@ -146,23 +146,28 @@ impl App {
             let mut owners: Vec<dump::DumpOwner> = self
                 .records
                 .owners(kind)
-                .map(|(owner, rows)| dump::DumpOwner {
-                    owner: owner.to_string(),
-                    state: (kind == cache::Store::Hosts).then(|| {
-                        match self.host_gone_since(owner) {
-                            Some(_) => "gone",
-                            None => "live",
-                        }
-                        .to_string()
-                    }),
-                    gone_for_secs: (kind == cache::Store::Hosts)
-                        .then(|| self.host_gone_since(owner))
-                        .flatten()
-                        .map(|t| Instant::now().saturating_duration_since(t).as_secs()),
-                    answers: rows
-                        .iter()
-                        .map(|r| Self::dump_answer_row(r, book))
-                        .collect(),
+                .map(|(owner, rows)| {
+                    // Hosts only: a reverse-mapping name files in the host
+                    // store (#480) but is no host of its own.
+                    let host = kind == cache::Store::Hosts && !anomalies::is_reverse_ptr(owner);
+                    dump::DumpOwner {
+                        owner: owner.to_string(),
+                        state: host.then(|| {
+                            match self.host_gone_since(owner) {
+                                Some(_) => "gone",
+                                None => "live",
+                            }
+                            .to_string()
+                        }),
+                        gone_for_secs: host
+                            .then(|| self.host_gone_since(owner))
+                            .flatten()
+                            .map(|t| Instant::now().saturating_duration_since(t).as_secs()),
+                        answers: rows
+                            .iter()
+                            .map(|r| Self::dump_answer_row(r, book))
+                            .collect(),
+                    }
                 })
                 .collect();
             owners.sort_by(|a, b| a.owner.cmp(&b.owner));

@@ -404,3 +404,27 @@ fn a_gone_host_keeps_its_address_query_history() {
         "kept with the gone host, past the old 120 s interest grace"
     );
 }
+
+#[test]
+fn a_reverse_mapping_name_carries_no_host_state() {
+    let mut app = App::new().unwrap();
+    ingest(
+        &mut app,
+        &raw_record(
+            "20.1.168.192.in-addr.arpa.",
+            rtype::PTR,
+            "PTR",
+            "test.local.",
+            120,
+        ),
+    );
+    let v = serde_json::to_value(app.state_dump()).unwrap();
+    let owner = v["records"]["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["owner"] == "20.1.168.192.in-addr.arpa")
+        .expect("reverse name dumped")
+        .clone();
+    assert!(owner.get("state").is_none(), "{owner}");
+}
