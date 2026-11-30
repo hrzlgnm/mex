@@ -128,3 +128,20 @@ fn strip_timing(v: &mut serde_json::Value) {
         _ => {}
     }
 }
+
+#[test]
+fn turning_findings_off_drops_an_unattributed_entry_at_once() {
+    let mut app = test_service_app();
+    // As a previous analysis leaves it: a finding filed under
+    // `(unattributed)`, cached so the pane needn't rerun the analyzer.
+    app.unattributed_findings.set(true);
+    let unattributed = |app: &App| {
+        app.display_items()
+            .iter()
+            .any(|i| matches!(i, DisplayItem::Unattributed))
+    };
+    assert!(unattributed(&app));
+    app.set_findings_enabled(false);
+    // Before any further analysis: the cached flag must not keep it.
+    assert!(!unattributed(&app));
+}

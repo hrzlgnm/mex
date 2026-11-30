@@ -1254,6 +1254,11 @@ impl App {
     /// Browsing, querying and the raw evidence are unaffected.
     pub fn set_findings_enabled(&mut self, enabled: bool) {
         self.findings_enabled = enabled;
+        if !enabled {
+            // The last analysis may have filed a finding under
+            // `(unattributed)`; none stands once findings are off.
+            self.unattributed_findings.set(false);
+        }
         self.touch();
     }
 
