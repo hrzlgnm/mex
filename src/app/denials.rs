@@ -37,6 +37,10 @@ pub(super) struct AddressDenial {
     host: Option<String>,
     form: DenialForm,
     source: std::net::SocketAddr,
+    /// Ingress interface and index of the NSEC it came from, so a
+    /// topology-change flush (#533) takes it with the interface.
+    iface: String,
+    ifindex: u32,
     ttl: u32,
     received_at: Instant,
 }
@@ -127,6 +131,8 @@ impl AddressDenials {
                     host: host.map(str::to_string),
                     form,
                     source: nsec.source,
+                    iface: nsec.iface.clone(),
+                    ifindex: nsec.ifindex,
                     ttl: nsec.ttl,
                     received_at: nsec.received_at,
                 };
@@ -174,9 +180,19 @@ impl AddressDenials {
         self.denials.len() != before
     }
 
-    /// Record (or refresh) one denial.
+    /// Record (or refresh) one denial. Copies heard on different
+    /// interfaces are kept apart, so a topology-change flush of one
+    /// interface (#533) leaves the copy another one still hears.
     fn apply(&mut self, denial: AddressDenial, update: &mut DenialUpdate) {
-        update.changed |= self.lift(&denial);
+        let before = self.denials.len();
+        self.denials.retain(|d| {
+            !(d.service == denial.service
+                && d.rtype == denial.rtype
+                && d.host == denial.host
+                && d.iface == denial.iface
+                && d.ifindex == denial.ifindex)
+        });
+        update.changed |= self.denials.len() != before;
         // An NSEC already past its TTL denies nothing: never take live
         // rows away for it.
         if !denial.is_live() {
@@ -193,13 +209,34 @@ impl AddressDenials {
         update.changed = true;
     }
 
-    /// Live denials of `service` as (address type, host or every host).
+    /// Live denials of `service` as (address type, host or every host),
+    /// each once however many interfaces heard it.
     pub(super) fn denied_types(&self, service: &str) -> Vec<(u16, Option<String>)> {
-        self.denials
-            .iter()
-            .filter(|d| d.service == service && d.is_live())
+        self.live_of(service)
+            .into_iter()
             .map(|d| (d.rtype, d.host.clone()))
             .collect()
+    }
+
+    /// Live denials of `service`, one per (type, host, form): the copy
+    /// with the most TTL left when several interfaces heard it.
+    fn live_of(&self, service: &str) -> Vec<&AddressDenial> {
+        let mut out: Vec<&AddressDenial> = Vec::new();
+        for d in self
+            .denials
+            .iter()
+            .filter(|d| d.service == service && d.is_live())
+        {
+            let left = |d: &AddressDenial| d.received_at + Duration::from_secs(u64::from(d.ttl));
+            match out.iter_mut().find(|o| {
+                o.rtype == d.rtype && o.host == d.host && o.form.as_str() == d.form.as_str()
+            }) {
+                Some(o) if left(d) > left(o) => *o = d,
+                Some(_) => {}
+                None => out.push(d),
+            }
+        }
+        out
     }
 
     /// Whether a live denial keeps `rtype` addresses of `host` (lowercased)
@@ -218,9 +255,8 @@ impl AddressDenials {
 
     /// Live address denials of one service, for the dump (#245).
     pub(super) fn dump(&self, service: &str) -> Vec<dump::DumpDenial> {
-        self.denials
-            .iter()
-            .filter(|d| d.service == service && d.is_live())
+        self.live_of(service)
+            .into_iter()
             .map(|d| dump::DumpDenial {
                 rtype_str: browse::rtype_label(d.rtype),
                 form: d.form.as_str().to_string(),
@@ -237,6 +273,16 @@ impl AddressDenials {
     pub(super) fn retain_owned_by(&mut self, owners: &HashSet<String>) {
         self.denials
             .retain(|d| d.is_live() && owners.contains(&d.service));
+    }
+
+    /// Drop the denials whose NSEC arrived on the interface `name` (by its
+    /// name, or its IPv6 `index` when the name was unresolved), which went
+    /// away (#533): they go with the records flushed on that topology
+    /// change (RFC 6762 §10.4).
+    pub(super) fn flush_on_topology_change(&mut self, name: &str, index: Option<u32>) {
+        self.denials.retain(|d| {
+            !(d.iface == name || (d.iface.is_empty() && d.ifindex != 0 && index == Some(d.ifindex)))
+        });
     }
 
     /// Drop every denial of `service` (#531): it went gone, so a later

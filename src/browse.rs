@@ -189,9 +189,60 @@ pub struct RawRecord {
     /// holding or interpreting the data. `None` for in-scope records,
     /// whose `rdata` already names their content.
     pub rdata_digest: Option<u64>,
+    /// When this row was flushed before its TTL ran out because its
+    /// ingress interface went away: a topology-change flush (RFC 6762
+    /// §10.4, #533). `None` for a row that lives out its TTL.
+    pub topology_flushed_at: Option<Instant>,
 }
 
 impl RawRecord {
+    /// How many seconds of its TTL have run: its age, but the whole TTL
+    /// and more once it was flushed on a topology change
+    /// (`topology_flushed_at`), so it reads as expired while it keeps its
+    /// original TTL. Cache maintenance reads its windows from this.
+    pub fn ttl_elapsed_secs(&self) -> u32 {
+        self.ttl_elapsed_secs_at(Instant::now())
+    }
+
+    /// `ttl_elapsed_secs` as of `now`.
+    pub fn ttl_elapsed_secs_at(&self, now: Instant) -> u32 {
+        let age = now.saturating_duration_since(self.received_at).as_secs() as u32;
+        match self.topology_flushed_at {
+            Some(at) if at <= now => age.max(self.ttl.saturating_add(1)),
+            _ => age,
+        }
+    }
+
+    /// Whether the row is live: not a goodbye, its TTL not run out, and
+    /// not flushed on a topology change.
+    pub fn is_live(&self) -> bool {
+        self.is_live_at(Instant::now())
+    }
+
+    /// `is_live` as of `now`. The flush is checked as such: TTL + 1
+    /// saturates for a TTL of `u32::MAX`.
+    pub fn is_live_at(&self, now: Instant) -> bool {
+        self.ttl > 0
+            && self.topology_flushed_at.is_none_or(|at| at > now)
+            && self.ttl_elapsed_secs_at(now) <= self.ttl
+    }
+
+    /// Seconds of TTL left; 0 once expired or flushed.
+    pub fn remaining_ttl(&self) -> u32 {
+        let now = Instant::now();
+        if self.topology_flushed_at.is_some_and(|at| at <= now) {
+            return 0;
+        }
+        self.ttl.saturating_sub(self.ttl_elapsed_secs_at(now))
+    }
+
+    /// When the row expires, or expired: its TTL's end, or earlier when it
+    /// was flushed on a topology change (`topology_flushed_at`).
+    pub fn expires_at(&self) -> Instant {
+        let end = self.received_at + Duration::from_secs(u64::from(self.ttl));
+        self.topology_flushed_at.map_or(end, |at| at.min(end))
+    }
+
     /// The responder address, suffixed with the ingress interface when
     /// pktinfo provided one, so multi-link traffic can be told apart.
     /// The `%iface` zone notation is only valid for IPv6 link-local

@@ -20,7 +20,7 @@ impl App {
             if rec.rtype != rtype::TXT || rec.ttl == 0 {
                 continue;
             }
-            if rec.received_at.elapsed().as_secs() as u32 > rec.ttl {
+            if !rec.is_live() {
                 continue;
             }
             for pair in rec.rdata.split("; ") {
@@ -50,7 +50,7 @@ impl App {
             rtype: rec.rtype,
             rtype_str: rec.rtype_str.clone(),
             ttl: rec.ttl,
-            ttl_remaining: Self::remaining_ttl(rec),
+            ttl_remaining: rec.remaining_ttl(),
             // High-entropy TXT values and public IPv6 literals are
             // redacted for safe sharing.
             rdata: if rec.rtype == rtype::TXT {
@@ -68,6 +68,9 @@ impl App {
             multicast_dst: rec.dst_is_multicast,
             received_at: dump::instant_to_iso(rec.received_at),
             age_secs: rec.received_at.elapsed().as_secs(),
+            topology_flushed_secs: rec
+                .topology_flushed_at
+                .map(|at| Instant::now().saturating_duration_since(at).as_secs()),
         }
     }
 

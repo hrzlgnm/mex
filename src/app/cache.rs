@@ -228,7 +228,7 @@ impl RecordCache {
             .filter(|(_, rows)| {
                 rows.iter().any(|r| {
                     r.rtype == rtype::SRV
-                        && r.ttl > r.received_at.elapsed().as_secs() as u32
+                        && r.is_live()
                         && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
                 })
             })
@@ -236,6 +236,33 @@ impl RecordCache {
             .collect();
         instances.sort();
         instances
+    }
+
+    /// Flush, as of `at`, every live record that arrived on the interface
+    /// `name`, which went away: a cache flush on topology change (RFC
+    /// 6762 §10.4, #533). A record matches by its interface name, or by
+    /// the IPv6 `index` when its name was unresolved (`None` when that
+    /// index is still in use). Goodbyes and records already expired or
+    /// flushed stay as they are.
+    pub(super) fn flush_on_topology_change(&mut self, name: &str, index: Option<u32>, at: Instant) {
+        let on_it = |r: &browse::RawRecord| {
+            r.iface == name || (r.iface.is_empty() && r.ifindex != 0 && index == Some(r.ifindex))
+        };
+        for rows in [
+            &mut self.ptr,
+            &mut self.subtypes,
+            &mut self.instances,
+            &mut self.hosts,
+        ]
+        .into_iter()
+        .flat_map(|store| store.values_mut())
+        {
+            for r in rows.iter_mut() {
+                if r.is_live_at(at) && on_it(r) {
+                    r.topology_flushed_at = Some(at);
+                }
+            }
+        }
     }
 
     /// When the instance `(instance, service_type)` went gone (#531): the
@@ -340,7 +367,7 @@ impl RecordCache {
             .flatten()
             .filter(|r| {
                 r.rtype == rtype::SRV
-                    && r.ttl > r.received_at.elapsed().as_secs() as u32
+                    && r.is_live()
                     && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
             })
             .collect()
@@ -351,7 +378,7 @@ impl RecordCache {
             .get(&anomalies::name_key(instance))
             .into_iter()
             .flatten()
-            .filter(|r| r.rtype == rtype::SRV && r.ttl > r.received_at.elapsed().as_secs() as u32)
+            .filter(|r| r.rtype == rtype::SRV && r.is_live())
     }
 
     /// Replace-by-identity insert (`push_record` semantics): one row per
@@ -416,7 +443,7 @@ pub(super) fn gone_since<'a>(
         if record_liveness(r) == RecordLiveness::Live {
             return None;
         }
-        let lapse = r.received_at + Duration::from_secs(u64::from(r.ttl));
+        let lapse = r.expires_at();
         latest = Some(latest.map_or(lapse, |l| l.max(lapse)));
     }
     latest

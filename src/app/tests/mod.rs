@@ -35,6 +35,7 @@ fn ingest(app: &mut App, rec: &browse::RawRecord) {
 }
 mod iface_scope;
 mod input;
+mod lost_iface;
 mod manual_query;
 mod out_of_scope;
 mod own_sends;
@@ -91,6 +92,7 @@ fn raw_record(name: &str, rtype: u16, rtype_str: &str, rdata: &str, ttl: u32) ->
         received_at: Instant::now(),
         trigger: None,
         rdata_digest: None,
+        topology_flushed_at: None,
     }
 }
 
@@ -367,6 +369,7 @@ fn query_event(
         received_at: Instant::now(),
         trigger: None,
         rdata_digest: None,
+        topology_flushed_at: None,
     };
     browse::Event {
         answers: Vec::new(),

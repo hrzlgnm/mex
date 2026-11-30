@@ -6,7 +6,7 @@ use denials::AddressDenials;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -95,7 +95,7 @@ pub enum RecordLiveness {
 pub(crate) fn record_liveness(rec: &browse::RawRecord) -> RecordLiveness {
     if rec.ttl == 0 {
         RecordLiveness::Goodbye
-    } else if rec.received_at.elapsed().as_secs() as u32 > rec.ttl {
+    } else if !rec.is_live() {
         RecordLiveness::Expired
     } else {
         RecordLiveness::Live
@@ -455,6 +455,11 @@ struct ContinuousQuery {
 pub(super) struct InterfaceStartup {
     pub(super) next_due: Instant,
     pub(super) interval: Duration,
+    /// Its next send asks QU (RFC 6762 §5.4, interface activation): the
+    /// first send of an enumeration or browse startup begun because the
+    /// interface became usable (#533), as mex's startup batch does. Later
+    /// sends, and SRV/TXT/address startups, ask QM.
+    pub(super) qu: bool,
 }
 
 /// Small xorshift-style helper so query jitter does not need a new
@@ -896,6 +901,10 @@ pub struct App {
     clamped_gen: Option<u64>,
     /// Cached usable/skipped interface snapshot, refreshed on the 10s tick.
     iface_stats: browse::InterfaceStats,
+    /// The usable interfaces the last eviction pass saw, each with its
+    /// IPv6 index when it has one (#533): one missing from the next pass
+    /// went away, and its records lapse. Empty until the first pass.
+    seen_ifaces: BTreeMap<String, Option<u32>>,
     /// Tests pinned `iface_stats` to fake interfaces: a snapshot refresh (the
     /// 10 s tick, a transmit-hold resume) keeps them.
     #[cfg(test)]
@@ -1352,6 +1361,7 @@ impl App {
             scheduler: Scheduler::default(),
             state_gen: 0,
             clamped_gen: None,
+            seen_ifaces: BTreeMap::new(),
             iface_stats,
             #[cfg(test)]
             ifaces_pinned: false,
@@ -1500,6 +1510,56 @@ impl App {
         self.evict_expired();
         self.follow_selection(anchor);
         self.packet_count != packets_before
+    }
+
+    /// Flush the records of every interface that went away since the last
+    /// pass (#533; RFC 6762 §10.4, cache flush on topology change): left
+    /// the usable set, within the `-i` selection, at an interface refresh.
+    /// What was only heard there goes gone by the usual rules (#531);
+    /// copies heard on other interfaces stay live. Its address denials go
+    /// too, and what was learned there (`Scheduler::forget_learned_on`).
+    /// Returns the interfaces that went and the gone counts from before
+    /// their flush (for the log line), `None` when none went; the first
+    /// pass only learns them.
+    fn follow_lost_interfaces(
+        &mut self,
+        now: Instant,
+    ) -> Option<(Vec<String>, (usize, usize, usize))> {
+        let index_of: HashMap<&str, u32> = self
+            .iface_stats
+            .v6
+            .iter()
+            .map(|(name, index)| (name.as_str(), *index))
+            .collect();
+        let current: BTreeMap<String, Option<u32>> = self
+            .query_ifaces()
+            .into_iter()
+            .map(|name| {
+                let index = index_of.get(name.as_str()).copied();
+                (name, index)
+            })
+            .collect();
+        let previous = std::mem::replace(&mut self.seen_ifaces, current);
+        let went: Vec<(String, Option<u32>)> = previous
+            .into_iter()
+            .filter(|(name, _)| !self.seen_ifaces.contains_key(name))
+            .collect();
+        if went.is_empty() {
+            return None;
+        }
+        let gone_before = self.gone_counts();
+        let mut lost = Vec::new();
+        for (name, index) in went {
+            // An index still in use (the interface renamed) names another
+            // interface's records now: match by name only then.
+            let index = index.filter(|i| !self.seen_ifaces.values().any(|v| *v == Some(*i)));
+            self.records.flush_on_topology_change(&name, index, now);
+            self.address_denials.flush_on_topology_change(&name, index);
+            self.scheduler.forget_learned_on(&name);
+            self.touch();
+            lost.push(name);
+        }
+        Some((lost, gone_before))
     }
 
     /// Put the cursor back on `anchor` (the item selected before this
@@ -1710,6 +1770,7 @@ impl App {
 
     fn evict_expired(&mut self) {
         let now = Instant::now();
+        let lost = self.follow_lost_interfaces(now);
         // Nothing seen is deleted (#531): the cache keeps every row as
         // its owner's last-known observation, and a service whose PTRs
         // all lapsed or said goodbye goes gone and stays for the session.
@@ -1717,6 +1778,17 @@ impl App {
         self.diagnostics.services_expired_total += went;
         if went > 0 {
             self.touch();
+        }
+        if let Some((lost, gone_before)) = lost {
+            let (services, hosts, unresolved) = self.gone_counts();
+            let gone = format!(
+                "{} went away; gone with it: {} service(s), {} unresolved instance(s), {} host(s)",
+                lost.join(", "),
+                services.saturating_sub(gone_before.0),
+                unresolved.saturating_sub(gone_before.2),
+                hosts.saturating_sub(gone_before.1),
+            );
+            log::info!("mex: {gone}");
         }
         // Unresolved instances are kept for the session too (#531): one
         // is gone once its last row (its PTR, or a TXT or NSEC ahead of

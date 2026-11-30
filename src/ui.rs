@@ -670,6 +670,7 @@ mod tests {
             received_at: Instant::now(),
             trigger: None,
             rdata_digest: None,
+            topology_flushed_at: None,
         }
     }
 

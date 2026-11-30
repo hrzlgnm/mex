@@ -248,7 +248,8 @@ terms where they exist, mex's own marked there.
   on the same tick.
 * Packing (#430): every question due in one tick (continuous query and
   cache maintenance, §7.3-suppressed ones left out, a question due twice
-  in once with the union of its known answers) goes into `App::outbox`
+  in once with the union of its known answers, unless one copy asks QU
+  and the other QM for other interfaces, #533) goes into `App::outbox`
   and leaves as one `QueryBatch` at the end of `send_queries`. The
   listener encodes it per egress interface into as few packets as fit
   9000 bytes (§17), splitting at question boundaries; only a question
@@ -264,7 +265,28 @@ terms where they exist, mex's own marked there.
 * Known-Answer Suppression is PTR-only (shared records, §7.1): only
   answers with ≥half the original TTL remaining, sent with remaining
   TTL, scoped to the egress interface.
-* QU bit only on the startup enumeration batch; everything else is QM.
+* QU bit only on the startup enumeration batch, and on the first
+  enumeration and browse send of an interface startup begun because the
+  interface became usable (RFC 6762 §5.4, #533); everything else is QM.
+  A QU send is never stood in for by a duplicate question.
+* Topology-change flush (RFC 6762 §10.4, #533): an interface that
+  leaves the usable set (seen at the eviction pass after an interface
+  refresh, within the `-i` selection) flushes every live cached record
+  that arrived on it (`RecordCache::flush_on_topology_change`, setting
+  `RawRecord::topology_flushed_at`): by interface name, or by IPv6
+  index for a record whose name was unresolved and whose index no
+  current interface uses. Goodbyes and expired records stay as they
+  are. A flushed record keeps its original TTL but reads as expired:
+  every liveness and TTL check on a cached record asks the record
+  (`is_live`, `remaining_ttl`, `ttl_elapsed_secs`, `expires_at`)
+  rather than reading `received_at`, and the dump adds
+  `topology_flushed_secs`. What was only heard there goes gone (#531);
+  copies heard on other interfaces stay live. The interface's address
+  denials, duplicate questions and enumeration known answers go with it
+  (`Scheduler::forget_learned_on`), so the restart there hears those
+  types again. Out-of-scope sightings and Questions rows keep their own
+  lifetimes. One info line names the interface and how many services,
+  unresolved instances and hosts went gone.
 * A/AAAA query names keep wire case.
 * No queries for dead interests: `evict_expired` prunes `continuous`,
   `maintenance`, `enum_known`, `known_types` to live names, and gone

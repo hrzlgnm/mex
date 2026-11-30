@@ -122,13 +122,20 @@ impl Scheduler {
     }
 
     /// Start `key`'s interface startup on `iface` (#441): the startup schedule
-    /// there alone, first due at `at`.
-    fn start_interface_startup(&mut self, key: (String, u16), iface: String, at: Instant) {
+    /// there alone, first due at `at`, its first send QU when `qu` (#533).
+    fn start_interface_startup(
+        &mut self,
+        key: (String, u16),
+        iface: String,
+        at: Instant,
+        qu: bool,
+    ) {
         self.interface_startups.insert(
             (key, iface),
             InterfaceStartup {
                 next_due: at,
                 interval: Duration::from_secs(1),
+                qu,
             },
         );
     }
@@ -457,6 +464,15 @@ impl Scheduler {
         self.known_types.retain(|t| live_types.contains(t));
     }
 
+    /// Forget what was learned on `iface`, which went away (#533): the
+    /// duplicate questions overheard there stand in for nothing any more,
+    /// and its enumeration answers are no known answers for the restart
+    /// there, which must hear them again (RFC 6762 §10.4).
+    pub(super) fn forget_learned_on(&mut self, iface: &str) {
+        self.duplicate_questions.retain(|_, (_, _, on)| on != iface);
+        self.enum_known.retain(|_, (_, _, on)| on != iface);
+    }
+
     /// Drop the duplicate copy of a question our own manual query just
     /// asked (#394): it must not stand in for a later scheduled send.
     pub(super) fn forget_duplicate(&mut self, name: &str, rtype: u16) {
@@ -539,11 +555,6 @@ impl App {
         }
     }
 
-    pub(super) fn remaining_ttl(rec: &browse::RawRecord) -> u32 {
-        rec.ttl
-            .saturating_sub(rec.received_at.elapsed().as_secs() as u32)
-    }
-
     /// Known PTR answers for a service type (or enumeration), RFC 6762 §7.1:
     /// only answers with at least half of the original TTL remaining, sent
     /// with their remaining TTL so responders can suppress duplicates.
@@ -561,7 +572,7 @@ impl App {
             if rec.rtype != rtype::PTR || rec.ttl == 0 {
                 return;
             }
-            let remaining = Self::remaining_ttl(rec);
+            let remaining = rec.remaining_ttl();
             // u64: twice a 32-bit TTL overflows u32.
             if u64::from(remaining) * 2 < u64::from(rec.ttl) {
                 return;
@@ -640,10 +651,12 @@ impl App {
                 rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA => {}
                 _ => return,
             }
-            let elapsed = rec.received_at.elapsed().as_secs() as u32;
-            if elapsed > rec.ttl {
+            // `is_live` checks a topology-change flush as such: the
+            // elapsed time saturates for a TTL of u32::MAX.
+            if !rec.is_live() {
                 return;
             }
+            let elapsed = rec.ttl_elapsed_secs();
             let row = maintenance_row(rec);
             live_rows.insert(row.clone());
             if !in_maintenance_window(elapsed, rec.ttl) {
@@ -929,8 +942,12 @@ impl App {
     /// (RFC 6762 §16), the known answers are the union and the QU bit
     /// sticks.
     pub(super) fn queue_question(&mut self, req: browse::QueryRequest) {
+        // A QU and a QM request for different interfaces stay apart:
+        // merged, the QU bit would reach interfaces whose schedule asks QM
+        // (#533). For the same interfaces the QU bit just sticks.
         let same = |q: &browse::QueryRequest| {
-            q.record_type == req.record_type
+            (q.qu == req.qu || q.ifaces == req.ifaces)
+                && q.record_type == req.record_type
                 && q.name
                     .trim_end_matches('.')
                     .eq_ignore_ascii_case(req.name.trim_end_matches('.'))
@@ -1035,7 +1052,7 @@ impl App {
             // bytes compare exactly (RFC 6762 §16).
             Scheduler::provenance_key(&rec.name, rec.rtype).0 == key.0
                 && rec.ttl > 0
-                && Self::remaining_ttl(rec) > 0
+                && rec.remaining_ttl() > 0
         };
         self.services.iter().any(|s| {
             self.records
@@ -1099,7 +1116,7 @@ impl App {
             }
             if rec.rtype != key.1
                 || Scheduler::provenance_key(&rec.name, rec.rtype).0 != key.0
-                || rec.received_at.elapsed().as_secs() as u32 > rec.ttl
+                || !rec.is_live()
             {
                 return None;
             }
@@ -1685,9 +1702,13 @@ impl App {
                     .map(|l| (key.clone(), l.clone()))
             })
             .collect();
+        // The interface became usable: discovery there starts over as at
+        // startup, enumeration and browsing asking QU first (RFC 6762
+        // §5.4, #533), like the startup batch; SRV/TXT/addresses QM.
         for (key, iface) in starts {
+            let qu = key.1 == rtype::PTR;
             self.scheduler
-                .start_interface_startup(key, iface, now + delay);
+                .start_interface_startup(key, iface, now + delay, qu);
         }
     }
 
@@ -1729,7 +1750,7 @@ impl App {
                 log::debug!("mex: {} seen on {iface}; asking there", key.0);
                 let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
                 self.scheduler
-                    .start_interface_startup(key.clone(), iface, now + delay);
+                    .start_interface_startup(key.clone(), iface, now + delay, false);
             }
         }
     }
@@ -1753,7 +1774,7 @@ impl App {
             _ => return usable.clone(),
         };
         let mut ifaces = BTreeSet::new();
-        let live = |r: &&browse::RawRecord| r.ttl > 0 && Self::remaining_ttl(r) > 0;
+        let live = |r: &&browse::RawRecord| r.ttl > 0 && r.remaining_ttl() > 0;
         for row in rows.into_iter().filter(live) {
             match self.answer_iface(row) {
                 Some(iface) => {
@@ -1812,7 +1833,19 @@ impl App {
     /// then doubling; once its interval has caught up with the question's
     /// query, the interface joins that query.
     fn poll_interface_startups(&mut self, now: Instant) {
-        type Due = ((String, u16), String, String, Duration, Duration);
+        /// One interface startup due now.
+        struct Due {
+            key: (String, u16),
+            iface: String,
+            /// The question's name as sent (wire case).
+            qname: String,
+            /// The startup's current interval.
+            step: Duration,
+            /// The question's own interval: the startup joins it there.
+            joins_at: Duration,
+            /// This send asks QU (#533).
+            qu: bool,
+        }
         let due: Vec<Due> = self
             .scheduler
             .interface_startups
@@ -1820,21 +1853,37 @@ impl App {
             .filter(|(_, stream)| now >= stream.next_due)
             .filter_map(|((key, iface), stream)| {
                 let entry = self.scheduler.continuous.get(key)?;
-                Some((
-                    key.clone(),
-                    iface.clone(),
-                    entry.qname.clone(),
-                    stream.interval,
-                    entry.interval,
-                ))
+                Some(Due {
+                    key: key.clone(),
+                    iface: iface.clone(),
+                    qname: entry.qname.clone(),
+                    step: stream.interval,
+                    joins_at: entry.interval,
+                    qu: stream.qu,
+                })
             })
             .collect();
-        for (key, iface, qname, step, joins_at) in due {
+        for Due {
+            key,
+            iface,
+            qname,
+            step,
+            joins_at,
+            qu,
+        } in due
+        {
             let Some(rt) = browse::record_type_from_u16(key.1) else {
                 continue;
             };
             let ka = self.scheduled_known_answers(&key.0, rt);
-            match self.duplicate_scope(&key, &ka, std::slice::from_ref(&iface)) {
+            // A QU send elicits unicast replies: no duplicate stands in
+            // for it (RFC 6762 §7.3), as for the startup batch.
+            let scope = if qu {
+                Some(vec![iface.clone()])
+            } else {
+                self.duplicate_scope(&key, &ka, std::slice::from_ref(&iface))
+            };
+            match scope {
                 None => {
                     self.diagnostics.suppressed_continuous += 1;
                     self.diagnostics.suppressed_times.push_back(now);
@@ -1848,17 +1897,20 @@ impl App {
                 }
                 Some(ifaces) => {
                     self.diagnostics.q_sent_continuous += 1;
+                    if qu {
+                        self.diagnostics.qu_sent += 1;
+                    }
                     self.diagnostics.ka_sent += ka.len() as u64;
                     self.queue_question(browse::QueryRequest {
                         name: qname.clone(),
                         record_type: rt,
                         known_answers: ka,
-                        qu: false,
+                        qu,
                         ifaces,
                     });
                 }
             }
-            self.route_own_question(&qname, key.1, false);
+            self.route_own_question(&qname, key.1, qu);
             // Send using the current interval, then double (RFC 6762 §5.2);
             // caught up with the question's query, the interface joins it.
             let next = (step * 2).min(MAX_CONTINUOUS_INTERVAL);
@@ -1870,6 +1922,7 @@ impl App {
                     InterfaceStartup {
                         next_due: now + step,
                         interval: next,
+                        qu: false,
                     },
                 );
             }
@@ -1973,7 +2026,7 @@ impl App {
             {
                 return false;
             }
-            let elapsed = r.received_at.elapsed().as_secs() as u32;
+            let elapsed = r.ttl_elapsed_secs();
             !in_maintenance_window(elapsed, r.ttl)
         };
         own.into_iter().chain(hosts).filter(fresh)

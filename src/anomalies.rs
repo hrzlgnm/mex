@@ -408,7 +408,7 @@ pub struct AddressQueryView {
 }
 
 fn is_live(rec: &RawRecord, now: Instant) -> bool {
-    rec.ttl > 0 && now.duration_since(rec.received_at).as_secs() as u32 <= rec.ttl
+    rec.is_live_at(now)
 }
 
 /// Responders on one interface announcing different live address sets for one
