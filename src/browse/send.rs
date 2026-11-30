@@ -235,7 +235,12 @@ pub(super) fn send_on_all_interfaces(
             }
             continue;
         }
-        for (bytes, asked) in encode_batch(&on_iface, iface) {
+        for BatchPacket {
+            bytes,
+            asked,
+            known_answers,
+        } in encode_batch(&on_iface, iface)
+        {
             match socket.send_to(&bytes, dest) {
                 Ok(()) => {
                     let now = Instant::now();
@@ -256,15 +261,9 @@ pub(super) fn send_on_all_interfaces(
                         },
                         v6: family == Family::V6,
                         sent_at: now,
-                        known_answers: asked
-                            .iter()
-                            .flat_map(|&i| {
-                                let q = &on_iface[i];
-                                known_answers_for_iface(&q.known_answers, iface)
-                                    .into_iter()
-                                    .map(|(target, ttl)| (q.name.clone(), target.to_string(), ttl))
-                            })
-                            .collect(),
+                        // Only those the packet holds: a question too
+                        // large alone sheds some.
+                        known_answers,
                     });
                     if failures.record_success(family, iface).is_some() {
                         log::info!("mex: {family_label} send on {iface} recovered");
@@ -332,18 +331,34 @@ pub(super) fn wire_name(name: &str) -> Option<simple_dns::Name<'static>> {
 /// root's zero octet (RFC 1035 §3.1).
 pub(super) const MAX_NAME_OCTETS: usize = 255;
 
-/// Largest UDP payload we will emit (RFC 6762 §17: packets MUST NOT
-/// exceed 9000 bytes including IP+UDP headers; the 40-byte IPv6 header
-/// is the roomier deduction).
-pub(super) const MAX_QUERY_BYTES: usize = 9000 - 40 - 8;
+/// Largest UDP payload we will emit: a 1500-byte Ethernet/Wi-Fi MTU less
+/// the 40-byte IPv6 header (the larger of the two families) and the
+/// 8-byte UDP header, so a query fits one unfragmented packet on such a
+/// link in either family. RFC 6762 §17 sizes a message to the interface
+/// MTU, says a packet sent in fragments "MUST NOT contain more than one
+/// resource record", and advises keeping packets under 1500 bytes; its
+/// 9000-byte ceiling (8972 bytes of IPv4 payload, 8952 of IPv6) is for
+/// links that carry jumbo frames. Packing to that ceiling sent a
+/// 31-question, 1741-byte query out in fragments on a 1500-byte link.
+pub(super) const MAX_QUERY_BYTES: usize = 1500 - 40 - 8;
 
 /// One question ready for the wire on one egress interface: its owner
 /// name, type, QU bit and its known answers scoped to that interface.
 pub(super) struct WireQuestion {
+    /// The owner name as the scheduler asked it, for reporting.
+    name: String,
     qname: simple_dns::Name<'static>,
     record_type: TYPE,
     qu: bool,
-    kas: Vec<(simple_dns::Name<'static>, u32)>,
+    kas: Vec<WireKnownAnswer>,
+}
+
+/// One known answer ready for the wire: its PTR target encoded, the
+/// target as the scheduler listed it (reported in `OwnSend`), and its TTL.
+struct WireKnownAnswer {
+    rdata: simple_dns::Name<'static>,
+    target: String,
+    ttl: u32,
 }
 
 impl WireQuestion {
@@ -369,9 +384,14 @@ impl WireQuestion {
                 );
                 continue;
             };
-            kas.push((rdata, ka_ttl));
+            kas.push(WireKnownAnswer {
+                rdata,
+                target: ka_target.to_string(),
+                ttl: ka_ttl,
+            });
         }
         Some(Self {
+            name: req.name.clone(),
             qname,
             record_type: req.record_type,
             qu: req.qu,
@@ -409,12 +429,18 @@ pub(super) fn encode_query_into(
     egress_iface: &str,
 ) -> Option<Vec<u8>> {
     let question = WireQuestion::new(req, egress_iface)?;
-    encode_alone(sink, question, &req.name)
+    encode_alone(sink, question, &req.name).map(|(bytes, _)| bytes)
 }
 
 /// One question in a packet of its own, shedding known answers (halving,
 /// logged) while it is over `MAX_QUERY_BYTES`, never the question.
-fn encode_alone(sink: &mut dyn WireSink, mut q: WireQuestion, name: &str) -> Option<Vec<u8>> {
+/// Returns the packet and the question as it went out (its known answers
+/// cut to those that fit).
+fn encode_alone(
+    sink: &mut dyn WireSink,
+    mut q: WireQuestion,
+    name: &str,
+) -> Option<(Vec<u8>, WireQuestion)> {
     let mut bytes = build_packet_into(sink, &[&q])?;
     if bytes.len() > MAX_QUERY_BYTES {
         let total = q.kas.len();
@@ -433,12 +459,37 @@ fn encode_alone(sink: &mut dyn WireSink, mut q: WireQuestion, name: &str) -> Opt
             bytes.len()
         );
     }
-    Some(bytes)
+    Some((bytes, q))
 }
 
-/// One encoded packet of a batch, with the indexes (into the batch) of
-/// the questions it asks.
-pub(super) type BatchPacket = (Vec<u8>, Vec<usize>);
+/// One encoded packet of a batch.
+pub(super) struct BatchPacket {
+    pub(super) bytes: Vec<u8>,
+    /// The indexes (into the batch) of the questions it asks.
+    pub(super) asked: Vec<usize>,
+    /// The known answers it lists, as (question name, PTR target, TTL):
+    /// only those that fit, so a question that shed some reports only
+    /// what went out (`known-answer-ignored` reads them).
+    pub(super) known_answers: Vec<(String, String, u32)>,
+}
+
+impl BatchPacket {
+    fn new(bytes: Vec<u8>, asked: Vec<usize>, questions: &[WireQuestion]) -> Self {
+        let known_answers = questions
+            .iter()
+            .flat_map(|q| {
+                q.kas
+                    .iter()
+                    .map(|ka| (q.name.clone(), ka.target.clone(), ka.ttl))
+            })
+            .collect();
+        Self {
+            bytes,
+            asked,
+            known_answers,
+        }
+    }
+}
 
 /// Encode the questions due together (#430) for one egress interface:
 /// as few packets as fit, all questions in the Question section and each
@@ -481,11 +532,11 @@ pub(super) fn encode_batch_into(
                 continue;
             }
             // Full: close it, the question starts the next one.
-            packets.push((
+            packets.push(BatchPacket::new(
                 std::mem::take(&mut open_bytes),
                 std::mem::take(&mut open_idx),
+                &std::mem::take(&mut open),
             ));
-            open.clear();
         }
         let Some(bytes) = build_packet_into(sink, &[&question]) else {
             break;
@@ -496,14 +547,14 @@ pub(super) fn encode_batch_into(
             open_bytes = bytes;
         } else {
             // Too large even alone: its own packet, known answers shed.
-            let Some(bytes) = encode_alone(sink, question, &req.name) else {
+            let Some((bytes, question)) = encode_alone(sink, question, &req.name) else {
                 break;
             };
-            packets.push((bytes, vec![i]));
+            packets.push(BatchPacket::new(bytes, vec![i], &[question]));
         }
     }
     if !open.is_empty() {
-        packets.push((open_bytes, open_idx));
+        packets.push(BatchPacket::new(open_bytes, open_idx, &open));
     }
     packets
 }
@@ -535,12 +586,17 @@ pub(super) fn build_query_into(
     kas: &[(simple_dns::Name<'_>, u32)],
 ) -> Option<Vec<u8>> {
     let question = WireQuestion {
+        name: qname.to_string(),
         qname: qname.clone().into_owned(),
         record_type,
         qu,
         kas: kas
             .iter()
-            .map(|(rdata, ttl)| (rdata.clone().into_owned(), *ttl))
+            .map(|(rdata, ttl)| WireKnownAnswer {
+                rdata: rdata.clone().into_owned(),
+                target: rdata.to_string(),
+                ttl: *ttl,
+            })
             .collect(),
     };
     build_packet_into(sink, &[&question])
@@ -560,12 +616,12 @@ fn build_packet_into(mut sink: &mut dyn WireSink, questions: &[&WireQuestion]) -
         ));
     }
     for q in questions {
-        for (rdata, ttl) in &q.kas {
+        for ka in &q.kas {
             pkt.answers.push(ResourceRecord::new(
                 q.qname.clone(),
                 CLASS::IN,
-                *ttl,
-                RData::PTR(rdata.clone().into()),
+                ka.ttl,
+                RData::PTR(ka.rdata.clone().into()),
             ));
         }
     }

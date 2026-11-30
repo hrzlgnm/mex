@@ -258,7 +258,9 @@ terms where they exist, mex's own marked there.
   and the other QM for other interfaces, #533) goes into `App::outbox`
   and leaves as one `QueryBatch` at the end of `send_queries`. The
   listener encodes it per egress interface into as few packets as fit
-  9000 bytes (§17), splitting at question boundaries; only a question
+  1452 bytes of UDP payload (a 1500-byte MTU less IPv6 and UDP headers,
+  so a query never fragments there; §17 sizes messages to the interface
+  MTU, and a fragmented packet may carry only one record), splitting at question boundaries; only a question
   too large alone sheds known answers. The send budget counts packets.
   The manual query sends its own one-question batch at once.
 * Cache maintenance (`Scheduler::maintenance`, per row in

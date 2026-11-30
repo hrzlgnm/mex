@@ -841,7 +841,7 @@ fn questions_due_together_leave_in_one_packet() {
     ];
     let packets = encode_batch(&batch, "eth0");
     assert_eq!(packets.len(), 1);
-    let (bytes, asked) = &packets[0];
+    let BatchPacket { bytes, asked, .. } = &packets[0];
     assert_eq!(asked, &[0, 1, 2, 3]);
     let questions: Vec<_> = parse(bytes)
         .questions
@@ -865,7 +865,7 @@ fn only_the_startup_question_carries_the_qu_bit() {
     let mut enumeration = ask("_services._dns-sd._udp.local", TYPE::PTR);
     enumeration.qu = true;
     let batch = [enumeration, ask("_http._tcp.local", TYPE::PTR)];
-    let (bytes, _) = &encode_batch(&batch, "")[0];
+    let bytes = &encode_batch(&batch, "")[0].bytes;
     let qu: Vec<_> = parse(bytes).questions.iter().map(|q| q.qu).collect();
     assert_eq!(qu, [true, false]);
 }
@@ -883,7 +883,7 @@ fn each_ptr_question_carries_its_own_interface_scoped_known_answers() {
         ask("Inst._http._tcp.local", TYPE::SRV),
         ptr_with_kas("_ipp._tcp.local", 1, ""),
     ];
-    let (bytes, _) = &encode_batch(&batch, "eth0")[0];
+    let bytes = &encode_batch(&batch, "eth0")[0].bytes;
     let kas: Vec<_> = parse(bytes)
         .query_kas
         .iter()
@@ -911,22 +911,88 @@ fn each_ptr_question_carries_its_own_interface_scoped_known_answers() {
 
 #[test]
 fn a_batch_over_the_size_limit_splits_at_question_boundaries() {
-    // Each question fits alone, but not all together.
+    // Each question fits alone (30 known answers, ~900 bytes), but not
+    // all together.
     let batch: Vec<_> = (0..6)
-        .map(|i| ptr_with_kas(&format!("_svc{i}._tcp.local"), 120, ""))
+        .map(|i| ptr_with_kas(&format!("_svc{i}._tcp.local"), 30, ""))
         .collect();
     let packets = encode_batch(&batch, "");
     assert!(packets.len() > 1, "{} packet(s)", packets.len());
     let mut asked: Vec<usize> = Vec::new();
-    for (bytes, idx) in &packets {
+    for BatchPacket {
+        bytes, asked: idx, ..
+    } in &packets
+    {
         assert!(bytes.len() <= MAX_QUERY_BYTES, "{} bytes", bytes.len());
         let ev = parse(bytes);
         assert_eq!(ev.questions.len(), idx.len());
-        // Whole questions: every one keeps all 120 known answers.
-        assert_eq!(ev.query_kas.len(), 120 * idx.len());
+        // Whole questions: every one keeps all 30 known answers.
+        assert_eq!(ev.query_kas.len(), 30 * idx.len());
         asked.extend(idx.iter().copied());
     }
     assert_eq!(asked, [0, 1, 2, 3, 4, 5], "no question lost or repeated");
+}
+
+#[test]
+fn a_large_batch_never_needs_ip_fragments() {
+    // A browsing tick's batch as seen on a home network: 31 PTR
+    // questions, some with known answers. Packed to 9000 bytes it left as
+    // one 1741-byte packet, fragmented on a 1500-byte link (RFC 6762 §17:
+    // a packet sent in fragments MUST NOT carry more than one record).
+    // Every packet must fit a 1500-byte MTU with IPv6 and UDP headers.
+    let batch: Vec<_> = (0..31)
+        .map(|i| ptr_with_kas(&format!("_svc{i}._tcp.local"), i % 5, ""))
+        .collect();
+    let packets = encode_batch(&batch, "");
+    assert!(packets.len() > 1, "{} packet(s)", packets.len());
+    let mut asked = 0;
+    for BatchPacket {
+        bytes, asked: idx, ..
+    } in &packets
+    {
+        assert!(bytes.len() + 40 + 8 <= 1500, "{} bytes", bytes.len());
+        asked += idx.len();
+    }
+    assert_eq!(asked, 31, "every question still goes out");
+}
+
+#[test]
+fn own_send_reports_only_the_known_answers_on_the_wire() {
+    // A question too large alone sheds known answers. `known-answer-ignored`
+    // reads `OwnSend::known_answers`, so a shed one must not be reported:
+    // a responder answering it did nothing wrong.
+    let batch = [dense_ptr_query()];
+    let sent = send_on_all_interfaces(
+        &FakeSocket::default(),
+        &batch,
+        Family::V6,
+        &[],
+        &[("eth0".to_string(), 2u32)],
+        &mut SendFailures::default(),
+        &mut SentCopies::default(),
+    );
+    let [own] = &sent[..] else {
+        panic!("one copy, got {}", sent.len());
+    };
+    let packets = encode_batch(&batch, "eth0");
+    let [packet] = &packets[..] else {
+        panic!("one packet, got {}", packets.len());
+    };
+    let on_wire: Vec<String> = parse(&packet.bytes)
+        .query_kas
+        .iter()
+        .map(|k| k.rdata.trim_end_matches('.').to_string())
+        .collect();
+    assert!(!on_wire.is_empty() && on_wire.len() < 2000, "some shed");
+    let reported: Vec<String> = own
+        .known_answers
+        .iter()
+        .map(|(name, target, _)| {
+            assert_eq!(name, "_http._tcp.local");
+            target.clone()
+        })
+        .collect();
+    assert_eq!(reported, on_wire);
 }
 
 #[test]
@@ -937,9 +1003,9 @@ fn a_question_too_large_alone_sheds_known_answers_in_its_own_packet() {
         ask("Inst._http._tcp.local", TYPE::TXT),
     ];
     let packets = encode_batch(&batch, "");
-    let asked: Vec<_> = packets.iter().map(|(_, idx)| idx.clone()).collect();
+    let asked: Vec<_> = packets.iter().map(|p| p.asked.clone()).collect();
     assert_eq!(asked, [vec![0], vec![1], vec![2]]);
-    let (bytes, _) = &packets[1];
+    let bytes = &packets[1].bytes;
     assert!(bytes.len() <= MAX_QUERY_BYTES);
     let ev = parse(bytes);
     assert_eq!(ev.questions.len(), 1, "the question is kept");
@@ -955,8 +1021,8 @@ fn an_unencodable_question_is_skipped_and_the_rest_sent() {
     ];
     let packets = encode_batch(&batch, "");
     assert_eq!(packets.len(), 1);
-    assert_eq!(packets[0].1, [0, 2]);
-    assert_eq!(parse(&packets[0].0).questions.len(), 2);
+    assert_eq!(packets[0].asked, [0, 2]);
+    assert_eq!(parse(&packets[0].bytes).questions.len(), 2);
 }
 
 #[test]
@@ -973,7 +1039,7 @@ fn a_codec_failure_ends_the_batch_without_a_panic() {
     let first_writes = usize::MAX - probe.budget;
     let packets = encode_batch_into(&mut LimitedSink::new(first_writes), &batch, "");
     assert_eq!(packets.len(), 1);
-    assert_eq!(packets[0].1, [0]);
+    assert_eq!(packets[0].asked, [0]);
     // An oversized question whose shedding retry fails is dropped too.
     let big = [dense_ptr_query()];
     let mut probe = LimitedSink::new(usize::MAX);
