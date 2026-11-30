@@ -247,6 +247,18 @@ impl RecordCache {
     /// `ttl` + [`ENTRY_GRACE`] old. Stale (expired) rows stay readable
     /// until then; a live row keeps its owner indefinitely. Returns
     /// whether anything was evicted.
+    /// Whether a row of the instance `(instance, service_type)` still
+    /// keeps its place (`keeps_entry`): one of its PTR or subtype PTR rows,
+    /// or one of its own rows (a TXT ahead of its SRV). Checked per row,
+    /// since a type's PTR entry outlives the instances it lists while
+    /// other instances' PTRs keep it.
+    pub(super) fn holds_instance(&self, instance: &str, service_type: &str) -> bool {
+        self.instance_ptrs(instance, service_type)
+            .into_iter()
+            .chain(self.instance_rows(&service_key(instance, service_type)))
+            .any(keeps_entry)
+    }
+
     pub(super) fn expire(&mut self) -> bool {
         let mut changed = false;
         for store in [

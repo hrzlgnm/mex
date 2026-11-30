@@ -1389,3 +1389,26 @@ fn a_goodbye_leaves_the_unresolved_instance_only_the_grace() {
         "a goodbye 200 s ago ends it"
     );
 }
+
+#[test]
+fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance() {
+    // Two instances under one type share its PTR entry; only the lapsed
+    // one's rows decide its fate, not the entry its sibling keeps alive.
+    let mut app = lone_ptr_aged(4700);
+    let other = raw_record(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "Other._http._tcp.local.",
+        4500,
+    );
+    ingest(&mut app, &other);
+    assert_eq!(app.unresolved_instances.len(), 2);
+    app.evict_expired();
+    let left: Vec<&str> = app
+        .unresolved_instances
+        .iter()
+        .map(|p| p.instance.as_str())
+        .collect();
+    assert_eq!(left, ["Other"]);
+}
