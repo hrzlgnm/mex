@@ -222,10 +222,13 @@ fn questions_pane_shows_last_and_due() {
         text.contains("transmitted"),
         "full kind word shown:\n{text}"
     );
-    assert!(text.contains("refresh"), "refresh timer shown:\n{text}");
+    assert!(
+        text.contains("maintenance"),
+        "maintenance timer shown:\n{text}"
+    );
     // Foreign rows no longer inherit the interest's continuous timer;
     // only self rows are schedule-driven, and this scenario has no
-    // self PTR row, so "browse" is not rendered here.
+    // self PTR row, so "continuous" is not rendered here.
     assert!(
         !text.contains("expired"),
         "foreign-only interest has no due:\n{text}"

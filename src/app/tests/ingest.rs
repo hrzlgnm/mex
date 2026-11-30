@@ -1425,13 +1425,13 @@ fn single_label_srv_and_txt_owners_are_ignored() {
     assert!(app.unresolved_instances.is_empty());
 }
 
-/// The diagnostics "pending inst" value.
+/// The diagnostics "unresolved inst" value.
 fn unresolved_instance_count(app: &App) -> String {
     let rows = app.diagnostics_rows();
     let (_, value) = rows
         .iter()
-        .find(|(k, _)| k == "pending inst")
-        .expect("pending inst row");
+        .find(|(k, _)| k == "unresolved inst")
+        .expect("unresolved inst row");
     value.trim().to_string()
 }
 

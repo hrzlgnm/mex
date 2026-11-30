@@ -248,7 +248,7 @@ impl App {
         }
         kv(
             &mut rows,
-            "pending inst",
+            "unresolved inst",
             self.unresolved_instances.len().to_string(),
         );
         let (live, expired, goodbye) = self.current_record_liveness();
@@ -370,7 +370,7 @@ impl App {
             &mut rows,
             "sent",
             format!(
-                "{sent} ({} continuous · {} refresh · {} manual · {} QU)",
+                "{sent} ({} continuous · {} maintenance · {} manual · {} QU)",
                 self.diagnostics.q_sent_continuous,
                 self.diagnostics.q_sent_maintenance,
                 self.diagnostics.q_sent_manual,
@@ -410,7 +410,7 @@ impl App {
         );
         kv(
             &mut rows,
-            "requeries",
+            "maintenance",
             format!(
                 "{} pending · {} overdue · {}",
                 self.scheduler.maintenance().len(),
@@ -420,7 +420,7 @@ impl App {
         );
 
         // Interfaces.
-        section(&mut rows, "Links");
+        section(&mut rows, "Interfaces");
         kv(&mut rows, "local addrs", self.local_ips.len().to_string());
         let v4names: Vec<String> = self.iface_stats.v4.iter().map(|(n, _)| n.clone()).collect();
         let v6names: Vec<String> = self.iface_stats.v6.iter().map(|(n, _)| n.clone()).collect();
@@ -484,7 +484,7 @@ impl App {
         if iface_rows.len() > 8 {
             kv(
                 &mut rows,
-                "rx more links",
+                "rx more interfaces",
                 format!("+{} more", iface_rows.len() - 8),
             );
         }

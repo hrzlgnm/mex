@@ -212,7 +212,7 @@ impl App {
         diagnostics.insert("goodbyes_seen".to_string(), diag.goodbyes_seen);
         diagnostics.insert("flush_seen".to_string(), diag.flush_seen);
         diagnostics.insert("q_sent_continuous".to_string(), diag.q_sent_continuous);
-        diagnostics.insert("q_sent_refresh".to_string(), diag.q_sent_maintenance);
+        diagnostics.insert("q_sent_maintenance".to_string(), diag.q_sent_maintenance);
         diagnostics.insert("q_sent_manual".to_string(), diag.q_sent_manual);
         diagnostics.insert("qu_sent".to_string(), diag.qu_sent);
         diagnostics.insert("ka_sent".to_string(), diag.ka_sent);
@@ -221,7 +221,7 @@ impl App {
             diag.suppressed_continuous,
         );
         diagnostics.insert(
-            "suppressed_refresh".to_string(),
+            "suppressed_maintenance".to_string(),
             diag.suppressed_maintenance,
         );
         diagnostics.insert("services_current".to_string(), self.services.len() as u64);
@@ -249,7 +249,7 @@ impl App {
             self.scheduler.continuous().len() as u64,
         );
         diagnostics.insert(
-            "requery_pending".to_string(),
+            "maintenance_pending".to_string(),
             self.scheduler.maintenance().len() as u64,
         );
         diagnostics.insert(
@@ -332,7 +332,7 @@ impl App {
                     next_due_in_secs: view
                         .next_due
                         .map(|d| d.saturating_duration_since(now).as_secs()),
-                    browse_links: view.continuous_ifaces.clone(),
+                    interfaces: view.continuous_ifaces.clone(),
                     last_origin: view.origin().map(|o| o.as_str().to_string()),
                     last_event_age_secs: view
                         .last_at()
@@ -444,7 +444,7 @@ impl App {
                     questions_dropped: e.questions_dropped,
                 })
                 .collect(),
-            pending: self
+            unresolved: self
                 .unresolved_instances
                 .iter()
                 .map(|p| dump::RawGroup {

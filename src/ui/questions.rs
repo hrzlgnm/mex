@@ -174,7 +174,7 @@ pub(super) fn draw_questions_tab(
                 .unwrap_or(14)
                 .clamp(14, 60) as u16,
         ),
-        Constraint::Min(20),
+        Constraint::Min(16),
     ];
 
     // Findings wrap to their span (#410), leaving a line for the question.

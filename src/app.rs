@@ -298,8 +298,8 @@ pub enum TimerKind {
 impl TimerKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            TimerKind::Maintenance => "refresh",
-            TimerKind::Continuous => "browse",
+            TimerKind::Maintenance => "maintenance",
+            TimerKind::Continuous => "continuous",
             TimerKind::Expired => "expired",
         }
     }

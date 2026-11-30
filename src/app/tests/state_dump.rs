@@ -80,7 +80,7 @@ fn state_dump_models_mex_state() {
         "service_types",
         "diagnostics",
         "enum_groups",
-        "pending",
+        "unresolved",
         "records",
     ] {
         assert!(v.get(key).is_some(), "missing {key}");
@@ -215,7 +215,7 @@ fn dump_reports_interest_query_state_and_truncation() {
         .iter()
         .find(|i| i.rtype == rtype::SRV)
         .expect("srv interest");
-    assert_eq!(srv.timer, "refresh");
+    assert_eq!(srv.timer, "maintenance");
     assert_eq!(srv.status, "transmitted");
     assert!(srv.attempt >= 1);
     assert!(srv.next_due_in_secs.is_some());
@@ -304,4 +304,43 @@ fn dump_lists_unmatched_address_interests() {
         .find(|i| i.name == "lonely.local" && i.rtype == rtype::A)
         .expect("lonely A interest listed");
     assert_eq!(a.status, "answered");
+}
+
+#[test]
+fn the_dump_names_schedules_counters_and_sections_in_rfc_words() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    app.send_queries();
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
+    app.maintain_expiring();
+    app.flush_outbox();
+    let v = serde_json::to_value(app.state_dump()).unwrap();
+    let interests = v["interests"].as_array().expect("interests");
+    let timers: Vec<&str> = interests
+        .iter()
+        .map(|i| i["timer"].as_str().expect("timer"))
+        .collect();
+    for t in &timers {
+        assert!(
+            ["continuous", "maintenance", "expired"].contains(t),
+            "timer {t:?}"
+        );
+    }
+    assert!(timers.contains(&"continuous"), "{timers:?}");
+    assert!(timers.contains(&"maintenance"), "{timers:?}");
+    for i in interests {
+        assert!(i["interfaces"].is_array(), "{i}");
+        assert!(i.get("browse_links").is_none(), "{i}");
+    }
+    let diag = &v["diagnostics"];
+    assert!(diag["q_sent_maintenance"].as_u64().unwrap() >= 1, "{diag}");
+    for key in ["suppressed_maintenance", "maintenance_pending"] {
+        assert!(diag[key].is_u64(), "missing {key}: {diag}");
+    }
+    for key in ["q_sent_refresh", "suppressed_refresh", "requery_pending"] {
+        assert!(diag.get(key).is_none(), "old {key}: {diag}");
+    }
+    assert!(v["unresolved"].is_array());
+    assert!(v.get("pending").is_none());
 }

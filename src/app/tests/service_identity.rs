@@ -253,7 +253,7 @@ fn unresolved_dotted_instance_is_dumped_under_its_own_name() {
         &raw_record("_x._tcp.local.", rtype::PTR, "PTR", DOTTED, 4500),
     );
     let dump = app.state_dump();
-    let names: Vec<_> = dump.pending.iter().map(|p| p.name.as_str()).collect();
+    let names: Vec<_> = dump.unresolved.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["a\\.b._x._tcp.local"]);
 }
 

@@ -214,7 +214,7 @@ fn diagnostics_rows_has_all_sections() {
     // so the expectations follow the live sample instead of
     // assuming it.
     let process = rusage::rows(&rusage::sample());
-    let mut headers = vec!["Session", "Discovery", "Queries", "Links"];
+    let mut headers = vec!["Session", "Discovery", "Queries", "Interfaces"];
     if !process.is_empty() {
         headers.push("Process");
     }
@@ -485,7 +485,7 @@ fn diagnostics_summarize_discovery_and_maintenance_schedules() {
         "0 · next in — · no interests"
     );
     assert_eq!(
-        diagnostics_value(&app, "requeries"),
+        diagnostics_value(&app, "maintenance"),
         "0 pending · 0 overdue · none unanswered"
     );
 
@@ -527,7 +527,7 @@ fn diagnostics_summarize_discovery_and_maintenance_schedules() {
             .insert((name.to_string(), rtype::A), (due, misses));
     }
     assert_eq!(
-        diagnostics_value(&app, "requeries"),
+        diagnostics_value(&app, "maintenance"),
         "3 pending · 2 overdue · miss×1:1 ×2:1 ×3:0 ×4:1"
     );
 }
@@ -688,4 +688,24 @@ fn diagnostics_list_skipped_and_inactive_interfaces() {
         .map(|(_, v)| v.as_str())
         .expect("skipped / inactive row");
     assert_eq!(value, "docker0/wlan0, eth1");
+}
+
+#[test]
+fn diagnostics_fold_receive_counts_past_eight_interfaces() {
+    let mut app = App::new().unwrap();
+    for i in 0..10u64 {
+        app.diagnostics.iface_rx.insert(format!("eth{i}"), 100 - i);
+    }
+    let rows = app.diagnostics_rows();
+    let rx: Vec<&str> = rows
+        .iter()
+        .filter(|(k, _)| k.starts_with("rx eth"))
+        .map(|(k, _)| k.as_str())
+        .collect();
+    assert_eq!(rx.len(), 8, "{rx:?}");
+    let more = rows
+        .iter()
+        .find(|(k, _)| k == "rx more interfaces")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(more, Some("+2 more"));
 }
