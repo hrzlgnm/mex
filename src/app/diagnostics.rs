@@ -227,7 +227,7 @@ impl App {
             let answers = self.records.ptrs_of_type(&entry.name);
             let live_answers = answers
                 .iter()
-                .filter(|r| r.ttl > 0 && r.received_at.elapsed().as_secs() as u32 <= r.ttl)
+                .filter(|r| r.ttl > 0 && r.ttl_age_secs() <= r.ttl)
                 .count();
             let mut eq = HashSet::new();
             for q in &entry.questions {

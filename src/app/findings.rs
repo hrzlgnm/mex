@@ -114,9 +114,7 @@ impl App {
                     .instance_rows(&service_key(&service.instance, &service.service_type))
                     .into_iter()
                     .filter(|rec| {
-                        rec.rtype == rtype::SRV
-                            && rec.ttl > 0
-                            && rec.received_at.elapsed().as_secs() <= u64::from(rec.ttl)
+                        rec.rtype == rtype::SRV && rec.ttl > 0 && rec.ttl_age_secs() <= rec.ttl
                     })
                 {
                     if let Some(host) = rec.rdata.split_whitespace().last() {

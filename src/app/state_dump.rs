@@ -20,7 +20,7 @@ impl App {
             if rec.rtype != rtype::TXT || rec.ttl == 0 {
                 continue;
             }
-            if rec.received_at.elapsed().as_secs() as u32 > rec.ttl {
+            if rec.ttl_age_secs() > rec.ttl {
                 continue;
             }
             for pair in rec.rdata.split("; ") {

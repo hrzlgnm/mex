@@ -603,7 +603,7 @@ impl App {
                 if !matches!(rec.rtype, rtype::A | rtype::AAAA) {
                     continue;
                 }
-                if rec.ttl <= rec.received_at.elapsed().as_secs() as u32 {
+                if rec.ttl <= rec.ttl_age_secs() {
                     continue;
                 }
                 let ip = rec.rdata.trim().to_string();
@@ -657,7 +657,7 @@ impl App {
                 if r.rtype == rtype::SRV
                     && srv_target(&r.rdata).is_some_and(|t| Self::host_key(t) == key)
                 {
-                    fold(r.received_at + Duration::from_secs(u64::from(r.ttl)));
+                    fold(r.lapse());
                 }
             }
         }

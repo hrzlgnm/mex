@@ -189,9 +189,35 @@ pub struct RawRecord {
     /// holding or interpreting the data. `None` for in-scope records,
     /// whose `rdata` already names their content.
     pub rdata_digest: Option<u64>,
+    /// When this row lapsed before its TTL ran out: its ingress interface
+    /// went away (#533). `None` for a row that lives out its TTL.
+    pub lapsed_at: Option<Instant>,
 }
 
 impl RawRecord {
+    /// The row's age in whole seconds for TTL purposes: its real age, but
+    /// at least TTL + 1 once it lapsed early (`lapsed_at`), so every
+    /// liveness check reads it as expired while it keeps its original TTL.
+    pub fn ttl_age_secs(&self) -> u32 {
+        self.ttl_age_secs_at(Instant::now())
+    }
+
+    /// `ttl_age_secs` as of `now`.
+    pub fn ttl_age_secs_at(&self, now: Instant) -> u32 {
+        let age = now.saturating_duration_since(self.received_at).as_secs() as u32;
+        match self.lapsed_at {
+            Some(at) if at <= now => age.max(self.ttl.saturating_add(1)),
+            _ => age,
+        }
+    }
+
+    /// When the row lapsed, or will: its TTL's end, or earlier when its
+    /// interface went away first (`lapsed_at`).
+    pub fn lapse(&self) -> Instant {
+        let end = self.received_at + Duration::from_secs(u64::from(self.ttl));
+        self.lapsed_at.map_or(end, |at| at.min(end))
+    }
+
     /// The responder address, suffixed with the ingress interface when
     /// pktinfo provided one, so multi-link traffic can be told apart.
     /// The `%iface` zone notation is only valid for IPv6 link-local

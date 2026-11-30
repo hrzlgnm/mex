@@ -540,8 +540,7 @@ impl App {
     }
 
     pub(super) fn remaining_ttl(rec: &browse::RawRecord) -> u32 {
-        rec.ttl
-            .saturating_sub(rec.received_at.elapsed().as_secs() as u32)
+        rec.ttl.saturating_sub(rec.ttl_age_secs())
     }
 
     /// Known PTR answers for a service type (or enumeration), RFC 6762 §7.1:
@@ -640,7 +639,7 @@ impl App {
                 rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA => {}
                 _ => return,
             }
-            let elapsed = rec.received_at.elapsed().as_secs() as u32;
+            let elapsed = rec.ttl_age_secs();
             if elapsed > rec.ttl {
                 return;
             }
@@ -1099,7 +1098,7 @@ impl App {
             }
             if rec.rtype != key.1
                 || Scheduler::provenance_key(&rec.name, rec.rtype).0 != key.0
-                || rec.received_at.elapsed().as_secs() as u32 > rec.ttl
+                || rec.ttl_age_secs() > rec.ttl
             {
                 return None;
             }
@@ -1973,7 +1972,7 @@ impl App {
             {
                 return false;
             }
-            let elapsed = r.received_at.elapsed().as_secs() as u32;
+            let elapsed = r.ttl_age_secs();
             !in_maintenance_window(elapsed, r.ttl)
         };
         own.into_iter().chain(hosts).filter(fresh)

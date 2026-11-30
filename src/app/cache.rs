@@ -228,7 +228,7 @@ impl RecordCache {
             .filter(|(_, rows)| {
                 rows.iter().any(|r| {
                     r.rtype == rtype::SRV
-                        && r.ttl > r.received_at.elapsed().as_secs() as u32
+                        && r.ttl > r.ttl_age_secs()
                         && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
                 })
             })
@@ -340,7 +340,7 @@ impl RecordCache {
             .flatten()
             .filter(|r| {
                 r.rtype == rtype::SRV
-                    && r.ttl > r.received_at.elapsed().as_secs() as u32
+                    && r.ttl > r.ttl_age_secs()
                     && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
             })
             .collect()
@@ -351,7 +351,7 @@ impl RecordCache {
             .get(&anomalies::name_key(instance))
             .into_iter()
             .flatten()
-            .filter(|r| r.rtype == rtype::SRV && r.ttl > r.received_at.elapsed().as_secs() as u32)
+            .filter(|r| r.rtype == rtype::SRV && r.ttl > r.ttl_age_secs())
     }
 
     /// Replace-by-identity insert (`push_record` semantics): one row per
@@ -416,7 +416,7 @@ pub(super) fn gone_since<'a>(
         if record_liveness(r) == RecordLiveness::Live {
             return None;
         }
-        let lapse = r.received_at + Duration::from_secs(u64::from(r.ttl));
+        let lapse = r.lapse();
         latest = Some(latest.map_or(lapse, |l| l.max(lapse)));
     }
     latest

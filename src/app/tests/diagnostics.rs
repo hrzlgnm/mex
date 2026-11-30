@@ -126,6 +126,7 @@ fn packet_diagnostics_counts_goodbyes_and_qu() {
             received_at: Instant::now(),
             trigger: None,
             rdata_digest: None,
+            lapsed_at: None,
         }],
         query_kas: vec![ptr_record(120)],
         query_authority: Vec::new(),

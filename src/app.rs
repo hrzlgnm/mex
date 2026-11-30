@@ -95,7 +95,7 @@ pub enum RecordLiveness {
 pub(crate) fn record_liveness(rec: &browse::RawRecord) -> RecordLiveness {
     if rec.ttl == 0 {
         RecordLiveness::Goodbye
-    } else if rec.received_at.elapsed().as_secs() as u32 > rec.ttl {
+    } else if rec.ttl_age_secs() > rec.ttl {
         RecordLiveness::Expired
     } else {
         RecordLiveness::Live

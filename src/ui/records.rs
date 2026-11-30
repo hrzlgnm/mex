@@ -396,9 +396,7 @@ pub(super) fn detail_table_rows<'a>(
                 let rec = answers[*i];
                 let (ttl_mark, type_mark) = marks[*i];
                 let flush = if rec.flush_bit { "flush" } else { "" };
-                let rem = rec
-                    .ttl
-                    .saturating_sub(rec.received_at.elapsed().as_secs() as u32);
+                let rem = rec.ttl.saturating_sub(rec.ttl_age_secs());
                 // Gone rows name how they went: a goodbye (TTL 0,
                 // withdrawn) reads `bye`, an elapsed TTL `exp`.
                 let ttl_str = if rec.ttl == 0 {
