@@ -552,10 +552,6 @@ impl App {
         }
     }
 
-    pub(super) fn remaining_ttl(rec: &browse::RawRecord) -> u32 {
-        rec.ttl.saturating_sub(rec.ttl_age_secs())
-    }
-
     /// Known PTR answers for a service type (or enumeration), RFC 6762 §7.1:
     /// only answers with at least half of the original TTL remaining, sent
     /// with their remaining TTL so responders can suppress duplicates.
@@ -573,7 +569,7 @@ impl App {
             if rec.rtype != rtype::PTR || rec.ttl == 0 {
                 return;
             }
-            let remaining = Self::remaining_ttl(rec);
+            let remaining = rec.remaining_ttl();
             // u64: twice a 32-bit TTL overflows u32.
             if u64::from(remaining) * 2 < u64::from(rec.ttl) {
                 return;
@@ -652,7 +648,7 @@ impl App {
                 rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA => {}
                 _ => return,
             }
-            let elapsed = rec.ttl_age_secs();
+            let elapsed = rec.ttl_elapsed_secs();
             if elapsed > rec.ttl {
                 return;
             }
@@ -1047,7 +1043,7 @@ impl App {
             // bytes compare exactly (RFC 6762 §16).
             Scheduler::provenance_key(&rec.name, rec.rtype).0 == key.0
                 && rec.ttl > 0
-                && Self::remaining_ttl(rec) > 0
+                && rec.remaining_ttl() > 0
         };
         self.services.iter().any(|s| {
             self.records
@@ -1111,7 +1107,7 @@ impl App {
             }
             if rec.rtype != key.1
                 || Scheduler::provenance_key(&rec.name, rec.rtype).0 != key.0
-                || rec.ttl_age_secs() > rec.ttl
+                || !rec.is_live()
             {
                 return None;
             }
@@ -1769,7 +1765,7 @@ impl App {
             _ => return usable.clone(),
         };
         let mut ifaces = BTreeSet::new();
-        let live = |r: &&browse::RawRecord| r.ttl > 0 && Self::remaining_ttl(r) > 0;
+        let live = |r: &&browse::RawRecord| r.ttl > 0 && r.remaining_ttl() > 0;
         for row in rows.into_iter().filter(live) {
             match self.answer_iface(row) {
                 Some(iface) => {
@@ -1998,7 +1994,7 @@ impl App {
             {
                 return false;
             }
-            let elapsed = r.ttl_age_secs();
+            let elapsed = r.ttl_elapsed_secs();
             !in_maintenance_window(elapsed, r.ttl)
         };
         own.into_iter().chain(hosts).filter(fresh)

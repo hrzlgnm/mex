@@ -225,10 +225,7 @@ impl App {
             // The row's PTRs are the cache's, filed under the
             // enumeration name (#462).
             let answers = self.records.ptrs_of_type(&entry.name);
-            let live_answers = answers
-                .iter()
-                .filter(|r| r.ttl > 0 && r.ttl_age_secs() <= r.ttl)
-                .count();
+            let live_answers = answers.iter().filter(|r| r.is_live()).count();
             let mut eq = HashSet::new();
             for q in &entry.questions {
                 if q.2 != SELF_SOURCE {

@@ -78,7 +78,7 @@ fn rec_with(
         received_at: Instant::now(),
         trigger: None,
         rdata_digest: None,
-        lapsed_at: None,
+        topology_flushed_at: None,
     }
 }
 

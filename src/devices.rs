@@ -69,7 +69,7 @@ impl AddressBook {
         if !matches!(rec.rtype, rtype::A | rtype::AAAA) || rec.ttl == 0 {
             return;
         }
-        if rec.ttl_age_secs() > rec.ttl {
+        if !rec.is_live() {
             return;
         }
         let Ok(addr) = rec.rdata.trim().parse::<IpAddr>() else {

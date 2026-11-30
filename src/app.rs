@@ -95,7 +95,7 @@ pub enum RecordLiveness {
 pub(crate) fn record_liveness(rec: &browse::RawRecord) -> RecordLiveness {
     if rec.ttl == 0 {
         RecordLiveness::Goodbye
-    } else if rec.ttl_age_secs() > rec.ttl {
+    } else if !rec.is_live() {
         RecordLiveness::Expired
     } else {
         RecordLiveness::Live
@@ -1537,7 +1537,7 @@ impl App {
             if self.seen_ifaces.contains_key(&name) {
                 continue;
             }
-            let lapsed = self.records.lapse_iface(&name, index, now);
+            let lapsed = self.records.flush_on_topology_change(&name, index, now);
             self.scheduler.forget_duplicates_on(&name);
             if lapsed > 0 {
                 log::info!("mex: {name} went away; {lapsed} record(s) heard on it lapsed");

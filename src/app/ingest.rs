@@ -504,7 +504,7 @@ impl App {
                     self.records.instance_rows(&key).into_iter().any(|r| {
                         !same_observation(r, rec)
                             && r.rtype == rtype::SRV
-                            && r.ttl > r.ttl_age_secs()
+                            && r.is_live()
                             && srv_target(&r.rdata)
                                 .is_some_and(|t| t.eq_ignore_ascii_case(target_norm))
                     })
@@ -514,7 +514,7 @@ impl App {
                     || replaced.is_some_and(|old| {
                         // Same identity means same rdata, so the
                         // replaced row named `new_norm` too.
-                        old.ttl > old.ttl_age_secs()
+                        old.is_live()
                     });
                 !current_live || !target_known
             };
@@ -631,7 +631,7 @@ impl App {
     /// unresolved instance, leaves the query asking, since cache maintenance won't
     /// maintain it.
     fn mark_answered_if_unique(&mut self, rec: &browse::RawRecord) {
-        let elapsed = rec.ttl_age_secs();
+        let elapsed = rec.ttl_elapsed_secs();
         let fresh = rec.ttl > 0 && elapsed < rec.ttl && !in_maintenance_window(elapsed, rec.ttl);
         if fresh && is_unique_answer(rec) {
             let ckey = Scheduler::continuous_key(rec.name.trim_end_matches('.'), rec.rtype);
@@ -696,7 +696,7 @@ impl App {
             if r.ttl == 0 || r.rtype != rec.rtype {
                 return false;
             }
-            let elapsed = r.ttl_age_secs();
+            let elapsed = r.ttl_elapsed_secs();
             r.name.trim_end_matches('.') == key.0.as_str()
                 && elapsed <= r.ttl
                 && in_maintenance_window(elapsed, r.ttl)
@@ -760,7 +760,7 @@ impl App {
                 if r.ttl == 0 || r.rtype != rec.rtype {
                     return false;
                 }
-                let elapsed = r.ttl_age_secs();
+                let elapsed = r.ttl_elapsed_secs();
                 r.name.trim_end_matches('.') == key.0.as_str()
                     && elapsed <= r.ttl
                     && in_maintenance_window(elapsed, r.ttl)
@@ -956,6 +956,6 @@ fn row_in_maintenance_window(r: &browse::RawRecord, key: &(String, u16)) -> bool
     if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1 {
         return false;
     }
-    let elapsed = r.ttl_age_secs();
+    let elapsed = r.ttl_elapsed_secs();
     elapsed <= r.ttl && in_maintenance_window(elapsed, r.ttl)
 }

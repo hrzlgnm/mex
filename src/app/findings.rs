@@ -113,9 +113,7 @@ impl App {
                     .records
                     .instance_rows(&service_key(&service.instance, &service.service_type))
                     .into_iter()
-                    .filter(|rec| {
-                        rec.rtype == rtype::SRV && rec.ttl > 0 && rec.ttl_age_secs() <= rec.ttl
-                    })
+                    .filter(|rec| rec.rtype == rtype::SRV && rec.is_live())
                 {
                     if let Some(host) = rec.rdata.split_whitespace().last() {
                         targets.insert(host.trim_end_matches('.').to_ascii_lowercase());

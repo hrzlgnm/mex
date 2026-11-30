@@ -92,7 +92,7 @@ fn raw_record(name: &str, rtype: u16, rtype_str: &str, rdata: &str, ttl: u32) ->
         received_at: Instant::now(),
         trigger: None,
         rdata_digest: None,
-        lapsed_at: None,
+        topology_flushed_at: None,
     }
 }
 
@@ -369,7 +369,7 @@ fn query_event(
         received_at: Instant::now(),
         trigger: None,
         rdata_digest: None,
-        lapsed_at: None,
+        topology_flushed_at: None,
     };
     browse::Event {
         answers: Vec::new(),

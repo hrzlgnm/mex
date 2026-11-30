@@ -228,7 +228,7 @@ impl RecordCache {
             .filter(|(_, rows)| {
                 rows.iter().any(|r| {
                     r.rtype == rtype::SRV
-                        && r.ttl > r.ttl_age_secs()
+                        && r.is_live()
                         && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
                 })
             })
@@ -242,7 +242,12 @@ impl RecordCache {
     /// `name` (#533): by its name, or by its IPv6 `index` for a record
     /// whose interface name was unresolved. Goodbyes and records already
     /// lapsed stay as they are. Returns how many lapsed.
-    pub(super) fn lapse_iface(&mut self, name: &str, index: Option<u32>, at: Instant) -> usize {
+    pub(super) fn flush_on_topology_change(
+        &mut self,
+        name: &str,
+        index: Option<u32>,
+        at: Instant,
+    ) -> usize {
         let mut lapsed = 0;
         let on_it = |r: &browse::RawRecord| {
             r.iface == name || (r.iface.is_empty() && r.ifindex != 0 && index == Some(r.ifindex))
@@ -257,8 +262,8 @@ impl RecordCache {
         .flat_map(|store| store.values_mut())
         {
             for r in rows.iter_mut() {
-                if r.ttl > 0 && r.lapsed_at.is_none() && on_it(r) {
-                    r.lapsed_at = Some(at);
+                if r.ttl > 0 && r.topology_flushed_at.is_none() && on_it(r) {
+                    r.topology_flushed_at = Some(at);
                     lapsed += 1;
                 }
             }
@@ -368,7 +373,7 @@ impl RecordCache {
             .flatten()
             .filter(|r| {
                 r.rtype == rtype::SRV
-                    && r.ttl > r.ttl_age_secs()
+                    && r.is_live()
                     && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
             })
             .collect()
@@ -379,7 +384,7 @@ impl RecordCache {
             .get(&anomalies::name_key(instance))
             .into_iter()
             .flatten()
-            .filter(|r| r.rtype == rtype::SRV && r.ttl > r.ttl_age_secs())
+            .filter(|r| r.rtype == rtype::SRV && r.is_live())
     }
 
     /// Replace-by-identity insert (`push_record` semantics): one row per
@@ -444,7 +449,7 @@ pub(super) fn gone_since<'a>(
         if record_liveness(r) == RecordLiveness::Live {
             return None;
         }
-        let lapse = r.lapse();
+        let lapse = r.expires_at();
         latest = Some(latest.map_or(lapse, |l| l.max(lapse)));
     }
     latest

@@ -189,33 +189,51 @@ pub struct RawRecord {
     /// holding or interpreting the data. `None` for in-scope records,
     /// whose `rdata` already names their content.
     pub rdata_digest: Option<u64>,
-    /// When this row lapsed before its TTL ran out: its ingress interface
-    /// went away (#533). `None` for a row that lives out its TTL.
-    pub lapsed_at: Option<Instant>,
+    /// When this row was flushed before its TTL ran out because its
+    /// ingress interface went away: a topology-change flush (RFC 6762
+    /// §10.4, #533). `None` for a row that lives out its TTL.
+    pub topology_flushed_at: Option<Instant>,
 }
 
 impl RawRecord {
-    /// The row's age in whole seconds for TTL purposes: its real age, but
-    /// at least TTL + 1 once it lapsed early (`lapsed_at`), so every
-    /// liveness check reads it as expired while it keeps its original TTL.
-    pub fn ttl_age_secs(&self) -> u32 {
-        self.ttl_age_secs_at(Instant::now())
+    /// How many seconds of its TTL have run: its age, but the whole TTL
+    /// and more once it was flushed on a topology change
+    /// (`topology_flushed_at`), so it reads as expired while it keeps its
+    /// original TTL. Cache maintenance reads its windows from this.
+    pub fn ttl_elapsed_secs(&self) -> u32 {
+        self.ttl_elapsed_secs_at(Instant::now())
     }
 
-    /// `ttl_age_secs` as of `now`.
-    pub fn ttl_age_secs_at(&self, now: Instant) -> u32 {
+    /// `ttl_elapsed_secs` as of `now`.
+    pub fn ttl_elapsed_secs_at(&self, now: Instant) -> u32 {
         let age = now.saturating_duration_since(self.received_at).as_secs() as u32;
-        match self.lapsed_at {
+        match self.topology_flushed_at {
             Some(at) if at <= now => age.max(self.ttl.saturating_add(1)),
             _ => age,
         }
     }
 
-    /// When the row lapsed, or will: its TTL's end, or earlier when its
-    /// interface went away first (`lapsed_at`).
-    pub fn lapse(&self) -> Instant {
+    /// Whether the row is live: not a goodbye, its TTL not run out, and
+    /// not flushed on a topology change.
+    pub fn is_live(&self) -> bool {
+        self.is_live_at(Instant::now())
+    }
+
+    /// `is_live` as of `now`.
+    pub fn is_live_at(&self, now: Instant) -> bool {
+        self.ttl > 0 && self.ttl_elapsed_secs_at(now) <= self.ttl
+    }
+
+    /// Seconds of TTL left; 0 once expired or flushed.
+    pub fn remaining_ttl(&self) -> u32 {
+        self.ttl.saturating_sub(self.ttl_elapsed_secs())
+    }
+
+    /// When the row expires, or expired: its TTL's end, or earlier when it
+    /// was flushed on a topology change (`topology_flushed_at`).
+    pub fn expires_at(&self) -> Instant {
         let end = self.received_at + Duration::from_secs(u64::from(self.ttl));
-        self.lapsed_at.map_or(end, |at| at.min(end))
+        self.topology_flushed_at.map_or(end, |at| at.min(end))
     }
 
     /// The responder address, suffixed with the ingress interface when
