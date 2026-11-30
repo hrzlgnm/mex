@@ -689,3 +689,23 @@ fn diagnostics_list_skipped_and_inactive_interfaces() {
         .expect("skipped / inactive row");
     assert_eq!(value, "docker0/wlan0, eth1");
 }
+
+#[test]
+fn diagnostics_fold_receive_counts_past_eight_interfaces() {
+    let mut app = App::new().unwrap();
+    for i in 0..10u64 {
+        app.diagnostics.iface_rx.insert(format!("eth{i}"), 100 - i);
+    }
+    let rows = app.diagnostics_rows();
+    let rx: Vec<&str> = rows
+        .iter()
+        .filter(|(k, _)| k.starts_with("rx eth"))
+        .map(|(k, _)| k.as_str())
+        .collect();
+    assert_eq!(rx.len(), 8, "{rx:?}");
+    let more = rows
+        .iter()
+        .find(|(k, _)| k == "rx more interfaces")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(more, Some("+2 more"));
+}
