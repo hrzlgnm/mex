@@ -31,7 +31,7 @@ _Avoid_: withdrawal, expiry
 **Announcement**:
 The unsolicited answers a responder multicasts when it starts or
 rejoins a link (RFC 6762 §8.3 "Announcing"), which revive its records
-in every listener's cache without anyone asking.
+in the cache of each listener that hears them, without anyone asking.
 _Elsewhere_: avahi's announcer; mDNSResponder's announcements after
 probing.
 
