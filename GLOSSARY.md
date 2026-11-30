@@ -28,6 +28,17 @@ A record sent with TTL 0: its owner withdraws it (RFC 6762 §10.1
 "Goodbye Packets").
 _Avoid_: withdrawal, expiry
 
+**Gone** (_mex_):
+A service, unresolved instance or host with nothing live left: every
+record of it lapsed or said goodbye (for a host, also no live SRV names
+it). mex keeps it for the session with its last-known records, asks
+nothing for it, and brings it back to life in place when one of its
+records returns (a service, with its PTR).
+_Avoid_: expired service (for the state), deleted, removed
+_Elsewhere_: avahi and mDNSResponder drop such cache entries and
+report the instance removed (`AVAHI_BROWSER_REMOVE`, a browse
+callback without `kDNSServiceFlagsAdd`).
+
 **Announcement**:
 The unsolicited answers a responder multicasts when it starts or
 rejoins a link (RFC 6762 §8.3 "Announcing"), which revive its records

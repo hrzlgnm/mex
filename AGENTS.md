@@ -137,8 +137,20 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   `App::service_hosts` is the live-SRV target set plus the last-known
   hostname. Ingest files every observation in the cache
   (`RecordCache::insert` returns the replaced observation, so the SRV
-  host-stability rule reads the pre-filing view); rows stay readable
-  after expiry until their whole entry goes (`ttl` + 120).
+  host-stability rule reads the pre-filing view); nothing seen is
+  deleted (#531): every row stays for the session as its owner's
+  last-known observation, shown expired or goodbye. A service whose PTRs
+  all lapsed or said goodbye is gone (`ServiceEntry::gone_since`), an
+  unresolved instance once its last row lapsed
+  (`RecordCache::instance_gone_since`), a host once no live SRV names
+  it, none of its rows is live and its services are gone
+  (`App::host_gone_since`). Gone entries stay listed, after the live
+  ones, ask nothing (their type is still browsed), and come back to
+  life in place when a live row returns; for a service that is a live
+  PTR, as for a withdrawn one. A gone service drops its address
+  denials. The dump carries `state` and `gone_for_secs` on services,
+  unresolved groups and host owners, and `services_gone`, `hosts_gone`
+  and `unresolved_gone` in diagnostics.
   NSEC address denials (`address_denials`): a hostname NSEC arriving with
   a service's SRV (RFC form) or an instance NSEC listing only A/AAAA
   (legacy zeroconf form) keeps that address type off that one service
@@ -201,9 +213,9 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   newest; else the host whose live A/AAAA holds the address it encodes;
   else `unattributed`), and its checks run once, from its own view.
   The rate check reads every row still shown (#481): live rows, and
-  goodbye or expired rows until their entry goes (TTL + 120 s), since it
-  judges packets already seen; a gone row carries its rate findings in
-  the Answers pane. Every other check reads live rows only.
+  goodbye or expired rows, kept for the session (#531), since it judges
+  packets already seen; a gone row carries its rate findings in the
+  Answers pane. Every other check reads live rows only.
   Every host-owned finding (rate, burst, known-answer, conflict, sighting,
   question) names a header and a host (#489): the analyzer owns it by the
   host itself; `App::anomalies` then moves it to the host's header
@@ -255,7 +267,8 @@ terms where they exist, mex's own marked there.
 * QU bit only on the startup enumeration batch; everything else is QM.
 * A/AAAA query names keep wire case.
 * No queries for dead interests: `evict_expired` prunes `continuous`,
-  `maintenance`, `enum_known`, `known_types` to live names.
+  `maintenance`, `enum_known`, `known_types` to live names, and gone
+  services and unresolved instances drive no interest (#531).
 * Records show the ingress interface (`%iface` for IPv6 link-local,
   `@iface` otherwise) from IP_PKTINFO.
 * Unique answers (flush bit, or SRV/TXT/A/AAAA, unique by type even when a

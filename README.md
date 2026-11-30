@@ -172,7 +172,13 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   than one live address is known. Each row shows `instance [short
   type:port]` (`http.tcp` is short for `_http._tcp.local`, e.g.
   `My Printer [http.tcp:9100]`) with the state dot
-  up front. `Up`/`Down` skips open headers (collapsed ones stay
+  up front: `●` live, `○` gone. mex forgets nothing it has seen during a
+  session: a service whose records all lapsed or said goodbye stays
+  listed as gone, with its last-known records, after the live ones of
+  its host, and a host with nothing live left is marked `gone` and
+  listed after the live hosts. Gone entries are never queried; one comes
+  back to life in place when the device announces itself again or
+  answers a browse. `Up`/`Down` skips open headers (collapsed ones stay
   selectable), the selection is inverted, and the pane title always names
   the selected row's host.
 - **Right top — Answers.** For the selected service: derived rows
