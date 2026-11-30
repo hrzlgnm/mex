@@ -518,18 +518,25 @@ fn a_flushed_record_with_the_largest_ttl_still_expires() {
 #[test]
 fn a_denial_also_heard_on_another_interface_survives_the_loss() {
     let mut app = heard_on(&[("eth0", 2), ("wlan0", 3)]);
-    let nsec = || {
+    let nsec = |ttl| {
         raw_record(
             INSTANCE,
             rtype::NSEC,
             "NSEC",
             "Test._http._tcp.local. AAAA",
-            4500,
+            ttl,
         )
     };
-    ingest(&mut app, &on_iface(nsec(), "eth0", 2));
-    ingest(&mut app, &on_iface(nsec(), "wlan0", 3));
+    ingest(&mut app, &on_iface(nsec(4500), "eth0", 2));
+    // wlan0's copy has less TTL left: the dump keeps eth0's.
+    ingest(&mut app, &on_iface(nsec(120), "wlan0", 3));
     let key = service_key("Test", "_http._tcp.local");
+    let dumped = app.address_denials.dump(&key);
+    assert_eq!(dumped.len(), 1, "dumped once");
+    assert!(
+        dumped[0].ttl_remaining_secs > 4000,
+        "the copy with most TTL left"
+    );
     assert_eq!(
         app.address_denials.denied_types(&key).len(),
         1,

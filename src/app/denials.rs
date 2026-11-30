@@ -212,13 +212,10 @@ impl AddressDenials {
     /// Live denials of `service` as (address type, host or every host),
     /// each once however many interfaces heard it.
     pub(super) fn denied_types(&self, service: &str) -> Vec<(u16, Option<String>)> {
-        let mut out: Vec<(u16, Option<String>)> = Vec::new();
-        for d in self.live_of(service) {
-            if !out.iter().any(|(t, h)| *t == d.rtype && *h == d.host) {
-                out.push((d.rtype, d.host.clone()));
-            }
-        }
-        out
+        self.live_of(service)
+            .into_iter()
+            .map(|d| (d.rtype, d.host.clone()))
+            .collect()
     }
 
     /// Live denials of `service`, one per (type, host, form): the copy
