@@ -188,6 +188,8 @@ Both schedules pause, and discovery restarts when sending resumes.
 
 **DUE**:
 The Questions pane column saying when mex next asks a question and
-which schedule owns it: `browse` for the continuous query (naming the
-interfaces when fewer than every usable one), `refresh` for cache
-maintenance, or `expired`.
+which schedule owns it: `continuous` for the continuous query (naming
+the interfaces when fewer than every usable one), `maintenance` for
+cache maintenance, or `expired`. The state dump's interest `timer`
+uses the same words, and its `interfaces` the same names.
+_Avoid_: `browse`, `refresh` (the labels before #520)

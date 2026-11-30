@@ -214,7 +214,7 @@ fn diagnostics_rows_has_all_sections() {
     // so the expectations follow the live sample instead of
     // assuming it.
     let process = rusage::rows(&rusage::sample());
-    let mut headers = vec!["Session", "Discovery", "Queries", "Links"];
+    let mut headers = vec!["Session", "Discovery", "Queries", "Interfaces"];
     if !process.is_empty() {
         headers.push("Process");
     }
@@ -485,7 +485,7 @@ fn diagnostics_summarize_discovery_and_maintenance_schedules() {
         "0 · next in — · no interests"
     );
     assert_eq!(
-        diagnostics_value(&app, "requeries"),
+        diagnostics_value(&app, "maintenance"),
         "0 pending · 0 overdue · none unanswered"
     );
 
@@ -527,7 +527,7 @@ fn diagnostics_summarize_discovery_and_maintenance_schedules() {
             .insert((name.to_string(), rtype::A), (due, misses));
     }
     assert_eq!(
-        diagnostics_value(&app, "requeries"),
+        diagnostics_value(&app, "maintenance"),
         "3 pending · 2 overdue · miss×1:1 ×2:1 ×3:0 ×4:1"
     );
 }

@@ -95,7 +95,7 @@ pub struct DumpDenial {
     pub ttl_remaining_secs: u64,
 }
 
-/// Unresolved group: enumeration row or pending instance.
+/// Unresolved group: enumeration row or unresolved instance.
 #[derive(serde::Serialize)]
 pub struct RawGroup {
     pub name: String,
@@ -106,7 +106,7 @@ pub struct RawGroup {
 }
 
 /// Authoritative per-interest query state: the latest query event,
-/// refresh attempt count, next deadline, owning timer, and lifecycle
+/// cache-maintenance attempt count, next deadline, owning timer, and lifecycle
 /// status. Rows here survive Questions-pane caps; the pane shows
 /// transient observations, this section shows the schedule truth.
 #[derive(serde::Serialize)]
@@ -114,26 +114,27 @@ pub struct DumpInterest {
     pub name: String,
     pub rtype: u16,
     pub rtype_str: String,
-    /// Owning schedule: `refresh`, `browse`, or `expired`.
+    /// Owning schedule: `maintenance`, `continuous`, or `expired`.
     pub timer: String,
     /// Lifecycle: `transmitted`, `suppressed`, `answered`, or `abandoned`.
     pub status: String,
-    /// Unanswered refresh count (0 when no refresh is pending).
+    /// Unanswered maintenance queries (0 when none is pending).
     pub attempt: u8,
     pub next_due_in_secs: Option<u64>,
-    /// The links a browse DUE asks, when fewer than every usable link
-    /// (#510); empty for a browse on every link, or no browse DUE.
-    pub browse_links: Vec<String>,
+    /// The interfaces a continuous DUE asks, when fewer than every usable
+    /// interface (#510); empty for one on every interface, or no
+    /// continuous DUE.
+    pub interfaces: Vec<String>,
     /// Kind of the latest query event, if any.
     pub last_origin: Option<String>,
     pub last_event_age_secs: Option<u64>,
     /// Per-origin ages: the latest event alone cannot distinguish a
-    /// transmitted refresh later re-asked by a neighbor from the
+    /// transmitted maintenance query later re-asked by a neighbor from the
     /// reverse order once the schedule clears.
     pub last_transmitted_age_secs: Option<u64>,
     pub last_suppressed_age_secs: Option<u64>,
     pub last_observed_age_secs: Option<u64>,
-    /// Querier and ingress link of the latest observed remote question,
+    /// Querier and ingress interface of the latest observed remote question,
     /// if any — the only provenance event with a network source.
     pub last_observed_from: Option<String>,
     pub last_observed_iface: Option<String>,
@@ -260,7 +261,7 @@ pub struct StateDump {
     pub service_types: Vec<String>,
     pub diagnostics: BTreeMap<String, u64>,
     pub enum_groups: Vec<RawGroup>,
-    pub pending: Vec<RawGroup>,
+    pub unresolved: Vec<RawGroup>,
     /// Authoritative per-interest query state (uncapped).
     pub interests: Vec<DumpInterest>,
     /// How long a question row stays listed after its querier last

@@ -22,7 +22,8 @@ pcap capture through the same analysis, offline
 Built with Rust ([ratatui](https://ratatui.rs/), [crossterm](https://github.com/crossterm-rs/crossterm),
 [simple-dns](https://github.com/balliegojr/simple-dns)). Listens
 passively on UDP port 5353 (IPv4 + IPv6 multicast) and also sends the
-standard browse queries (service enumeration, PTR/SRV/TXT/A/AAAA).
+standard DNS-SD queries (Service Type Enumeration, browsing,
+PTR/SRV/TXT/A/AAAA).
 
 ## Contents
 
@@ -99,7 +100,7 @@ Findings:
 `--help` lists every `--no-<kind>` flag; the block above abridges them.
 
 With `--passive`, mex transmits nothing: no startup QU batch, no continuous
-queries, no TTL refreshes — the view shows recently heard traffic
+queries, no cache maintenance — the view shows recently heard traffic
 decaying by TTL instead of actively maintained state.
 
 Every finding kind is reported by default. `--no-<kind>`, named by the
@@ -111,10 +112,10 @@ Diagnostics overlay's Anomalies summary and the dump's anomaly totals
 leave hidden kinds out.
 
 With `-i/--interfaces`, mex joins, queries, and ingests only the named
-links (repeatable and comma-separated: `-i br0,eth0`). Unknown names abort
+interfaces (repeatable and comma-separated: `-i br0,eth0`). Unknown names abort
 at startup with the available list; an explicit selection overrides the
-default loopback/container skip. Without the flag, all usable links are
-browsed as before.
+default loopback/container skip. Without the flag, every usable interface
+is used as before.
 
 ### Replaying a capture
 
@@ -155,8 +156,8 @@ of the capturing host, so that host's own queries read as another
 querier's, and unicast replies are not checked against local subnets
 (RFC 6762 §11) as live ones are. IP fragments are not reassembled: a
 first fragment sent to 5353 counts as malformed. At a speed other than 1
-record ages scale with it while TTLs do not, so expiry and refresh timing
-read as at that speed. `--replay-speed 0` holds the capture's mDNS
+record ages scale with it while TTLs do not, so expiry and cache maintenance
+timing read as at that speed. `--replay-speed 0` holds the capture's mDNS
 datagrams (not the rest of its traffic) in memory until it has read them
 all. A replay that a read error stops early keeps what it replayed, and
 mex exits with an error (after writing the dump, with `--dump-state`).
@@ -177,9 +178,9 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 - **Right top — Answers.** For the selected service: derived rows
   (`srvc`, `subt`, in *italic* as constructed summaries, not wire
   records), then one row per observed raw record
-  (one row per source and ingress link, sorted by type then source) with
-  remaining TTL (heat-colored by requery schedule: yellow once past
-  80% elapsed — a refresh is due — red past ~95% or expired), flush bit,
+  (one row per source and ingress interface, sorted by type then source) with
+  remaining TTL (heat-colored by cache maintenance (RFC 6762 §5.2): yellow
+  once past 80% elapsed — a maintenance query is due — red past ~95% or expired), flush bit,
   source, and rdata. Multi-pair TXT records
   expand into unlabeled child rows. Records announced by this host are
   highlighted; goodbye (TTL 0) records show `bye` (dimmed, dark gray: a clean
@@ -198,6 +199,12 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   Questions from this host are highlighted like local records.
   Queriers asking from an ephemeral port ([RFC 6762 §5.1](https://www.rfc-editor.org/rfc/rfc6762#section-5.1)) are tagged
   `(one-shot)`: stub resolvers, not full continuous queriers.
+  On mex's own (`self`) rows, LAST is the latest send (`transmitted`,
+  `manual`, `suppressed` by a duplicate question, RFC 6762 §7.3) and DUE
+  when mex asks next and which schedule asks: `continuous` for the
+  continuous query (naming the interfaces when it asks fewer than every
+  usable one, `4s continuous wlan0`), `maintenance` for cache
+  maintenance at 80–95% of a record's TTL, or `expired`.
 - **Device names.** A source address is named after the device that
   announces it: `192.168.178.109:5353 (FritzBoxRepeater)`. The name
   comes from a live A/AAAA record carrying that address (the device's
@@ -233,7 +240,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `*` | collapse all host groups / unfold all |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
 | `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
-| `d` | diagnostics overlay (traffic, discovery, queries, links, process) |
+| `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |
 | `q` / `Esc` / `Ctrl+C` | quit (`d` / `Esc` closes the overlay first) |
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |
 | mouse drag on pane borders | resize panes |
@@ -313,7 +320,7 @@ info for inconclusive lookups).
 | `nsec-inverted-bitmap` (info) | an NSEC owned by a service instance whose bitmap lists only the *missing* address types (older python-zeroconf); RFC 6762 §6.1 has the bitmap list the types that exist ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)); mex still honours it as an address denial |
 | `unsupported-question` (info) | multicast question for an out-of-scope type: SOA never exists in mDNS ([RFC 6762 §12](https://www.rfc-editor.org/rfc/rfc6762#section-12)), others are outside mDNS scope ([RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)); asking is compliant, since [RFC 6762 §3](https://www.rfc-editor.org/rfc/rfc6762#section-3) requires `.local` queries on multicast; ANY questions are ownership probes and stay quiet; ephemeral-port queriers are tagged one-shot |
 | `query-rate-limit` (warning) | a querier on port 5353 asked the same question on one link again less than a second later, within the retained packets; the message gives the count and the shortest gap ([RFC 6762 §5.2](https://www.rfc-editor.org/rfc/rfc6762#section-5.2), MUST: at least 1 s, then doubling; only the 1 s floor is checked); probes and one-shot queriers stay quiet. A question for a name no service here names yet (a storm for some other device's host) goes on `(unattributed)` until a service claims it |
-| `multicast-rate-limit` (warning) | a responder multicast the same record on one link again less than a second later, within the retained packets ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT); each repeat renews the cached row, so its TTL never counts down and its refresh never fires. Sits on the record's Answers row in every service it is filed under; the message gives the count, the shortest gap and, when one was seen just before, the question and querier the repeats most likely answered (a querier known as a device is named as that device with every address it asked from, so one host asking over IPv4 and IPv6 reads the same; an unknown one by the copy's own address family first). mex's own queries count too: when mex asked last, the trigger reads `mex (this host) asking <name> <TYPE>`, and the message says how many of the copies came within a second after one of mex's own queries on that link (`13 of 15 after mex's own queries`), so a responder that repeats only because mex asked is told apart from one that repeats on its own. Copies answering one query round (queries no more than 120 ms after the round's first, the reply delay §6 allows, and copies within a second of the round's first) count as one burst: a responder whose repeats are only such bursts (it sends each answer several times per query, e.g. a mesh repeater sending once per radio) gets one finding on its host header (or `(unattributed)`) saying how many copies per query and within how long, instead of one per record row. A row keeps its finding when the record is also multicast again within a second for another query or unsolicited, measured from the first copy of the burst before it and shorter than 1 s minus that 120 ms when both answer queries (a full second for unsolicited copies and after a probe answer), then naming the shortest such gap and `up to N copies per query`. Both tolerances are deliberate: a responder may delay each reply by 20–120 ms, so answers to queries a second apart can land closer than a second, and strictly §6 counts from a burst's last copy, whose duplicates the responder finding already reports. "The same record" folds the case of names, name-valued rdata included, and compares out-of-scope records by a digest of their content. Unicast replies and goodbyes stay quiet; an answer to a probe may come early, but the next copy must still wait a second after it |
+| `multicast-rate-limit` (warning) | a responder multicast the same record on one link again less than a second later, within the retained packets ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT); each repeat renews the cached row, so its TTL never counts down and its cache maintenance never fires. Sits on the record's Answers row in every service it is filed under; the message gives the count, the shortest gap and, when one was seen just before, the question and querier the repeats most likely answered (a querier known as a device is named as that device with every address it asked from, so one host asking over IPv4 and IPv6 reads the same; an unknown one by the copy's own address family first). mex's own queries count too: when mex asked last, the trigger reads `mex (this host) asking <name> <TYPE>`, and the message says how many of the copies came within a second after one of mex's own queries on that link (`13 of 15 after mex's own queries`), so a responder that repeats only because mex asked is told apart from one that repeats on its own. Copies answering one query round (queries no more than 120 ms after the round's first, the reply delay §6 allows, and copies within a second of the round's first) count as one burst: a responder whose repeats are only such bursts (it sends each answer several times per query, e.g. a mesh repeater sending once per radio) gets one finding on its host header (or `(unattributed)`) saying how many copies per query and within how long, instead of one per record row. A row keeps its finding when the record is also multicast again within a second for another query or unsolicited, measured from the first copy of the burst before it and shorter than 1 s minus that 120 ms when both answer queries (a full second for unsolicited copies and after a probe answer), then naming the shortest such gap and `up to N copies per query`. Both tolerances are deliberate: a responder may delay each reply by 20–120 ms, so answers to queries a second apart can land closer than a second, and strictly §6 counts from a burst's last copy, whose duplicates the responder finding already reports. "The same record" folds the case of names, name-valued rdata included, and compares out-of-scope records by a digest of their content. Unicast replies and goodbyes stay quiet; an answer to a probe may come early, but the next copy must still wait a second after it |
 | `query-aa-bit` (warning) | a querier set the Authoritative Answer bit in a query, within the retained packets; the message gives how many of that question's queries carried it ([RFC 6762 §18.4](https://www.rfc-editor.org/rfc/rfc6762#section-18.4), MUST be zero in queries; receivers ignore it). Probes and one-shot queriers are held to it too; responses never raise it |
 | `misplaced-known-answer` (warning) | a querier put known answers (records answering its question) in its query's Additional section, within the retained packets; known answers belong in the Answer section, so responders don't suppress on them and answer anyway ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1)). The message names the record and counts the queries; EDNS0 OPT and probes never raise it |
 | `known-answer-ignored` (warning) | a responder multicast a record although every query asking it on that link in the second before already listed it as a known answer with at least half its TTL ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1), MUST NOT). Our own queries' known answers count as well as other queriers'; a query that didn't list it excuses the copy. Like the burst finding, one per responder, on its host header (or `(unattributed)`), with how many answers and records; probe answers, unicast replies and goodbyes stay quiet |
@@ -411,4 +418,4 @@ announcement, another client's subtype query or response, or a service
 enumeration that lists it (non-standard, flagged as `enum-subtype`).
 
 Start mex before the publisher, or trigger subtype traffic. Once seen,
-the subtype is refreshed like any other record.
+the subtype gets cache maintenance like any other record.

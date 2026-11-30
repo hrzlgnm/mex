@@ -280,14 +280,14 @@ terms where they exist, mex's own marked there.
   A/AAAA additionals); the 80%-TTL cache maintenance takes over.
 * `Scheduler::continuous_ifaces` decides the interfaces a continuous
   query's next tick asks, for both the poll and the interest view
-  (#509): DUE shows the continuous query (still labelled `browse` in
-  the pane) only when that tick, or one of the question's interface
-  startups, sends on some interface (never in passive mode or while
+  (#509): DUE shows the continuous query (`continuous`) only when that
+  tick, or one of the question's interface startups, sends on some
+  interface (never in passive mode or while
   transmission is on hold), and comes before any pending cache
-  maintenance; otherwise the cache maintenance (pending or projected),
-  or none. One on fewer than every usable interface names them
-  (`… browse wlan0`, #510), in the Questions pane and the dump's
-  `browse_links`.
+  maintenance; otherwise the cache maintenance (`maintenance`, pending
+  or projected), or none. One on fewer than every usable interface
+  names them (`… continuous wlan0`, #510), in the Questions pane and
+  the dump's `interfaces`.
 * Unique records' continuous queries ask only on their candidate
   interfaces, where their interest was seen (#511,
   `App::candidate_ifaces`): an instance's SRV/TXT on the interfaces its

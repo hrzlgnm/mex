@@ -209,7 +209,7 @@ fn the_state_dump_carries_a_partial_continuous_query_s_ifaces() {
             .iter()
             .find(|i| i.name.eq_ignore_ascii_case(name) && i.rtype == rtype)
             .unwrap_or_else(|| panic!("{name} not dumped"))
-            .browse_links
+            .interfaces
             .clone()
     };
     assert_eq!(ifaces(INSTANCE, rtype::SRV), vec!["wlan0".to_string()]);
@@ -233,8 +233,8 @@ fn the_due_cell_names_a_partial_continuous_query_s_ifaces() {
             .unwrap_or_else(|| panic!("no {rtype} row:\n{text}"))
             .to_string()
     };
-    assert!(row("SRV").contains(" browse wlan0 "), "{}", row("SRV"));
-    assert!(row("PTR").contains(" browse  "), "{}", row("PTR"));
+    assert!(row("SRV").contains(" continuous wlan0 "), "{}", row("SRV"));
+    assert!(row("PTR").contains(" continuous  "), "{}", row("PTR"));
 }
 
 #[test]
@@ -263,5 +263,34 @@ fn the_due_cell_shows_long_iface_names_in_full() {
         .map(|l| l.trim_matches('│'))
         .find(|l| l.starts_with("SRV "))
         .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
-    assert!(row.contains(" browse wlp13s0 "), "{row}");
+    assert!(row.contains(" continuous wlp13s0 "), "{row}");
+}
+
+// --- #520: DUE speaks RFC 6762 §5.2's words ---
+
+#[test]
+fn due_cells_read_continuous_and_maintenance_never_browse_or_refresh() {
+    let (mut app, _rx) = srv_on_eth0(&["eth0"], 120);
+    every_stream_due(&mut app);
+    app.send_queries();
+    // Age the SRV into its maintenance window: cache maintenance owns its DUE.
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
+    app.maintain_expiring();
+    app.flush_outbox();
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    let buf = render_to_buffer(&app, 160, 40);
+    let text = rect_text(&buf, app.layout.questions_rect.get());
+    let row = |rtype: &str| {
+        text.lines()
+            .map(|l| l.trim_matches('│'))
+            .find(|l| l.starts_with(&format!("{rtype} ")))
+            .unwrap_or_else(|| panic!("no {rtype} row:\n{text}"))
+            .to_string()
+    };
+    assert!(row("PTR").contains(" continuous "), "{}", row("PTR"));
+    assert!(row("SRV").contains(" maintenance "), "{}", row("SRV"));
+    for old in [" browse", " refresh"] {
+        assert!(!text.contains(old), "{old:?} in the pane:\n{text}");
+    }
 }

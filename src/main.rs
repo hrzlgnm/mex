@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(dump["capture"]["complete"], true);
         assert_eq!(dump["passive"], true);
         assert_eq!(dump["enum_groups"].as_array().map(Vec::len), Some(1));
-        assert!(dump["pending"]
+        assert!(dump["unresolved"]
             .as_array()
             .unwrap()
             .iter()

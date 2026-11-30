@@ -836,7 +836,7 @@ impl App {
         }
         // Like the schedules' hold: nothing queued, nothing counted.
         if !self.query_tx.transmit().any() {
-            return Err("queries on hold (no link can transmit)".to_string());
+            return Err("queries on hold (no interface can transmit)".to_string());
         }
         let Some(DetailEntry::Question {
             name,
@@ -1354,7 +1354,7 @@ impl App {
                     // at the steady state, as the flush-bit path would, and let
                     // 80%-TTL cache maintenance take over. The interest is still
                     // demand: file its self row now so the Questions pane
-                    // shows it pending (LAST "—", DUE `refresh`) instead
+                    // shows it pending (LAST "—", DUE `maintenance`) instead
                     // of hiding it until the first cache maintenance fires.
                     let (unknown_iface, mut answered) = self.fresh_unique_ifaces(&key);
                     // An answer on an unknown interface marks every interface usable
