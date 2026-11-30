@@ -155,8 +155,8 @@ A replay is as faithful as a capture can be, not more: it has no notion
 of the capturing host, so that host's own queries read as another
 querier's, and unicast replies are not checked against local subnets
 (RFC 6762 §11) as live ones are. IP fragments are not reassembled: a
-first fragment sent to 5353 counts as malformed. At a speed other than 1
-record ages scale with it while TTLs do not, so expiry and cache maintenance
+first fragment sent to 5353 counts as malformed. At a speed other than 0 or
+1, record ages scale with it while TTLs do not, so expiry and cache maintenance
 timing read as at that speed. `--replay-speed 0` holds the capture's mDNS
 datagrams (not the rest of its traffic) in memory until it has read them
 all. A replay that a read error stops early keeps what it replayed, and
@@ -180,7 +180,8 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   records), then one row per observed raw record
   (one row per source and ingress interface, sorted by type then source) with
   remaining TTL (heat-colored by cache maintenance (RFC 6762 §5.2): yellow
-  once past 80% elapsed — a maintenance query is due — red past ~95% or expired), flush bit,
+  once past 80% elapsed (the cache maintenance window), red past ~95% or
+  expired), flush bit,
   source, and rdata. Multi-pair TXT records
   expand into unlabeled child rows. Records announced by this host are
   highlighted; goodbye (TTL 0) records show `bye` (dimmed, dark gray: a clean
@@ -199,7 +200,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   Questions from this host are highlighted like local records.
   Queriers asking from an ephemeral port ([RFC 6762 §5.1](https://www.rfc-editor.org/rfc/rfc6762#section-5.1)) are tagged
   `(one-shot)`: stub resolvers, not full continuous queriers.
-  On mex's own (`self`) rows, LAST is the latest send (`transmitted`,
+  On mex's own (`self`) rows, LAST is mex's latest query event (`transmitted`,
   `manual`, `suppressed` by a duplicate question, RFC 6762 §7.3) and DUE
   when mex asks next and which schedule asks: `continuous` for the
   continuous query (naming the interfaces when it asks fewer than every

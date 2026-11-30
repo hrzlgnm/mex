@@ -95,7 +95,7 @@ pub struct DumpDenial {
     pub ttl_remaining_secs: u64,
 }
 
-/// Unresolved group: enumeration row or unresolved instance.
+/// A group outside any service: an enumeration row or an unresolved instance.
 #[derive(serde::Serialize)]
 pub struct RawGroup {
     pub name: String,
