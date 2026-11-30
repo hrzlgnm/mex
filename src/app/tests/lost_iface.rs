@@ -145,3 +145,77 @@ fn a_lost_interface_s_records_get_no_cache_maintenance() {
     let key = Scheduler::provenance_key(INSTANCE, rtype::SRV);
     assert_eq!(app.next_maintenance_due(&key), None);
 }
+
+/// The questions of every batch sent so far on `rx`: (name, type, QU,
+/// interfaces).
+fn sent(rx: &mpsc::Receiver<browse::QueryBatch>) -> Vec<(String, u16, bool, Vec<String>)> {
+    rx.try_iter()
+        .flatten()
+        .map(|q| {
+            (
+                q.name.trim_end_matches('.').to_ascii_lowercase(),
+                u16::from(q.record_type),
+                q.qu,
+                q.ifaces,
+            )
+        })
+        .collect()
+}
+
+/// Make every interface startup due now.
+fn startups_due(app: &mut App) {
+    for s in app.scheduler.interface_startups_mut().values_mut() {
+        s.next_due = Instant::now() - Duration::from_millis(1);
+    }
+}
+
+#[test]
+fn a_returning_interface_starts_enumeration_and_browsing_over_with_qu() {
+    let mut app = heard_on(&[("eth0", 2)]);
+    app.send_queries();
+    lose_wlan0(&mut app);
+    app.send_queries();
+    // The schedules have backed off meanwhile, as on a network running a
+    // while, so wlan0's startups don't join them after one send.
+    for q in app.scheduler.continuous_mut().values_mut() {
+        q.interval = Duration::from_secs(64);
+        q.next_due = Instant::now() + Duration::from_secs(64);
+    }
+    let before: Vec<((String, u16), Instant)> = app
+        .scheduler
+        .continuous()
+        .iter()
+        .map(|(k, q)| (k.clone(), q.next_due))
+        .collect();
+    // wlan0 comes back.
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
+    let rx = capture(&mut app);
+    app.send_queries();
+    startups_due(&mut app);
+    app.send_queries();
+    let first = sent(&rx);
+    for (name, rtype) in [
+        (ENUM_SERVICE.to_string(), rtype::PTR),
+        ("_http._tcp.local".to_string(), rtype::PTR),
+    ] {
+        assert!(
+            first.contains(&(name.clone(), rtype, true, vec!["wlan0".to_string()])),
+            "{name} not asked QU on wlan0 alone: {first:?}"
+        );
+    }
+    // Later sends there ask QM.
+    startups_due(&mut app);
+    app.send_queries();
+    let later = sent(&rx);
+    assert!(
+        later
+            .iter()
+            .any(|(n, _, qu, ifaces)| n == "_http._tcp.local" && !qu && ifaces == &["wlan0"]),
+        "{later:?}"
+    );
+    // eth0's schedules are left alone.
+    for (key, due) in before {
+        let now_due = app.scheduler.continuous().get(&key).map(|q| q.next_due);
+        assert_eq!(now_due, Some(due), "{key:?}'s continuous query moved");
+    }
+}

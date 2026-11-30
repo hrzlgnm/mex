@@ -122,13 +122,20 @@ impl Scheduler {
     }
 
     /// Start `key`'s interface startup on `iface` (#441): the startup schedule
-    /// there alone, first due at `at`.
-    fn start_interface_startup(&mut self, key: (String, u16), iface: String, at: Instant) {
+    /// there alone, first due at `at`, its first send QU when `qu` (#533).
+    fn start_interface_startup(
+        &mut self,
+        key: (String, u16),
+        iface: String,
+        at: Instant,
+        qu: bool,
+    ) {
         self.interface_startups.insert(
             (key, iface),
             InterfaceStartup {
                 next_due: at,
                 interval: Duration::from_secs(1),
+                qu,
             },
         );
     }
@@ -1690,9 +1697,13 @@ impl App {
                     .map(|l| (key.clone(), l.clone()))
             })
             .collect();
+        // The interface became usable: discovery there starts over as at
+        // startup, enumeration and browsing asking QU first (RFC 6762
+        // §5.4, #533), like the startup batch; SRV/TXT/addresses QM.
         for (key, iface) in starts {
+            let qu = key.1 == rtype::PTR;
             self.scheduler
-                .start_interface_startup(key, iface, now + delay);
+                .start_interface_startup(key, iface, now + delay, qu);
         }
     }
 
@@ -1734,7 +1745,7 @@ impl App {
                 log::debug!("mex: {} seen on {iface}; asking there", key.0);
                 let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
                 self.scheduler
-                    .start_interface_startup(key.clone(), iface, now + delay);
+                    .start_interface_startup(key.clone(), iface, now + delay, false);
             }
         }
     }
@@ -1817,7 +1828,7 @@ impl App {
     /// then doubling; once its interval has caught up with the question's
     /// query, the interface joins that query.
     fn poll_interface_startups(&mut self, now: Instant) {
-        type Due = ((String, u16), String, String, Duration, Duration);
+        type Due = ((String, u16), String, String, Duration, Duration, bool);
         let due: Vec<Due> = self
             .scheduler
             .interface_startups
@@ -1831,15 +1842,23 @@ impl App {
                     entry.qname.clone(),
                     stream.interval,
                     entry.interval,
+                    stream.qu,
                 ))
             })
             .collect();
-        for (key, iface, qname, step, joins_at) in due {
+        for (key, iface, qname, step, joins_at, qu) in due {
             let Some(rt) = browse::record_type_from_u16(key.1) else {
                 continue;
             };
             let ka = self.scheduled_known_answers(&key.0, rt);
-            match self.duplicate_scope(&key, &ka, std::slice::from_ref(&iface)) {
+            // A QU send elicits unicast replies: no duplicate stands in
+            // for it (RFC 6762 §7.3), as for the startup batch.
+            let scope = if qu {
+                Some(vec![iface.clone()])
+            } else {
+                self.duplicate_scope(&key, &ka, std::slice::from_ref(&iface))
+            };
+            match scope {
                 None => {
                     self.diagnostics.suppressed_continuous += 1;
                     self.diagnostics.suppressed_times.push_back(now);
@@ -1858,12 +1877,12 @@ impl App {
                         name: qname.clone(),
                         record_type: rt,
                         known_answers: ka,
-                        qu: false,
+                        qu,
                         ifaces,
                     });
                 }
             }
-            self.route_own_question(&qname, key.1, false);
+            self.route_own_question(&qname, key.1, qu);
             // Send using the current interval, then double (RFC 6762 §5.2);
             // caught up with the question's query, the interface joins it.
             let next = (step * 2).min(MAX_CONTINUOUS_INTERVAL);
@@ -1875,6 +1894,7 @@ impl App {
                     InterfaceStartup {
                         next_due: now + step,
                         interval: next,
+                        qu: false,
                     },
                 );
             }

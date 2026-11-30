@@ -455,6 +455,11 @@ struct ContinuousQuery {
 pub(super) struct InterfaceStartup {
     pub(super) next_due: Instant,
     pub(super) interval: Duration,
+    /// Its next send asks QU (RFC 6762 §5.4, interface activation): the
+    /// first send of an enumeration or browse startup begun because the
+    /// interface became usable (#533), as mex's startup batch does. Later
+    /// sends, and SRV/TXT/address startups, ask QM.
+    pub(super) qu: bool,
 }
 
 /// Small xorshift-style helper so query jitter does not need a new
