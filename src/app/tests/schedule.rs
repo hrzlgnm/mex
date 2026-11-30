@@ -1406,8 +1406,10 @@ fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance_live() {
 }
 
 #[test]
-fn an_enumeration_goodbye_drops_the_known_answer_but_keeps_the_type() {
+fn an_enumeration_goodbye_drops_the_known_answer_then_the_type_at_eviction() {
     // #535: the known answer is the cache's record, so its goodbye ends it.
+    // The type stays learned until the next eviction pass, which prunes it
+    // since nothing (no live enumeration record, no service) vouches for it.
     let mut app = App::new().unwrap();
     let mut rec = raw_record(
         "_services._dns-sd._udp.local.",
@@ -1425,4 +1427,9 @@ fn an_enumeration_goodbye_drops_the_known_answer_but_keeps_the_type() {
         "a goodbye is no known answer"
     );
     assert!(app.scheduler.known_types().contains("_ipp._tcp.local"));
+    app.evict_expired();
+    assert!(
+        !app.scheduler.known_types().contains("_ipp._tcp.local"),
+        "nothing vouches for the type any more"
+    );
 }
