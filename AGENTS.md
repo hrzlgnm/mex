@@ -248,7 +248,8 @@ terms where they exist, mex's own marked there.
   on the same tick.
 * Packing (#430): every question due in one tick (continuous query and
   cache maintenance, §7.3-suppressed ones left out, a question due twice
-  in once with the union of its known answers) goes into `App::outbox`
+  in once with the union of its known answers, unless one copy asks QU
+  and the other QM for other interfaces, #533) goes into `App::outbox`
   and leaves as one `QueryBatch` at the end of `send_queries`. The
   listener encodes it per egress interface into as few packets as fit
   9000 bytes (§17), splitting at question boundaries; only a question

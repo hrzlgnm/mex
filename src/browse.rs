@@ -219,14 +219,21 @@ impl RawRecord {
         self.is_live_at(Instant::now())
     }
 
-    /// `is_live` as of `now`.
+    /// `is_live` as of `now`. The flush is checked as such: TTL + 1
+    /// saturates for a TTL of `u32::MAX`.
     pub fn is_live_at(&self, now: Instant) -> bool {
-        self.ttl > 0 && self.ttl_elapsed_secs_at(now) <= self.ttl
+        self.ttl > 0
+            && self.topology_flushed_at.is_none_or(|at| at > now)
+            && self.ttl_elapsed_secs_at(now) <= self.ttl
     }
 
     /// Seconds of TTL left; 0 once expired or flushed.
     pub fn remaining_ttl(&self) -> u32 {
-        self.ttl.saturating_sub(self.ttl_elapsed_secs())
+        let now = Instant::now();
+        if self.topology_flushed_at.is_some_and(|at| at <= now) {
+            return 0;
+        }
+        self.ttl.saturating_sub(self.ttl_elapsed_secs_at(now))
     }
 
     /// When the row expires, or expired: its TTL's end, or earlier when it

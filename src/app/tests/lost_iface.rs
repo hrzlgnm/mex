@@ -450,3 +450,67 @@ fn a_record_never_flushed_carries_no_topology_flush_in_the_dump() {
         assert!(answer.get("topology_flushed_secs").is_none(), "{answer}");
     }
 }
+
+/// wlan0 back after a loss, eth0's schedules backed off; returns the app
+/// with its sent batches captured from the return on.
+fn returned_wlan0() -> (App, mpsc::Receiver<browse::QueryBatch>) {
+    let mut app = heard_on(&[("eth0", 2)]);
+    app.send_queries();
+    lose_wlan0(&mut app);
+    app.send_queries();
+    for q in app.scheduler.continuous_mut().values_mut() {
+        q.interval = Duration::from_secs(64);
+        q.next_due = Instant::now() + Duration::from_secs(64);
+    }
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
+    let rx = capture(&mut app);
+    app.send_queries();
+    (app, rx)
+}
+
+#[test]
+fn the_returning_interface_s_qu_sends_count_as_qu() {
+    let (mut app, _rx) = returned_wlan0();
+    let before = app.diagnostics.qu_sent;
+    startups_due(&mut app);
+    app.send_queries();
+    assert_eq!(
+        app.diagnostics.qu_sent,
+        before + 2,
+        "enumeration and the _http browse, QU on wlan0"
+    );
+}
+
+#[test]
+fn a_qu_startup_due_with_another_interface_s_qm_query_stays_apart() {
+    let (mut app, rx) = returned_wlan0();
+    // wlan0's QU browse and eth0's QM browse fall due on the same tick.
+    startups_due(&mut app);
+    for q in app.scheduler.continuous_mut().values_mut() {
+        q.next_due = Instant::now() - Duration::from_millis(1);
+    }
+    app.send_queries();
+    let http: Vec<(bool, Vec<String>)> = sent(&rx)
+        .into_iter()
+        .filter(|(n, t, _, _)| n == "_http._tcp.local" && *t == rtype::PTR)
+        .map(|(_, _, qu, ifaces)| (qu, ifaces))
+        .collect();
+    assert!(
+        http.contains(&(true, vec!["wlan0".to_string()])),
+        "wlan0 asks QU alone: {http:?}"
+    );
+    assert!(
+        http.iter().all(|(qu, ifaces)| !qu || ifaces == &["wlan0"]),
+        "QU never reaches eth0: {http:?}"
+    );
+}
+
+#[test]
+fn a_flushed_record_with_the_largest_ttl_still_expires() {
+    let mut rec = raw_record("test.local.", rtype::A, "A", "192.168.1.20", u32::MAX);
+    assert!(rec.is_live());
+    rec.topology_flushed_at = Some(Instant::now());
+    assert!(!rec.is_live(), "TTL + 1 must not saturate it back to live");
+    assert_eq!(rec.remaining_ttl(), 0);
+    assert_eq!(record_liveness(&rec), RecordLiveness::Expired);
+}

@@ -940,8 +940,12 @@ impl App {
     /// (RFC 6762 §16), the known answers are the union and the QU bit
     /// sticks.
     pub(super) fn queue_question(&mut self, req: browse::QueryRequest) {
+        // A QU and a QM request for different interfaces stay apart:
+        // merged, the QU bit would reach interfaces whose schedule asks QM
+        // (#533). For the same interfaces the QU bit just sticks.
         let same = |q: &browse::QueryRequest| {
-            q.record_type == req.record_type
+            (q.qu == req.qu || q.ifaces == req.ifaces)
+                && q.record_type == req.record_type
                 && q.name
                     .trim_end_matches('.')
                     .eq_ignore_ascii_case(req.name.trim_end_matches('.'))
@@ -1891,6 +1895,9 @@ impl App {
                 }
                 Some(ifaces) => {
                     self.diagnostics.q_sent_continuous += 1;
+                    if qu {
+                        self.diagnostics.qu_sent += 1;
+                    }
                     self.diagnostics.ka_sent += ka.len() as u64;
                     self.queue_question(browse::QueryRequest {
                         name: qname.clone(),
