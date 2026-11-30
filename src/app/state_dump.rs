@@ -264,7 +264,7 @@ impl App {
         diagnostics.insert("service_types".to_string(), service_types.len() as u64);
         diagnostics.insert(
             "enum_known".to_string(),
-            self.scheduler.enum_known().len() as u64,
+            self.live_enum_types().len() as u64,
         );
         diagnostics.insert(
             "continuous_interests".to_string(),
