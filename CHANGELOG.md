@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.0.0](https://github.com/hrzlgnm/mex/compare/v1.1.0...v2.0.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* show the RFC 6762 terms in the Questions pane, diagnostics and state dump ([#525](https://github.com/hrzlgnm/mex/issues/525))
+
+### Features
+
+* build the enumeration's known answers from the cache, per interface ([#536](https://github.com/hrzlgnm/mex/issues/536)) ([608d297](https://github.com/hrzlgnm/mex/commit/608d297336f6d8514d56d60c7092745fa63ec31c))
+* expire a lost interface's records, and restart discovery on its return ([#534](https://github.com/hrzlgnm/mex/issues/534)) ([335ee05](https://github.com/hrzlgnm/mex/commit/335ee053987d43b260ce51bb011a648cb33ec8c2))
+* keep gone services, unresolved instances and hosts for the session ([#532](https://github.com/hrzlgnm/mex/issues/532)) ([02fc85e](https://github.com/hrzlgnm/mex/commit/02fc85e9d93c51c0130b00f0ca81dc9332aa9e32))
+* show the RFC 6762 terms in the Questions pane, diagnostics and state dump ([#525](https://github.com/hrzlgnm/mex/issues/525)) ([62d7c51](https://github.com/hrzlgnm/mex/commit/62d7c51abfd71e5b606860fed96bb701a8f796d7))
+
+
+### Bug Fixes
+
+* keep an unresolved instance while its PTR is live ([#530](https://github.com/hrzlgnm/mex/issues/530)) ([d078385](https://github.com/hrzlgnm/mex/commit/d0783858ba8f7365986fd2ca1bc0a7e2acb65474))
+
+
+### Documentation
+
+* use the RFC 6762/6763 terms in the glossary ([#523](https://github.com/hrzlgnm/mex/issues/523)) ([77a7b0a](https://github.com/hrzlgnm/mex/commit/77a7b0a9b2a30708833c6e49bedb8fc1271e4c6a))
+
+
+### Code Refactoring
+
+* use the RFC 6762/6763 terms in code, comments and AGENTS.md ([#524](https://github.com/hrzlgnm/mex/issues/524)) ([fbd92d3](https://github.com/hrzlgnm/mex/commit/fbd92d3157e0f55858e6802db05d356cdf1e10d6))
+
+
+### Tests
+
+* keep the manual-query postpone test clear of the maintenance jitter ([#528](https://github.com/hrzlgnm/mex/issues/528)) ([0ff9ea1](https://github.com/hrzlgnm/mex/commit/0ff9ea18cf1ab4ea913aecdcb7033381d0d6acbd))
+
 ## [1.1.0](https://github.com/hrzlgnm/mex/compare/v1.0.0...v1.1.0) (2026-11-30)
 
 
