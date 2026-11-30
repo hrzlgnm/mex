@@ -651,10 +651,12 @@ impl App {
                 rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA => {}
                 _ => return,
             }
-            let elapsed = rec.ttl_elapsed_secs();
-            if elapsed > rec.ttl {
+            // `is_live` checks a topology-change flush as such: the
+            // elapsed time saturates for a TTL of u32::MAX.
+            if !rec.is_live() {
                 return;
             }
+            let elapsed = rec.ttl_elapsed_secs();
             let row = maintenance_row(rec);
             live_rows.insert(row.clone());
             if !in_maintenance_window(elapsed, rec.ttl) {

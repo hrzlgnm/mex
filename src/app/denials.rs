@@ -180,9 +180,19 @@ impl AddressDenials {
         self.denials.len() != before
     }
 
-    /// Record (or refresh) one denial.
+    /// Record (or refresh) one denial. Copies heard on different
+    /// interfaces are kept apart, so a topology-change flush of one
+    /// interface (#533) leaves the copy another one still hears.
     fn apply(&mut self, denial: AddressDenial, update: &mut DenialUpdate) {
-        update.changed |= self.lift(&denial);
+        let before = self.denials.len();
+        self.denials.retain(|d| {
+            !(d.service == denial.service
+                && d.rtype == denial.rtype
+                && d.host == denial.host
+                && d.iface == denial.iface
+                && d.ifindex == denial.ifindex)
+        });
+        update.changed |= self.denials.len() != before;
         // An NSEC already past its TTL denies nothing: never take live
         // rows away for it.
         if !denial.is_live() {
@@ -199,13 +209,37 @@ impl AddressDenials {
         update.changed = true;
     }
 
-    /// Live denials of `service` as (address type, host or every host).
+    /// Live denials of `service` as (address type, host or every host),
+    /// each once however many interfaces heard it.
     pub(super) fn denied_types(&self, service: &str) -> Vec<(u16, Option<String>)> {
-        self.denials
+        let mut out: Vec<(u16, Option<String>)> = Vec::new();
+        for d in self.live_of(service) {
+            if !out.iter().any(|(t, h)| *t == d.rtype && *h == d.host) {
+                out.push((d.rtype, d.host.clone()));
+            }
+        }
+        out
+    }
+
+    /// Live denials of `service`, one per (type, host, form): the copy
+    /// with the most TTL left when several interfaces heard it.
+    fn live_of(&self, service: &str) -> Vec<&AddressDenial> {
+        let mut out: Vec<&AddressDenial> = Vec::new();
+        for d in self
+            .denials
             .iter()
             .filter(|d| d.service == service && d.is_live())
-            .map(|d| (d.rtype, d.host.clone()))
-            .collect()
+        {
+            let left = |d: &AddressDenial| d.received_at + Duration::from_secs(u64::from(d.ttl));
+            match out.iter_mut().find(|o| {
+                o.rtype == d.rtype && o.host == d.host && o.form.as_str() == d.form.as_str()
+            }) {
+                Some(o) if left(d) > left(o) => *o = d,
+                Some(_) => {}
+                None => out.push(d),
+            }
+        }
+        out
     }
 
     /// Whether a live denial keeps `rtype` addresses of `host` (lowercased)
@@ -224,9 +258,8 @@ impl AddressDenials {
 
     /// Live address denials of one service, for the dump (#245).
     pub(super) fn dump(&self, service: &str) -> Vec<dump::DumpDenial> {
-        self.denials
-            .iter()
-            .filter(|d| d.service == service && d.is_live())
+        self.live_of(service)
+            .into_iter()
             .map(|d| dump::DumpDenial {
                 rtype_str: browse::rtype_label(d.rtype),
                 form: d.form.as_str().to_string(),

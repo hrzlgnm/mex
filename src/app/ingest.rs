@@ -698,7 +698,7 @@ impl App {
             }
             let elapsed = r.ttl_elapsed_secs();
             r.name.trim_end_matches('.') == key.0.as_str()
-                && elapsed <= r.ttl
+                && r.is_live()
                 && in_maintenance_window(elapsed, r.ttl)
         });
         if !still_expiring {
@@ -762,7 +762,7 @@ impl App {
                 }
                 let elapsed = r.ttl_elapsed_secs();
                 r.name.trim_end_matches('.') == key.0.as_str()
-                    && elapsed <= r.ttl
+                    && r.is_live()
                     && in_maintenance_window(elapsed, r.ttl)
             });
             if !still_expiring {
@@ -956,6 +956,5 @@ fn row_in_maintenance_window(r: &browse::RawRecord, key: &(String, u16)) -> bool
     if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1 {
         return false;
     }
-    let elapsed = r.ttl_elapsed_secs();
-    elapsed <= r.ttl && in_maintenance_window(elapsed, r.ttl)
+    r.is_live() && in_maintenance_window(r.ttl_elapsed_secs(), r.ttl)
 }

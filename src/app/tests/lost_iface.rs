@@ -514,3 +514,49 @@ fn a_flushed_record_with_the_largest_ttl_still_expires() {
     assert_eq!(rec.remaining_ttl(), 0);
     assert_eq!(record_liveness(&rec), RecordLiveness::Expired);
 }
+
+#[test]
+fn a_denial_also_heard_on_another_interface_survives_the_loss() {
+    let mut app = heard_on(&[("eth0", 2), ("wlan0", 3)]);
+    let nsec = || {
+        raw_record(
+            INSTANCE,
+            rtype::NSEC,
+            "NSEC",
+            "Test._http._tcp.local. AAAA",
+            4500,
+        )
+    };
+    ingest(&mut app, &on_iface(nsec(), "eth0", 2));
+    ingest(&mut app, &on_iface(nsec(), "wlan0", 3));
+    let key = service_key("Test", "_http._tcp.local");
+    assert_eq!(
+        app.address_denials.denied_types(&key).len(),
+        1,
+        "listed once"
+    );
+    lose_wlan0(&mut app);
+    assert!(
+        !app.address_denials.denied_types(&key).is_empty(),
+        "eth0's copy still denies AAAA"
+    );
+}
+
+#[test]
+fn a_flushed_srv_with_the_largest_ttl_gets_no_cache_maintenance() {
+    let mut app = heard_on(&[("eth0", 2)]);
+    // A second copy of its SRV, TTL u32::MAX, heard on wlan0 only.
+    let mut srv = srv_record(u32::MAX);
+    srv.source = "192.168.1.3:5353".parse().unwrap();
+    ingest(&mut app, &on_iface(srv, "wlan0", 3));
+    lose_wlan0(&mut app);
+    assert!(app.services()[0].is_active, "eth0 still hears it");
+    app.maintain_expiring();
+    assert!(
+        !app.scheduler
+            .maintenance()
+            .contains_key(&(INSTANCE.to_string(), rtype::SRV)),
+        "{:?}",
+        app.scheduler.maintenance()
+    );
+}
