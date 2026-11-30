@@ -379,8 +379,9 @@ fn the_hosts_pane_marks_a_gone_host_and_lists_it_after_the_live_ones() {
     };
     let (zeta, test) = (at("zeta"), at("test (1)"));
     assert!(zeta < test, "the live host first:\n{}", lines.join("\n"));
-    assert!(lines[test].contains("gone"), "{}", lines[test]);
-    assert!(!lines[zeta].contains("gone"), "{}", lines[zeta]);
+    // Marked up front, as gone service rows are: `▾ ○ test (1)`.
+    assert!(lines[test].contains("○ test (1)"), "{}", lines[test]);
+    assert!(!lines[zeta].contains('○'), "{}", lines[zeta]);
     // The gone service keeps its inactive marker.
     assert!(lines[at("Test [")].contains('○'), "{}", lines[at("Test [")]);
 }
@@ -714,4 +715,17 @@ fn a_selected_item_that_vanished_leaves_the_cursor_where_it_is() {
     let before = app.view_state.selected_display;
     app.follow_selection(Some(DisplayItem::Instance { index: 99 }));
     assert_eq!(app.view_state.selected_display, before);
+}
+
+#[test]
+fn a_narrow_hosts_pane_still_shows_a_gone_host_s_marker() {
+    let app = gone_service();
+    // So narrow the header's end is clipped: the marker leads, so it stays.
+    let buf = render_to_buffer(&app, 40, 20);
+    let text = rect_text(&buf, app.layout.left_rect.get());
+    let header = text
+        .lines()
+        .find(|l| l.contains("▾") && !l.contains("(enum"))
+        .unwrap_or_else(|| panic!("no header in:\n{text}"));
+    assert!(header.contains("▾ ○"), "{header}");
 }

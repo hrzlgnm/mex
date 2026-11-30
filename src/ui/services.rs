@@ -83,15 +83,17 @@ pub(super) fn draw_service_list(
                     } else {
                         label.as_str()
                     };
-                    let mut spans = vec![
-                        Span::styled(format!("{glyph} "), base),
+                    let mut spans = vec![Span::styled(format!("{glyph} "), base)];
+                    // A gone host (#531) stays listed, after the live ones,
+                    // marked up front like a gone service row, so a narrow
+                    // pane that clips the row's end still shows it.
+                    if gone_hosts.contains(label) {
+                        spans.push(Span::styled("○ ", Style::default().fg(Color::DarkGray)));
+                    }
+                    spans.extend([
                         Span::styled(display, base.add_modifier(Modifier::ITALIC)),
                         Span::styled(format!(" ({count}){addr_suffix}"), base),
-                    ];
-                    // A gone host (#531) stays listed, after the live ones.
-                    if gone_hosts.contains(label) {
-                        spans.push(Span::styled(" gone", Style::default().fg(Color::DarkGray)));
-                    }
+                    ]);
                     if label != crate::app::ENUM_HOST {
                         spans.extend(badge_spans(anomaly_counts.get(owner)));
                     }

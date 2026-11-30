@@ -175,10 +175,10 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   up front: `●` live, `○` gone. mex forgets nothing it has seen during a
   session: a service whose records all lapsed or said goodbye stays
   listed as gone, with its last-known records, after the live ones of
-  its host, and a host with nothing live left is marked `gone` and
-  listed after the live hosts. Gone entries are never queried; one comes
-  back to life in place when the device announces itself again or
-  answers a browse. `Up`/`Down` skips open headers (collapsed ones stay
+  its host, and a host with nothing live left is marked with a dim `○`
+  before its name (`▾ ○ printer (1)`) and listed after the live hosts.
+  Gone entries are never queried; one comes back to life in place when
+  the device announces itself again or answers a browse. `Up`/`Down` skips open headers (collapsed ones stay
   selectable), the selection is inverted, and the pane title always names
   the selected row's host.
 - **Right top — Answers.** For the selected service: derived rows
