@@ -128,7 +128,9 @@ _Avoid_: usable link
 The re-read of this host's interfaces and addresses every 10 s: when an
 interface appears, goes away or comes back (re-joining its multicast
 group), and which addresses are mex's own. An interface change takes
-effect at the next interface refresh, not at once.
+effect at the next interface refresh, not at once. When an interface
+goes away, every record heard on it lapses then, and what was only
+heard there is gone.
 _Avoid_: link refresh, rescan, interface poll
 _Elsewhere_: avahi and mDNSResponder react to the system's interface
 change notifications as they arrive instead of re-reading on a timer.
@@ -181,7 +183,9 @@ The startup schedule of a continuous query run on one interface alone,
 when that interface is new to the question (it became usable, or the
 interest was first seen there), while the other interfaces keep their
 backed-off schedule. It ends when the interface is answered, or merges
-into the continuous query once its interval has caught up.
+into the continuous query once its interval has caught up. On an
+interface that became usable, the enumeration and browse startups ask
+QU first, as at mex's startup.
 _Avoid_: link stream, per-link stream, sub-stream
 _Elsewhere_: no direct equivalent. avahi and mDNSResponder keep a
 schedule per interface; mex keeps one per question and adds an

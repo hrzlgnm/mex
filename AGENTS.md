@@ -264,7 +264,20 @@ terms where they exist, mex's own marked there.
 * Known-Answer Suppression is PTR-only (shared records, §7.1): only
   answers with ≥half the original TTL remaining, sent with remaining
   TTL, scoped to the egress interface.
-* QU bit only on the startup enumeration batch; everything else is QM.
+* QU bit only on the startup enumeration batch, and on the first
+  enumeration and browse send of an interface startup begun because the
+  interface became usable (RFC 6762 §5.4, #533); everything else is QM.
+  A QU send is never stood in for by a duplicate question.
+* An interface that leaves the usable set (seen at the eviction pass
+  after an interface refresh, within the `-i` selection) lapses every
+  record that arrived on it at once (#533, `RecordCache::lapse_iface`):
+  by interface name, or by IPv6 index for a record whose name was
+  unresolved; goodbyes stay goodbyes. A lapsed record keeps its
+  original TTL but reads as expired everywhere: every TTL check asks
+  `RawRecord::ttl_age_secs` (at least TTL + 1 once `lapsed_at` passed)
+  and `RawRecord::lapse` instead of reading `received_at`. What was
+  only heard there goes gone (#531); copies heard on other interfaces
+  stay live. Duplicate questions overheard on it are dropped.
 * A/AAAA query names keep wire case.
 * No queries for dead interests: `evict_expired` prunes `continuous`,
   `maintenance`, `enum_known`, `known_types` to live names, and gone
