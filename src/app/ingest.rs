@@ -107,7 +107,7 @@ impl App {
         }
     }
 
-    /// Lowercased keys of every live and pending service instance.
+    /// Lowercased keys of every live service and unresolved instance.
     pub(super) fn live_service_keys(&self) -> HashSet<String> {
         self.services
             .iter()
@@ -223,7 +223,7 @@ impl App {
             {
                 entry.last_seen = Instant::now();
                 entry.last_event = Some(ev.clone());
-                // A fresh answer resets the requery schedule unless a
+                // A fresh answer resets the cache maintenance schedule unless a
                 // sibling row is still inside its 80%-TTL window.
                 let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
                 let still_expiring = self
@@ -241,7 +241,7 @@ impl App {
         // Reverse-mapping PTRs (in-addr.arpa / ip6.arpa) map addresses to
         // hostnames: the cache already filed them as host records under
         // their reverse name (#480). They are not service enumeration and
-        // must not seed pending services (which check_type_format would
+        // must not seed unresolved instances (which check_type_format would
         // then flag).
         if crate::anomalies::is_reverse_ptr(st) {
             return;
@@ -663,7 +663,7 @@ impl App {
         if !files_on {
             return;
         }
-        // Fresh answer resets the RFC 6762 §5.2 requery schedule, but only
+        // Fresh answer resets the RFC 6762 §5.2 cache maintenance schedule, but only
         // if no row for this key is still inside its 80%-TTL window —
         // read off the host's own rows, the one copy there is.
         let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
@@ -798,7 +798,7 @@ impl App {
     /// the cache (PTRs and subtype PTRs per type since #462, the
     /// instance kinds per instance #461, host rows per host #460) and
     /// was inserted there before dispatch. Activity, reactivation on a
-    /// live PTR, the RFC 6762 §5.2 requery reset and §7.1 steady state
+    /// live PTR, the RFC 6762 §5.2 cache maintenance reset and §7.1 steady state
     /// are what remains of the old `push_record`; a goodbye (TTL 0)
     /// passes through with its packet noted and nothing reactivated.
     fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
@@ -817,7 +817,7 @@ impl App {
             // runs first anyway.
             self.services[svc_idx].is_active = true;
         }
-        // Fresh answer resets the RFC 6762 §5.2 requery schedule, but only
+        // Fresh answer resets the RFC 6762 §5.2 cache maintenance schedule, but only
         // if no row for this key is still inside its 80%-TTL window:
         // sibling rows with other rdata/sources may still need their
         // backoff, and clearing on every unrelated answer re-arms the
@@ -924,7 +924,7 @@ impl App {
 
 /// Whether `r` is a live row of `key` still inside its 80%-TTL cache maintenance
 /// window — the sibling that keeps a fresh answer from resetting the
-/// question's requery schedule.
+/// question's cache maintenance schedule.
 fn row_in_maintenance_window(r: &browse::RawRecord, key: &(String, u16)) -> bool {
     if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1 {
         return false;

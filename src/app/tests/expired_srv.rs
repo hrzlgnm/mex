@@ -70,7 +70,7 @@ fn an_address_outliving_its_srv_is_not_maintained() {
     app.maintain_expiring();
     assert!(
         !refreshes_address(&app),
-        "no refresh for a host no live SRV names"
+        "no cache maintenance for a host no live SRV names"
     );
 }
 

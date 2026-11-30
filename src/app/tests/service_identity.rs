@@ -246,7 +246,7 @@ fn views_show_names_without_escapes() {
 }
 
 #[test]
-fn pending_dotted_instance_is_dumped_under_its_own_name() {
+fn unresolved_dotted_instance_is_dumped_under_its_own_name() {
     let mut app = App::new().unwrap();
     ingest(
         &mut app,

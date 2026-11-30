@@ -1090,7 +1090,7 @@ fn our_query_on_another_iface_or_for_another_name_is_ignored() {
     );
 }
 
-/// A interface removed and re-created under the same name gets a new index:
+/// An interface removed and re-created under the same name gets a new index:
 /// a send on the old one never answers a copy on the new one.
 #[test]
 fn our_query_on_a_same_named_iface_with_another_index_is_ignored() {

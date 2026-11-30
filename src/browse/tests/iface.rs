@@ -283,7 +283,7 @@ fn host_ifaces() -> Vec<if_addrs::Interface> {
         iface("eth0", "fe80::1", 2, true),
         iface("eth0", "fe80::2", 2, true),
         iface("eth0", "2001:db8::1", 2, true),
-        // A interface with only a global v6 address is not a v6 target.
+        // An interface with only a global v6 address is not a v6 target.
         iface("eth2", "2001:db8::2", 6, true),
         // Down, and point-to-point: no multicast to join.
         iface("eth1", "10.0.0.2", 3, false),

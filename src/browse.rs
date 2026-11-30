@@ -356,7 +356,7 @@ pub struct OwnSend {
 
 /// The questions one scheduler tick asks (#430): they leave together, as
 /// few packets as fit per egress interface and family. The manual
-/// refresh sends a batch of one.
+/// query sends a batch of one.
 pub type QueryBatch = Vec<QueryRequest>;
 
 /// Query sender for the listener thread. Each request is queued once

@@ -115,8 +115,8 @@ fn the_view_shows_a_continuous_query_exactly_when_the_due_query_sends() {
         let shows = srv_view(&app).timer == TimerKind::Continuous;
         every_stream_due(&mut app);
         app.send_queries();
-        assert_eq!(sent(&rx, rtype::SRV), sends, "links {ifaces:?}");
-        assert_eq!(shows, sends, "links {ifaces:?}");
+        assert_eq!(sent(&rx, rtype::SRV), sends, "interfaces {ifaces:?}");
+        assert_eq!(shows, sends, "interfaces {ifaces:?}");
     }
 }
 

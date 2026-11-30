@@ -729,7 +729,7 @@ fn host_sighting_keeps_one_finding_per_source() {
         "[fe80::7eff:4dff:fe15:7f88%2]:5353".to_string(),
     ];
     want.sort();
-    assert_eq!(got, want, "one finding per responder and link");
+    assert_eq!(got, want, "one finding per responder and interface");
     // The service's host block shows one row per responder.
     app.evict_expired();
     select_instance(&mut app, "Fritzel");

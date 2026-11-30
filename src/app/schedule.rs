@@ -26,7 +26,7 @@ pub(super) struct Scheduler {
     /// them is new (just up, newly selected, or back after going away),
     /// and restarts discovery there (#441).
     last_usable: BTreeSet<String>,
-    /// A interface that became usable runs its own startup query for each
+    /// An interface that became usable runs its own startup query for each
     /// question (#441), by (question, interface): it asks that interface alone, so
     /// a reconnecting Wi-Fi never restarts discovery on the other interfaces.
     /// It ends when the interface is answered, or joins the question's query
@@ -133,9 +133,9 @@ impl Scheduler {
         );
     }
 
-    /// The interfaces the next continuous-query tick of `key`'s query asks (#509): its
+    /// The interfaces the next tick of `key`'s continuous query asks (#509): its
     /// candidate interfaces (`App::candidate_ifaces`, #511) among the usable
-    /// ones, minus those a fresh unique answer covers (#441) and those
+    /// ones, minus those a fresh unique answer has answered (#441) and those
     /// still on their own interface startup. `Some(empty)` asks every usable
     /// interface (all candidates, nothing excluded); `None` sends nothing. The
     /// continuous poll sends on it and the interest view shows it, so
@@ -442,7 +442,7 @@ impl Scheduler {
                 .flatten()
                 .any(|t| t.elapsed() < INTEREST_GRACE)
         });
-        // Overheard QM queries are single-use and short-lived (§7.3).
+        // Duplicate QM questions are single-use and short-lived (§7.3).
         self.duplicate_questions
             .retain(|_, (seen, _, _)| seen.elapsed() < DUPLICATE_WINDOW);
         // Expire enumeration known answers at 100% TTL; prune the type
@@ -1153,8 +1153,8 @@ impl App {
             .map(|(_, (due, count))| (*count, Some(*due)))
             .unwrap_or((0, None));
         // A continuous query owns DUE only when its next tick sends on some interface
-        // (#509): the question's query, when `continuous_ifaces` leaves it a
-        // interface (a query every usable interface covers only advances), or one
+        // (#509): the question's continuous query, when `continuous_ifaces` leaves it
+        // an interface (one answered on every usable interface only advances), or one
         // of its interface startups, each asking its own interface (#441). Nothing
         // sends in passive mode or while transmission is on hold.
         let usable = self.query_ifaces();
@@ -1234,7 +1234,7 @@ impl App {
             .max_by_key(|(_, t)| *t)
             .map(|(o, _)| o)
         });
-        // Requery entries are only inserted alongside a send or a
+        // Maintenance entries are only inserted alongside a send or a
         // suppression decision (never speculatively), so a pending
         // cache maintenance always has a last own action; the Transmitted arm
         // below is the defensive fallback, not a reachable default.
@@ -1280,7 +1280,7 @@ impl App {
             .filter(|head| !browse::escapes_next(head))
     }
 
-    /// Desired continuous query queries: enumeration plus every live PTR /
+    /// Desired continuous queries: enumeration plus every live PTR /
     /// SRV / TXT / A / AAAA interest, as key -> wire-case name. Derived
     /// from live state each tick so dead services stop costing queries
     /// (RFC 6762 §5.2: no maintenance without active interest).
@@ -1353,10 +1353,10 @@ impl App {
                     // A unique answer cached before the interest appeared
                     // (e.g. A/AAAA shipped as additionals with the SRV)
                     // means no other answers are forthcoming: start
-                    // at the steady state, as the flush-bit path would, and let the
-                    // 80%-TTL cache maintenance maintain it. The interest is still
+                    // at the steady state, as the flush-bit path would, and let
+                    // 80%-TTL cache maintenance take over. The interest is still
                     // demand: file its self row now so the Questions pane
-                    // shows it pending (LAST "—", DUE cache maintenance) instead
+                    // shows it pending (LAST "—", DUE `refresh`) instead
                     // of hiding it until the first cache maintenance fires.
                     let (unknown_iface, mut answered) = self.fresh_unique_ifaces(&key);
                     // An answer on an unknown interface marks every interface usable
@@ -1406,7 +1406,7 @@ impl App {
                     .continuous
                     .get(&key)
                     .is_some_and(|e| e.interval == Duration::from_secs(1));
-            // Only the interfaces no fresh unique answer covers yet and not on
+            // Only the interfaces no fresh unique answer has answered yet and not on
             // their own interface startup (#441); none excluded, every interface.
             let Some(mut ifaces) = self.scheduler.continuous_ifaces(&key, &usable, cands) else {
                 // Nothing left to ask on this query's interfaces this round.
@@ -1415,7 +1415,7 @@ impl App {
             };
             // RFC 6762 §7.3: another querier just asked the same QM
             // question with no KA we wouldn't send — treat ours as sent.
-            // QU elicits unicast and is never suppressed. Overheard on one
+            // QU elicits unicast and is never suppressed. A duplicate on one
             // of several interfaces we'd ask, it stands in for ours there only.
             let scope = if qu {
                 Some(ifaces.clone())
@@ -1596,7 +1596,7 @@ impl App {
         }
     }
 
-    /// Follow the usable interfaces since the last poll (#441). A interface that
+    /// Follow the usable interfaces since the last poll (#441). An interface that
     /// went away is dropped from every query's answered interfaces, so it counts
     /// as new when it comes back. A new interface (just up, newly selected, or
     /// back) starts an interface startup for every question: the startup

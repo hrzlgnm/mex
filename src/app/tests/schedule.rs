@@ -107,7 +107,7 @@ fn cached_unique_txt_of_an_unresolved_instance_skips_initial_query() {
         .scheduler
         .continuous()
         .get(&("test._http._tcp.local".to_string(), rtype::TXT))
-        .expect("TXT interest of the pending instance");
+        .expect("TXT interest of the unresolved instance");
     assert_eq!(entry.interval, MAX_CONTINUOUS_INTERVAL);
 }
 
@@ -128,7 +128,7 @@ fn unresolved_instance_rows_get_the_80_percent_maintenance() {
     let key = Scheduler::provenance_key("Test._http._tcp.local", rtype::TXT);
     assert!(
         app.next_maintenance_due(&key).is_some(),
-        "refresh is projected"
+        "cache maintenance is projected"
     );
     // Age the TXT (TTL 120) past 80% of its lifetime.
     for rec in app
@@ -145,7 +145,7 @@ fn unresolved_instance_rows_get_the_80_percent_maintenance() {
             .maintenance()
             .keys()
             .any(|k| k.1 == 16 && k.0.eq_ignore_ascii_case("Test._http._tcp.local")),
-        "the pending TXT row is refreshed"
+        "the unresolved TXT row gets cache maintenance"
     );
 }
 
@@ -352,7 +352,7 @@ fn maintenance_ignores_expired_rows() {
     let key = ("_http._tcp.local".to_string(), rtype::PTR);
     assert!(
         !app.scheduler.maintenance().contains_key(&key),
-        "expired rows must not schedule refresh queries"
+        "expired rows must not schedule maintenance queries"
     );
 }
 
@@ -379,7 +379,7 @@ fn maintenance_step_follows_the_triggering_row_ttl() {
     // 5% of the stale row's 4500s TTL, not of the sibling's 60s.
     assert!(
         due >= Instant::now() + Duration::from_secs(200),
-        "step must come from the row inside its refresh window"
+        "step must come from the row inside its maintenance window"
     );
 }
 
@@ -1037,7 +1037,7 @@ fn maintenance_of_a_non_ascii_name_postpones_its_continuous_query() {
             .maintenance_rows()
             .keys()
             .any(|r| r.1 == rtype::SRV),
-        "the SRV refresh was sent"
+        "the SRV maintenance query was sent"
     );
     assert!(
         app.scheduler.continuous()[&stream].next_due >= now + Duration::from_secs(8),
@@ -1113,7 +1113,7 @@ fn known_ptrs_cover_the_type_once_per_iface_and_its_unresolved_instances() {
     assert_eq!(
         targets,
         ["Later._http._tcp.local", "Test._http._tcp.local"],
-        "one per target and link; no _ssh answers"
+        "one per target and interface; no _ssh answers"
     );
 }
 

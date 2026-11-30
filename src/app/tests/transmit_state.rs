@@ -71,7 +71,7 @@ fn maintenance_attempts_are_kept_while_held() {
     app.send_queries();
     assert_eq!(
         app.diagnostics.q_sent_maintenance, 1,
-        "refresh goes out on resume"
+        "cache maintenance goes out on resume"
     );
 }
 
@@ -133,7 +133,7 @@ fn hold_drops_expired_maintenance_summaries_and_keeps_live_attempts() {
     app.maintain_expiring();
     assert!(
         app.scheduler.maintenance().contains_key(&key),
-        "refresh scheduled"
+        "cache maintenance scheduled"
     );
     let attempts = |app: &App| {
         app.scheduler
@@ -156,7 +156,7 @@ fn hold_drops_expired_maintenance_summaries_and_keeps_live_attempts() {
     app.send_queries();
     assert!(
         !app.scheduler.maintenance().contains_key(&key),
-        "no refresh shown for it"
+        "no cache maintenance shown for it"
     );
     assert!(app.scheduler.maintenance_rows().is_empty());
     assert_eq!(app.maintenance_overdue(), 0);

@@ -314,7 +314,7 @@ fn enum_subtype_targets_with_lossy_collisions_remain_distinct() {
 }
 
 #[test]
-fn reverse_ptr_creates_no_pending_service() {
+fn reverse_ptr_creates_no_unresolved_instance() {
     // Reverse-mapping PTRs map addresses to hostnames; they are not
     // service enumeration and must not seed (phantom) services.
     let mut app = App::new().unwrap();
@@ -1619,7 +1619,7 @@ fn a_query_s_additional_records_are_never_filed_nor_known_answers() {
         .scheduler
         .duplicate_questions()
         .get(&("_services._dns-sd._udp.local".to_string(), rtype::PTR))
-        .expect("the question is overheard");
+        .expect("the duplicate question is kept");
     assert!(
         duplicate_questions.1.is_empty(),
         "no known answers: {:?}",

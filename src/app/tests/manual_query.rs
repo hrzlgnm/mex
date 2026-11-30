@@ -221,7 +221,7 @@ fn r_postpones_a_due_continuous_query_and_keeps_the_maintenance_timer() {
     assert_eq!(
         app.scheduler.maintenance()[&("_http._tcp.local".to_string(), rtype::PTR)].1,
         1,
-        "the manual send used no refresh attempt"
+        "the manual send used no maintenance attempt"
     );
     // The continuous query was due first (it owned DUE, #509); postponed past the
     // pending maintenance query, cache maintenance owns DUE again.
@@ -422,7 +422,7 @@ fn a_due_maintenance_waits_out_the_spacing_after_r() {
     app.send_queries();
     assert_eq!(
         app.diagnostics.q_sent_maintenance, maintenance_sent,
-        "no refresh right on top of the manual query"
+        "no maintenance query right on top of the manual query"
     );
     // Once the second has passed, cache maintenance goes out and keeps its
     // attempt.

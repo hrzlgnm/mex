@@ -220,7 +220,7 @@ fn a_duplicate_question_skips_its_iface_among_the_unanswered_ones() {
 
 #[test]
 fn an_interface_selection_limits_the_ifaces_to_answer() {
-    // With `-i eth0`, wlan0 isn't asked at all: one answer on eth0 covers
+    // With `-i eth0`, wlan0 isn't asked at all: one answer on eth0 answers
     // every usable interface and settles the query.
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["eth0", "wlan0"]);
@@ -231,7 +231,7 @@ fn an_interface_selection_limits_the_ifaces_to_answer() {
     assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
 }
 
-/// A remote query for the instance's SRV, duplicate_questions on `iface`.
+/// A remote query for the instance's SRV, a duplicate question on `iface`.
 fn overhear_srv(app: &mut App, iface: &str, ifindex: u32) {
     let mut ev = query_event(
         "Test._http._tcp.local.",
@@ -454,8 +454,8 @@ fn a_new_iface_leaves_the_other_ifaces_schedule_alone() {
 
 #[test]
 fn an_answer_on_an_unknown_iface_still_lets_a_new_iface_be_asked() {
-    // Its interface unknown, the answer settles at once and answers the interfaces
-    // usable then; an interface appearing later is uncovered and asked alone.
+    // Its interface unknown, the answer settles at once and marks the interfaces
+    // usable then answered; an interface appearing later is unanswered and asked alone.
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["eth0"]);
     let rx = capture(&mut app);
@@ -513,7 +513,7 @@ fn an_interface_startup_joins_the_continuous_query_once_caught_up() {
         .filter(|q| q.name == browse)
         .map(|q| q.ifaces)
         .collect();
-    assert_eq!(asked, [Vec::<String>::new()], "every link");
+    assert_eq!(asked, [Vec::<String>::new()], "every interface");
 }
 
 #[test]

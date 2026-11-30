@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// Finding owners for an out-of-scope record or question:
     /// * enumeration names belong to the enumeration row;
-    /// * an instance name belongs to that live or pending service
+    /// * an instance name belongs to that live service or unresolved instance
     ///   (questions also match the service type, like `route_question`);
     /// * a hostname any live service lives on belongs to the host
     ///   itself (`anomalies::host_id`), once, not to each service on it.

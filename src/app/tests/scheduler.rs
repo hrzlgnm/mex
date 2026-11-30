@@ -80,7 +80,7 @@ fn duplicate_question_suppresses_our_send_once() {
     assert!(s.suppressed_by_duplicate(&k, &local), "remote KAs ⊆ ours");
     assert!(
         !s.suppressed_by_duplicate(&k, &local),
-        "an overheard question suppresses only once"
+        "a duplicate question suppresses only once"
     );
 }
 

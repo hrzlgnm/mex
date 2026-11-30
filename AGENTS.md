@@ -44,7 +44,7 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   v6-only. Startup fails only when neither family's socket opens.
   Down, point-to-point, `lo`/`docker`/`veth` interfaces are skipped,
   unless explicitly selected via `-i/--interfaces` (user intent wins;
-  selected-but-down interfaces wait for the rejoin refresh). A family with no
+  selected-but-down interfaces wait for the next interface refresh). A family with no
   usable interface sends nothing (no unpinned fallback); its pause and resume
   are logged once each.
   Multicast loop enabled, so responders on this host (avahi,

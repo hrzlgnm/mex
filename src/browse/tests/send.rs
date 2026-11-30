@@ -1023,7 +1023,10 @@ fn every_packet_of_a_batch_leaves_on_every_iface() {
         .filter(|s| s.iface == "eth0")
         .map(|s| s.questions.len())
         .sum();
-    assert_eq!(eth0_questions, 6, "every question reported once per link");
+    assert_eq!(
+        eth0_questions, 6,
+        "every question reported once per interface"
+    );
 }
 
 // --- #441: a question limited to some interfaces goes out only there ---

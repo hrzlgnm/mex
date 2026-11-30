@@ -447,7 +447,7 @@ fn unknown_ingress_iface_is_backfilled_once_and_still_delivered() {
     let ev = events.try_recv().unwrap();
     assert_eq!(ev.questions[0].iface, "");
 
-    // A interface the host does report but the cached maps miss: the scan
+    // An interface the host does report but the cached maps miss: the scan
     // fills its name in before the packet is filed. Hosts with no
     // addressed interface (isolated sandboxes) have nothing to backfill.
     let (host_ifaces, _) = iface_maps();
