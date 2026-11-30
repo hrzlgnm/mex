@@ -1685,7 +1685,7 @@ impl App {
         }
         // An unresolved instance lives as long as the cache holds one of
         // its rows, as a service lives while its PTR does (#527): its PTR,
-        // or a TXT ahead of its SRV. So its PTR's cache maintenance and its
+        // or one of its own rows (a TXT or NSEC ahead of its SRV). So its PTR's cache maintenance and its
         // SRV/TXT questions go on with no traffic, and it goes with its
         // last row (a goodbye or a lapse, past the cache's entry grace).
         let records = &self.records;

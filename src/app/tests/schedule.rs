@@ -1322,11 +1322,11 @@ fn local_addresses_are_refreshed_every_ten_seconds() {
 
 // --- #527: an unresolved instance lives as long as its live PTR ---
 
-/// A lone PTR (TTL 4500, no SRV ever) filed `age` seconds ago, its
+/// A lone PTR (TTL 300, no SRV ever) filed `age` seconds ago, its
 /// unresolved instance last touched then too, as with no traffic since.
 fn lone_ptr_aged(age: u64) -> App {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &ptr_record(300));
     assert!(app.services.is_empty());
     assert_eq!(app.unresolved_instances.len(), 1);
     let past = Instant::now() - Duration::from_secs(age);
@@ -1341,8 +1341,9 @@ fn lone_ptr_aged(age: u64) -> App {
 
 #[test]
 fn a_lone_ptr_keeps_its_unresolved_instance_and_maintenance_past_the_grace() {
-    // 3700 s of 4500 (82%): the PTR is live and inside its maintenance window.
-    let mut app = lone_ptr_aged(3700);
+    // 250 s of 300 (83%), past the 120 s grace: the PTR is live and
+    // inside its maintenance window.
+    let mut app = lone_ptr_aged(250);
     app.evict_expired();
     assert_eq!(app.unresolved_instances.len(), 1, "the live PTR keeps it");
     app.maintain_expiring();
@@ -1367,8 +1368,8 @@ fn a_lone_ptr_keeps_its_unresolved_instance_and_maintenance_past_the_grace() {
 
 #[test]
 fn an_unresolved_instance_goes_once_its_ptr_has_lapsed_past_the_grace() {
-    // 4500 s TTL plus the 120 s grace, and then some.
-    let mut app = lone_ptr_aged(4700);
+    // 300 s TTL plus the 120 s grace, and then some.
+    let mut app = lone_ptr_aged(450);
     app.evict_expired();
     assert!(app.unresolved_instances.is_empty());
 }
@@ -1394,13 +1395,13 @@ fn a_goodbye_leaves_the_unresolved_instance_only_the_grace() {
 fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance() {
     // Two instances under one type share its PTR entry; only the lapsed
     // one's rows decide its fate, not the entry its sibling keeps alive.
-    let mut app = lone_ptr_aged(4700);
+    let mut app = lone_ptr_aged(450);
     let other = raw_record(
         "_http._tcp.local.",
         rtype::PTR,
         "PTR",
         "Other._http._tcp.local.",
-        4500,
+        300,
     );
     ingest(&mut app, &other);
     assert_eq!(app.unresolved_instances.len(), 2);
