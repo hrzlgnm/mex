@@ -66,10 +66,10 @@ _Elsewhere_: a browse result not yet passed to a resolver
 ## Interests and questions
 
 **Active interest**:
-A name and record type mex currently wants answered, derived from what
-it has seen: a service type's PTR, a seen instance's SRV and TXT, a
-host's A and AAAA while a live SRV names it (RFC 6762 §5.2). Short
-form: interest.
+A name and record type mex currently wants answered: always Service
+Type Enumeration, and from what it has seen, a service type's PTR, a
+seen instance's SRV and TXT, a host's A and AAAA while a live SRV names
+it (RFC 6762 §5.2). Short form: interest.
 _Avoid_: subscription, watch
 _Elsewhere_: an active browser or resolver: avahi's
 `AvahiServiceBrowser` / `AvahiServiceResolver` (or a running
@@ -118,12 +118,14 @@ change notifications as they arrive instead of re-reading on a timer.
 **Candidate interface** (_mex_):
 A usable interface a question may be asked on. For a shared record's
 question, every usable interface; for a unique record's, the interfaces
-its interest was seen on (an instance's PTR, an SRV naming the host).
+its interest was seen on (where the instance's PTR, SRV or TXT, or an
+SRV naming the host or its own address, arrived).
 _Avoid_: candidate link
 
 **Answered interface** (_mex_):
 An interface on which a fresh answer to a unique record's question has
-arrived, so that question is no longer asked there.
+arrived, so its continuous query no longer asks there (cache
+maintenance still does).
 _Avoid_: covered link
 _Elsewhere_: both stop continuous querying for a unique record once it
 is answered (RFC 6762 §5.2), per interface as they schedule per
@@ -143,7 +145,8 @@ timeout events; mDNSResponder's `mDNS_Execute`). Not mDNSResponder's
 **Continuous query**:
 The schedule of one question while its interest lasts (RFC 6762 §5.2
 "Continuous Multicast DNS Querying"): first send 20–120 ms after the
-interest appears, then 1 s, doubling, up to the steady state. Once
+interest appears (none when a fresh answer is already cached on every
+candidate interface), then 1 s, doubling, up to the steady state. Once
 every candidate interface is answered, sends stop.
 _Avoid_: browse stream, re-poll
 _Elsewhere_: avahi's per-interface query scheduling for a browser;
@@ -167,7 +170,8 @@ schedule per interface; mex keeps one per question and adds an
 interface startup where an interface needs a fresh start.
 
 **Cache maintenance**:
-The query for a held record at about 80, 85, 90 and 95% of its TTL, up
+The query for a held PTR, SRV, TXT, A or AAAA record at about 80, 85,
+90 and 95% of its TTL, up
 to four times; unanswered, the record expires at 100% (RFC 6762 §5.2).
 _Avoid_: refresh, re-query, renewal
 _Elsewhere_: cache maintenance in both; mDNSResponder counts unanswered
