@@ -464,10 +464,13 @@ impl Scheduler {
         self.known_types.retain(|t| live_types.contains(t));
     }
 
-    /// Forget the duplicate questions overheard on `iface`, which went
-    /// away (#533): they can stand in for nothing there any more.
-    pub(super) fn forget_duplicates_on(&mut self, iface: &str) {
+    /// Forget what was learned on `iface`, which went away (#533): the
+    /// duplicate questions overheard there stand in for nothing any more,
+    /// and its enumeration answers are no known answers for the restart
+    /// there, which must hear them again (RFC 6762 §10.4).
+    pub(super) fn forget_learned_on(&mut self, iface: &str) {
         self.duplicate_questions.retain(|_, (_, _, on)| on != iface);
+        self.enum_known.retain(|_, (_, _, on)| on != iface);
     }
 
     /// Drop the duplicate copy of a question our own manual query just
@@ -1824,7 +1827,19 @@ impl App {
     /// then doubling; once its interval has caught up with the question's
     /// query, the interface joins that query.
     fn poll_interface_startups(&mut self, now: Instant) {
-        type Due = ((String, u16), String, String, Duration, Duration, bool);
+        /// One interface startup due now.
+        struct Due {
+            key: (String, u16),
+            iface: String,
+            /// The question's name as sent (wire case).
+            qname: String,
+            /// The startup's current interval.
+            step: Duration,
+            /// The question's own interval: the startup joins it there.
+            joins_at: Duration,
+            /// This send asks QU (#533).
+            qu: bool,
+        }
         let due: Vec<Due> = self
             .scheduler
             .interface_startups
@@ -1832,17 +1847,25 @@ impl App {
             .filter(|(_, stream)| now >= stream.next_due)
             .filter_map(|((key, iface), stream)| {
                 let entry = self.scheduler.continuous.get(key)?;
-                Some((
-                    key.clone(),
-                    iface.clone(),
-                    entry.qname.clone(),
-                    stream.interval,
-                    entry.interval,
-                    stream.qu,
-                ))
+                Some(Due {
+                    key: key.clone(),
+                    iface: iface.clone(),
+                    qname: entry.qname.clone(),
+                    step: stream.interval,
+                    joins_at: entry.interval,
+                    qu: stream.qu,
+                })
             })
             .collect();
-        for (key, iface, qname, step, joins_at, qu) in due {
+        for Due {
+            key,
+            iface,
+            qname,
+            step,
+            joins_at,
+            qu,
+        } in due
+        {
             let Some(rt) = browse::record_type_from_u16(key.1) else {
                 continue;
             };

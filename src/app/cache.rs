@@ -238,17 +238,13 @@ impl RecordCache {
         instances
     }
 
-    /// Lapse, as of `at`, every record that arrived on the interface
-    /// `name` (#533): by its name, or by its IPv6 `index` for a record
-    /// whose interface name was unresolved. Goodbyes and records already
-    /// lapsed stay as they are. Returns how many lapsed.
-    pub(super) fn flush_on_topology_change(
-        &mut self,
-        name: &str,
-        index: Option<u32>,
-        at: Instant,
-    ) -> usize {
-        let mut lapsed = 0;
+    /// Flush, as of `at`, every live record that arrived on the interface
+    /// `name`, which went away: a cache flush on topology change (RFC
+    /// 6762 §10.4, #533). A record matches by its interface name, or by
+    /// the IPv6 `index` when its name was unresolved (`None` when that
+    /// index is still in use). Goodbyes and records already expired or
+    /// flushed stay as they are.
+    pub(super) fn flush_on_topology_change(&mut self, name: &str, index: Option<u32>, at: Instant) {
         let on_it = |r: &browse::RawRecord| {
             r.iface == name || (r.iface.is_empty() && r.ifindex != 0 && index == Some(r.ifindex))
         };
@@ -262,13 +258,11 @@ impl RecordCache {
         .flat_map(|store| store.values_mut())
         {
             for r in rows.iter_mut() {
-                if r.ttl > 0 && r.topology_flushed_at.is_none() && on_it(r) {
+                if r.is_live_at(at) && on_it(r) {
                     r.topology_flushed_at = Some(at);
-                    lapsed += 1;
                 }
             }
         }
-        lapsed
     }
 
     /// When the instance `(instance, service_type)` went gone (#531): the

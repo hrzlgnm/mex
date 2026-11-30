@@ -37,6 +37,10 @@ pub(super) struct AddressDenial {
     host: Option<String>,
     form: DenialForm,
     source: std::net::SocketAddr,
+    /// Ingress interface and index of the NSEC it came from, so a
+    /// topology-change flush (#533) takes it with the interface.
+    iface: String,
+    ifindex: u32,
     ttl: u32,
     received_at: Instant,
 }
@@ -127,6 +131,8 @@ impl AddressDenials {
                     host: host.map(str::to_string),
                     form,
                     source: nsec.source,
+                    iface: nsec.iface.clone(),
+                    ifindex: nsec.ifindex,
                     ttl: nsec.ttl,
                     received_at: nsec.received_at,
                 };
@@ -237,6 +243,16 @@ impl AddressDenials {
     pub(super) fn retain_owned_by(&mut self, owners: &HashSet<String>) {
         self.denials
             .retain(|d| d.is_live() && owners.contains(&d.service));
+    }
+
+    /// Drop the denials whose NSEC arrived on the interface `name` (by its
+    /// name, or its IPv6 `index` when the name was unresolved), which went
+    /// away (#533): they go with the records flushed on that topology
+    /// change (RFC 6762 §10.4).
+    pub(super) fn flush_on_topology_change(&mut self, name: &str, index: Option<u32>) {
+        self.denials.retain(|d| {
+            !(d.iface == name || (d.iface.is_empty() && d.ifindex != 0 && index == Some(d.ifindex)))
+        });
     }
 
     /// Drop every denial of `service` (#531): it went gone, so a later

@@ -292,5 +292,161 @@ fn the_dump_shows_a_lost_interface_s_records_with_no_ttl_left() {
     for answer in svc["answers"].as_array().unwrap() {
         assert_eq!(answer["ttl"], 4500, "{answer}");
         assert_eq!(answer["ttl_remaining"], 0, "{answer}");
+        assert!(
+            answer["topology_flushed_secs"]
+                .as_u64()
+                .is_some_and(|s| s <= 1),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn a_returning_interface_s_enumeration_lists_no_known_answer_from_before_the_loss() {
+    let mut app = heard_on(&[("wlan0", 3)]);
+    // Service Type Enumeration was answered on wlan0: _http._tcp.
+    ingest(
+        &mut app,
+        &on_iface(
+            raw_record(
+                "_services._dns-sd._udp.local.",
+                rtype::PTR,
+                "PTR",
+                "_http._tcp.local.",
+                4500,
+            ),
+            "wlan0",
+            3,
+        ),
+    );
+    app.send_queries();
+    lose_wlan0(&mut app);
+    app.send_queries();
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
+    let rx = capture(&mut app);
+    app.send_queries();
+    startups_due(&mut app);
+    app.send_queries();
+    let enumeration: Vec<browse::QueryRequest> = rx
+        .try_iter()
+        .flatten()
+        .filter(|q| {
+            q.name
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case(ENUM_SERVICE)
+                && q.qu
+        })
+        .collect();
+    assert_eq!(enumeration.len(), 1, "one QU enumeration on wlan0");
+    assert!(
+        enumeration[0].known_answers.is_empty(),
+        "answers learned before the loss suppress nothing: {:?}",
+        enumeration[0].known_answers
+    );
+}
+
+#[test]
+fn a_denial_heard_only_on_a_lost_interface_goes_with_it() {
+    let mut app = heard_on(&[("eth0", 2), ("wlan0", 3)]);
+    // The instance NSEC (legacy form) denying AAAA came in on wlan0 only.
+    ingest(
+        &mut app,
+        &on_iface(
+            raw_record(
+                INSTANCE,
+                rtype::NSEC,
+                "NSEC",
+                "Test._http._tcp.local. AAAA",
+                4500,
+            ),
+            "wlan0",
+            3,
+        ),
+    );
+    let key = service_key("Test", "_http._tcp.local");
+    assert!(!app.address_denials.denied_types(&key).is_empty());
+    lose_wlan0(&mut app);
+    assert!(app.services()[0].is_active, "eth0 still hears the service");
+    assert!(
+        app.address_denials.denied_types(&key).is_empty(),
+        "flushed with wlan0"
+    );
+}
+
+#[test]
+fn an_unresolved_instance_only_heard_on_a_lost_interface_goes_gone() {
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
+    ingest(&mut app, &on_iface(ptr_record(4500), "wlan0", 3));
+    app.evict_expired();
+    assert!(app.services().is_empty(), "no SRV: unresolved");
+    lose_wlan0(&mut app);
+    let dump = app.state_dump();
+    assert_eq!(dump.unresolved.len(), 1, "kept");
+    assert_eq!(dump.unresolved[0].state.as_deref(), Some("gone"));
+    assert!(dump.unresolved[0].gone_for_secs.is_some_and(|s| s <= 1));
+    let desired = app.desired_continuous();
+    assert!(
+        !desired.contains_key(&("test._http._tcp.local".to_string(), rtype::SRV)),
+        "it stops asking for its SRV"
+    );
+}
+
+#[test]
+fn the_dump_shows_the_lost_host_gone() {
+    let mut app = heard_on(&[("wlan0", 3)]);
+    lose_wlan0(&mut app);
+    let v = serde_json::to_value(app.state_dump()).unwrap();
+    let host = v["records"]["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["owner"] == "test.local")
+        .expect("test.local dumped")
+        .clone();
+    assert_eq!(host["state"], "gone", "{host}");
+    assert!(
+        host["gone_for_secs"].as_u64().is_some_and(|s| s <= 1),
+        "{host}"
+    );
+    assert_eq!(host["answers"][0]["ttl_remaining"], 0, "{host}");
+}
+
+#[test]
+fn a_renamed_interface_keeping_its_index_does_not_flush_its_own_records() {
+    let mut app = heard_on(&[("eth0", 2)]);
+    // An AAAA whose interface name was never resolved, on index 3 (wlan0).
+    ingest(
+        &mut app,
+        &on_iface(
+            raw_record("test.local.", rtype::AAAA, "AAAA", "fe80::20", 4500),
+            "",
+            3,
+        ),
+    );
+    app.evict_expired();
+    // wlan0 is renamed wlp3s0 but keeps index 3: the name went away, the
+    // interface didn't.
+    app.iface_stats = browse::InterfaceStats {
+        v4: vec![("eth0".into(), "192.168.1.2".parse().unwrap())],
+        v6: vec![("eth0".into(), 2), ("wlp3s0".into(), 3)],
+        ..Default::default()
+    };
+    app.evict_expired();
+    let aaaa = app
+        .records
+        .host_rows("test.local")
+        .into_iter()
+        .find(|r| r.rtype == rtype::AAAA)
+        .expect("AAAA kept");
+    assert_eq!(record_liveness(aaaa), RecordLiveness::Live);
+}
+
+#[test]
+fn a_record_never_flushed_carries_no_topology_flush_in_the_dump() {
+    let app = heard_on(&[("eth0", 2)]);
+    let v = serde_json::to_value(app.state_dump()).unwrap();
+    for answer in v["services"][0]["answers"].as_array().unwrap() {
+        assert!(answer.get("topology_flushed_secs").is_none(), "{answer}");
     }
 }

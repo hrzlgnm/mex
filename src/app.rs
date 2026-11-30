@@ -1512,12 +1512,19 @@ impl App {
         self.packet_count != packets_before
     }
 
-    /// Lapse the records of every interface that went away since the last
-    /// pass (#533): left the usable set, within the `-i` selection, at an
-    /// interface refresh. What was only heard there goes gone by the
-    /// usual rules (#531); copies heard on other interfaces stay live.
-    /// The first pass only learns the interfaces.
-    fn follow_lost_interfaces(&mut self, now: Instant) {
+    /// Flush the records of every interface that went away since the last
+    /// pass (#533; RFC 6762 §10.4, cache flush on topology change): left
+    /// the usable set, within the `-i` selection, at an interface refresh.
+    /// What was only heard there goes gone by the usual rules (#531);
+    /// copies heard on other interfaces stay live. Its address denials go
+    /// too, and what was learned there (`Scheduler::forget_learned_on`).
+    /// Returns the interfaces that went and the gone counts from before
+    /// their flush (for the log line), `None` when none went; the first
+    /// pass only learns them.
+    fn follow_lost_interfaces(
+        &mut self,
+        now: Instant,
+    ) -> Option<(Vec<String>, (usize, usize, usize))> {
         let index_of: HashMap<&str, u32> = self
             .iface_stats
             .v6
@@ -1533,17 +1540,26 @@ impl App {
             })
             .collect();
         let previous = std::mem::replace(&mut self.seen_ifaces, current);
-        for (name, index) in previous {
-            if self.seen_ifaces.contains_key(&name) {
-                continue;
-            }
-            let lapsed = self.records.flush_on_topology_change(&name, index, now);
-            self.scheduler.forget_duplicates_on(&name);
-            if lapsed > 0 {
-                log::info!("mex: {name} went away; {lapsed} record(s) heard on it lapsed");
-                self.touch();
-            }
+        let went: Vec<(String, Option<u32>)> = previous
+            .into_iter()
+            .filter(|(name, _)| !self.seen_ifaces.contains_key(name))
+            .collect();
+        if went.is_empty() {
+            return None;
         }
+        let gone_before = self.gone_counts();
+        let mut lost = Vec::new();
+        for (name, index) in went {
+            // An index still in use (the interface renamed) names another
+            // interface's records now: match by name only then.
+            let index = index.filter(|i| !self.seen_ifaces.values().any(|v| *v == Some(*i)));
+            self.records.flush_on_topology_change(&name, index, now);
+            self.address_denials.flush_on_topology_change(&name, index);
+            self.scheduler.forget_learned_on(&name);
+            self.touch();
+            lost.push(name);
+        }
+        Some((lost, gone_before))
     }
 
     /// Put the cursor back on `anchor` (the item selected before this
@@ -1754,7 +1770,7 @@ impl App {
 
     fn evict_expired(&mut self) {
         let now = Instant::now();
-        self.follow_lost_interfaces(now);
+        let lost = self.follow_lost_interfaces(now);
         // Nothing seen is deleted (#531): the cache keeps every row as
         // its owner's last-known observation, and a service whose PTRs
         // all lapsed or said goodbye goes gone and stays for the session.
@@ -1762,6 +1778,17 @@ impl App {
         self.diagnostics.services_expired_total += went;
         if went > 0 {
             self.touch();
+        }
+        if let Some((lost, gone_before)) = lost {
+            let (services, hosts, unresolved) = self.gone_counts();
+            let gone = format!(
+                "{} went away; gone with it: {} service(s), {} unresolved instance(s), {} host(s)",
+                lost.join(", "),
+                services.saturating_sub(gone_before.0),
+                unresolved.saturating_sub(gone_before.2),
+                hosts.saturating_sub(gone_before.1),
+            );
+            log::info!("mex: {gone}");
         }
         // Unresolved instances are kept for the session too (#531): one
         // is gone once its last row (its PTR, or a TXT or NSEC ahead of
