@@ -594,3 +594,72 @@ fn with_every_link_covered_or_streaming_the_question_s_stream_only_advances() {
     assert_eq!(links_of(&rx, rtype::SRV), None, "no SRV this round");
     assert!(app.scheduler.continuous()[&(INSTANCE.to_string(), rtype::SRV)].interval > before);
 }
+
+/// The instance answered on eth0 alone (PTR on an unknown link, so every
+/// link is a candidate; SRV/TXT on eth0), then wlan0 coming up: the
+/// SRV and TXT questions start link streams there, due within the
+/// 20–120 ms first delay.
+fn wlan0_joins_an_answered_instance(srv_ttl: u32) -> App {
+    let mut app = App::new().unwrap();
+    pin_links(&mut app, &["eth0"]);
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &on_link(srv_record(srv_ttl), "eth0", 2));
+    ingest(&mut app, &on_link(txt_record("path=/"), "eth0", 2));
+    app.send_queries();
+    app
+}
+
+fn due_in(app: &App, name: &str, rtype: u16) -> Duration {
+    app.interest_view(&(name.to_string(), rtype))
+        .next_due
+        .expect("a DUE")
+        .saturating_duration_since(Instant::now())
+}
+
+#[test]
+fn a_manual_query_holds_back_that_question_s_link_streams() {
+    use crossterm::event::KeyCode;
+    let mut app = wlan0_joins_an_answered_instance(4500);
+    pin_links(&mut app, &["eth0", "wlan0"]);
+    app.send_queries();
+    assert!(due_in(&app, INSTANCE, rtype::SRV) <= Duration::from_millis(120));
+    let _rx = capture(&mut app);
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    render_to_buffer(&app, 120, 40);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
+    super::manual_refresh::cursor_to_question(&mut app, |n, t, s| {
+        t == "SRV" && n.eq_ignore_ascii_case("Test._http._tcp.local.") && s == SELF_SOURCE
+    });
+    press(&mut app, KeyCode::Char('r'));
+    assert_eq!(app.diagnostics.q_sent_manual, 1);
+    // The SRV link stream waits out the manual query's one-second
+    // spacing (RFC 6762 §5.2); the TXT question's is untouched.
+    let srv = due_in(&app, INSTANCE, rtype::SRV);
+    assert!(
+        srv >= Duration::from_millis(900),
+        "next SRV send in {srv:?}"
+    );
+    let txt = due_in(&app, INSTANCE, rtype::TXT);
+    assert!(
+        txt <= Duration::from_millis(120),
+        "next TXT send in {txt:?}"
+    );
+}
+
+#[test]
+fn a_link_stream_due_before_a_pending_refresh_owns_the_due() {
+    let mut app = wlan0_joins_an_answered_instance(120);
+    // 100 s of 120: the SRV's refresh goes out; the next is due at 85%.
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
+    app.send_queries();
+    let view = app.interest_view(&(INSTANCE.to_string(), rtype::SRV));
+    assert_eq!(view.timer, TimerKind::Refresh);
+    // wlan0 comes up: its SRV link stream fires within 120 ms.
+    pin_links(&mut app, &["eth0", "wlan0"]);
+    app.send_queries();
+    let view = app.interest_view(&(INSTANCE.to_string(), rtype::SRV));
+    assert_eq!(view.timer, TimerKind::Browse);
+    assert_eq!(view.browse_links, vec!["wlan0".to_string()]);
+}
