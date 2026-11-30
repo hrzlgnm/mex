@@ -64,6 +64,12 @@ fn record_view_key(rec: &browse::RawRecord) -> (String, u16, String, std::net::S
 
 impl App {
     pub fn display_items(&self) -> Vec<DisplayItem> {
+        self.display_items_with(&self.gone_hosts())
+    }
+
+    /// `display_items` with the gone hosts (#531) already known, so a
+    /// frame that also marks the headers finds them once.
+    pub fn display_items_with(&self, gone: &HashSet<String>) -> Vec<DisplayItem> {
         struct G {
             label: String,
             indices: Vec<usize>,
@@ -95,7 +101,6 @@ impl App {
         }
         // Unknown hosts (empty key) sort last; gone hosts (#531) after
         // the live ones, so the live network stays on top.
-        let gone = self.gone_hosts();
         groups
             .sort_by_cached_key(|g| (g.label.is_empty(), gone.contains(&g.label), g.label.clone()));
         for g in &groups {

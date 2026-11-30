@@ -929,42 +929,17 @@ impl App {
         }) else {
             return;
         };
-        // Another live copy of the withdrawn record (another source, or
-        // the same source on another interface, #264) keeps the service up:
-        // only this copy's row goes `bye`. The goodbye already replaced
-        // its own observation in the cache, so every kind reads its
-        // rows there (#461, #462).
-        let still_announced = if rec.rtype == rtype::PTR {
-            self.records
-                .instance_ptrs(
-                    &self.services[idx].instance,
-                    &self.services[idx].service_type,
-                )
-                .into_iter()
-                .any(|r| {
-                    r.rtype == rec.rtype
-                        && r.name.eq_ignore_ascii_case(&rec.name)
-                        && r.rdata.eq_ignore_ascii_case(&rec.rdata)
-                        && !(r.source == rec.source && r.ifindex == rec.ifindex)
-                        && record_liveness(r) == RecordLiveness::Live
-                })
-        } else {
-            let key = service_key(
-                &self.services[idx].instance,
-                &self.services[idx].service_type,
-            );
-            // Any other live row of the same name+type keeps the service
-            // up: a different SRV target from the same responder is still
-            // an active announcement. The withdrawn observation itself is
-            // already a goodbye in the cache, so it cannot match Live.
-            self.records.instance_rows(&key).into_iter().any(|r| {
-                r.rtype == rec.rtype
-                    && r.name.eq_ignore_ascii_case(&rec.name)
-                    && record_liveness(r) == RecordLiveness::Live
-            })
-        };
-        if !still_announced && self.services[idx].go(Instant::now()) {
-            self.diagnostics.services_expired_total += 1;
+        // The goodbye already replaced its own observation in the cache,
+        // so the service goes gone only by the usual rule (#531): no live
+        // PTR left (another source's, or the same source's on another
+        // interface, #264, keeps it up), or for a service never
+        // enumerated no live row of its own. A goodbye for one TXT or SRV
+        // of several (a TXT update says goodbye to the old one) leaves a
+        // service with a live PTR live.
+        if let Some(at) = Self::service_gone_since(&self.records, &self.services[idx]) {
+            if self.services[idx].go(at) {
+                self.diagnostics.services_expired_total += 1;
+            }
         }
     }
 }

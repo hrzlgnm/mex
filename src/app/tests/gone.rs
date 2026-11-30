@@ -556,3 +556,43 @@ fn the_answers_pane_shows_a_gone_service_s_records_as_expired() {
         lines.join("\n")
     );
 }
+
+#[test]
+fn a_txt_update_keeps_a_service_with_a_live_ptr_live() {
+    // A responder changing its TXT says goodbye to the old one (RFC 6762
+    // §10.1) and announces the new; the goodbye may be filed first.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    ingest(&mut app, &txt_record("v=1"));
+    let mut bye = txt_record("v=1");
+    bye.ttl = 0;
+    ingest(&mut app, &bye);
+    app.evict_expired();
+    assert!(app.services()[0].is_active, "its live PTR keeps it live");
+    ingest(&mut app, &txt_record("v=2"));
+    app.evict_expired();
+    assert!(app.services()[0].is_active);
+    assert_eq!(app.diagnostics.services_expired_total, 0);
+}
+
+#[test]
+fn a_withdrawn_service_with_a_live_srv_gets_no_cache_maintenance() {
+    // Its PTR said goodbye, its SRV is still live: gone, so the SRV (and
+    // the host it names) is not maintained.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    ingest(&mut app, &ptr_record(0));
+    app.evict_expired();
+    assert!(!app.services()[0].is_active, "gone");
+    age_srv_rows(&mut app, INSTANCE, 100);
+    app.maintain_expiring();
+    assert!(
+        !app.scheduler
+            .maintenance()
+            .contains_key(&("Test._http._tcp.local".to_string(), rtype::SRV)),
+        "{:?}",
+        app.scheduler.maintenance()
+    );
+}

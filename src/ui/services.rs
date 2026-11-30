@@ -30,9 +30,11 @@ pub(super) fn draw_service_list(
     app.layout()
         .list_viewport
         .set(area.height.saturating_sub(2) as usize);
-    let items = app.display_items();
-    let anomaly_counts = App::anomaly_counts_in(found);
+    // Gone hosts (#531) once per frame: for the sort, the headers and
+    // the title alike.
     let gone_hosts = app.gone_hosts();
+    let items = app.display_items_with(&gone_hosts);
+    let anomaly_counts = App::anomaly_counts_in(found);
 
     // An Instance is last in its group if the next row is not another
     // Instance (i.e. next is a Host header or end of list).
@@ -141,7 +143,7 @@ pub(super) fn draw_service_list(
     // Always show the selected row's host in the border title:
     // instance rows carry no host themselves, so the host would otherwise
     // be invisible once its group header scrolls out of view.
-    let title = match app.display_items().get(app.view_state().selected_display) {
+    let title = match items.get(app.view_state().selected_display) {
         Some(DisplayItem::Enum { .. }) => {
             format!(" Hosts: {} ", app.host_display_name(crate::app::ENUM_HOST))
         }

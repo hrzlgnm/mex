@@ -659,7 +659,9 @@ impl App {
                 .or_default()
                 .push((row, rec.ttl, due));
         };
-        for svc in &self.services {
+        // A gone service is not maintained (#531), even with a live SRV
+        // left after its PTR said goodbye: gone entries ask nothing.
+        for svc in self.services.iter().filter(|s| s.is_active) {
             // The service's PTR and subtype PTR rows are the cache's
             // per-type store's (#462); its SRV, TXT and instance NSEC
             // rows the per-instance store's (#461): the same rows the
@@ -693,8 +695,17 @@ impl App {
         // Host-owned rows are held once per host (#460): the scan asks
         // each address once, however many services live on its host,
         // for every host a live SRV still names (#453) — one that
-        // outlived its SRV is nobody's interest.
-        for host in self.live_host_union() {
+        // outlived its SRV is nobody's interest, and so is one only a
+        // gone service names (#531).
+        let mut hosts: Vec<String> = Vec::new();
+        for svc in self.services.iter().filter(|s| s.is_active) {
+            for host in self.service_live_hosts(svc) {
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+        }
+        for host in hosts {
             for rec in self.records.host_rows(&host) {
                 scan(rec);
             }

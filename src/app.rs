@@ -1652,39 +1652,35 @@ impl App {
 
     /// Flip services with no live browse (PTR) record left to gone
     /// (#531), so a withdrawn service reads as gone even while its SRV
-    /// keeps getting answered. Returns how many went. Services never enumerated (no PTR rows yet) fall back to
-    /// any-record liveness, their instance rows in the cache included
-    /// (#461). Re-announced PTRs reactivate via `note_filed_record`.
+    /// keeps getting answered. Returns how many went. Services never
+    /// enumerated (no PTR rows yet) fall back to any-record liveness,
+    /// their instance rows in the cache included (#461). Re-announced
+    /// PTRs reactivate via `note_filed_record`.
     fn expire_stale_services(services: &mut [ServiceEntry], records: &cache::RecordCache) -> u64 {
         let mut went = 0;
-        let now = Instant::now();
-        let is_live = |r: &browse::RawRecord| r.ttl > r.received_at.elapsed().as_secs() as u32;
-        for svc in services.iter_mut() {
-            if !svc.is_active {
-                continue;
-            }
-            let instance = service_key(&svc.instance, &svc.service_type);
-            let own: Vec<&browse::RawRecord> = records.instance_rows(&instance);
-            // The service's PTR and subtype PTR rows, read from the
-            // cache's per-type stores (#462).
-            let ptrs = records.instance_ptrs(&svc.instance, &svc.service_type);
-            // No rows at all: a service that never had any (tests).
-            let gone = if ptrs.is_empty() && own.is_empty() {
-                true
-            } else if !ptrs.is_empty() {
-                !ptrs.iter().any(|r| is_live(r))
-            } else {
-                !own.iter().any(|r| is_live(r))
-            };
-            // Gone since its last row lapsed (#531), so the gone time
-            // reads the same as the host's and an unresolved instance's.
-            let rows = if ptrs.is_empty() { own } else { ptrs };
-            let at = cache::gone_since(rows).unwrap_or(now);
-            if gone && svc.go(at) {
+        for svc in services.iter_mut().filter(|s| s.is_active) {
+            // Live, so going gone is always a transition here.
+            if let Some(at) = Self::service_gone_since(records, svc) {
+                svc.go(at);
                 went += 1;
             }
         }
         went
+    }
+
+    /// When `svc` went gone by its rows (#531), or `None` while it is
+    /// live: its PTR and subtype PTR rows decide (the cache's per-type
+    /// stores, #462), or its own rows when it was never enumerated. The
+    /// latest lapse among them, so the gone time reads the same as the
+    /// host's and an unresolved instance's; liveness by `record_liveness`,
+    /// as there. A service with no rows at all (tests) is gone now.
+    fn service_gone_since(records: &cache::RecordCache, svc: &ServiceEntry) -> Option<Instant> {
+        let ptrs = records.instance_ptrs(&svc.instance, &svc.service_type);
+        let own = records.instance_rows(&service_key(&svc.instance, &svc.service_type));
+        if ptrs.is_empty() && own.is_empty() {
+            return Some(Instant::now());
+        }
+        cache::gone_since(if ptrs.is_empty() { own } else { ptrs })
     }
 
     fn evict_expired(&mut self) {
