@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.1.0](https://github.com/hrzlgnm/mex/compare/v1.0.0...v1.1.0) (2026-11-30)
+
+
+### Features
+
+* ask SRV/TXT/A/AAAA only on links where the interest was seen ([#514](https://github.com/hrzlgnm/mex/issues/514)) ([db291a5](https://github.com/hrzlgnm/mex/commit/db291a59df2ab8cf61013b3f89d434933bba4d93))
+* name the links a partial browse asks in the Questions pane ([#513](https://github.com/hrzlgnm/mex/issues/513)) ([844d5fa](https://github.com/hrzlgnm/mex/commit/844d5fa624b6fe6b3e77a4700644a0c4608074c1))
+
+
+### Bug Fixes
+
+* show a browse DUE only when the browse tick sends ([#512](https://github.com/hrzlgnm/mex/issues/512)) ([9cd935c](https://github.com/hrzlgnm/mex/commit/9cd935ca476eb72b8de78f56eb6902bfcb95b554))
+* space link streams after a manual query and show them before a refresh ([#522](https://github.com/hrzlgnm/mex/issues/522)) ([34e3b47](https://github.com/hrzlgnm/mex/commit/34e3b4712266eea08740b766e30b4a3a8dd25b7e))
+
+
+### Documentation
+
+* add a glossary of mex's discovery and scheduling terms ([#517](https://github.com/hrzlgnm/mex/issues/517)) ([15a521c](https://github.com/hrzlgnm/mex/commit/15a521c8449e89f5fc98e017ccd628eed44e5f1e))
+* point to capture replay from the README intro and contents ([#518](https://github.com/hrzlgnm/mex/issues/518)) ([a01ef9b](https://github.com/hrzlgnm/mex/commit/a01ef9b1ba9bd7eb9e54030dcb66a2ffee532e0d))
+
 ## [1.0.0](https://github.com/hrzlgnm/mex/compare/v0.28.1...v1.0.0) (2026-11-29)
 
 
