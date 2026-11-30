@@ -366,13 +366,19 @@ impl Scheduler {
     /// (#394), like a refresh does, but never start one: a manual query
     /// creates no schedule.
     pub(super) fn postpone_continuous_for_manual(&mut self, key: &(String, u16), now: Instant) {
-        if let Some(entry) = self
-            .continuous
-            .get_mut(&Self::continuous_key(&key.0, key.1))
-        {
+        let key = Self::continuous_key(&key.0, key.1);
+        if let Some(entry) = self.continuous.get_mut(&key) {
             let floor = now + entry.interval.max(Duration::from_secs(1));
             if entry.next_due < floor {
                 entry.next_due = floor;
+            }
+        }
+        // Its link streams keep their backoff but wait out the same
+        // one-second spacing (RFC 6762 §5.2).
+        let floor = now + MANUAL_REFRESH_SPACING;
+        for ((k, _), stream) in self.link_streams.iter_mut() {
+            if *k == key && stream.next_due < floor {
+                stream.next_due = floor;
             }
         }
     }
@@ -1203,6 +1209,9 @@ impl App {
             None => (None, Vec::new()),
         };
         let (timer, next_due) = match (refresh_due, browse_due) {
+            // A browse due before the pending refresh (a link stream,
+            // say) is the next send: it owns DUE (#509).
+            (Some(due), Some(browse)) if browse < due => (TimerKind::Browse, Some(browse)),
             (Some(due), _) => (TimerKind::Refresh, Some(due)),
             (None, Some(due)) => match self.next_refresh_due(&key) {
                 // Projected refresh beats the browse stream: the
@@ -1703,7 +1712,9 @@ impl App {
         service_type: &str,
         ptr: &browse::RawRecord,
     ) {
-        if ptr.ttl == 0 {
+        // A goodbye, or a PTR already past its TTL (a replay's old
+        // packet), says nothing about the instance being back.
+        if ptr.ttl == 0 || Self::remaining_ttl(ptr) == 0 {
             return;
         }
         let usable = self.query_links();

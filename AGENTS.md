@@ -275,7 +275,8 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   tick asks, for both the poll and the interest view (#509): DUE shows
   a browse only when that tick, or one of the question's link streams,
   sends on some link (never in passive mode or while transmission is
-  on hold); otherwise the projected refresh, or none. A browse on fewer
+  on hold), and comes before any pending refresh; otherwise the
+  refresh (pending or projected), or none. A browse on fewer
   than every usable link names them (`… browse wlan0`, #510), in the
   Questions pane and the dump's `browse_links`.
 * Unique streams ask only where their interest was seen (#511,
@@ -305,8 +306,9 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   the scheduled known answers, recorded as `QueryOrigin::Manual` (LAST
   reads `manual`; no popup). Not §7.3-suppressed (and it consumes an
   overheard entry), uses no refresh attempt, moves no backoff, starts no
-  stream (only postpones an existing one), and a refresh due within 1 s
-  after it waits. Held back within 1 s of any send of that question, for
+  stream (only postpones an existing one, and that question's link
+  streams, by at least 1 s), and a refresh due within 1 s after it
+  waits. Held back within 1 s of any send of that question, for
   NSEC-denied address types, in passive mode and while transmission is
   on hold.
 

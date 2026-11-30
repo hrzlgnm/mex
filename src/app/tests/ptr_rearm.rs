@@ -240,3 +240,76 @@ fn nothing_is_sent_on_a_fresh_ptr_while_transmission_is_on_hold() {
     assert!(sent.is_empty(), "{sent:?}");
     assert_ne!(srv_view(&app).timer, TimerKind::Browse);
 }
+
+#[test]
+fn a_ptr_already_past_its_ttl_re_arms_nothing() {
+    let (mut app, rx) = answered_on(&["eth0"]);
+    // A live TXT keeps eth0 a candidate of the SRV question.
+    ingest(&mut app, &on_link(txt_record("path=/"), "eth0", 2));
+    age_srv_rows(&mut app, WIRE, 130);
+    let mut stale = ptr_on("eth0", 2);
+    stale.received_at = Instant::now() - Duration::from_secs(5000);
+    ingest(&mut app, &stale);
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(sent_on(&sent, rtype::SRV), None);
+}
+
+#[test]
+fn a_manual_query_holds_back_the_re_armed_link_stream() {
+    use crossterm::event::KeyCode;
+    let (mut app, rx) = answered_on(&["eth0"]);
+    ingest(&mut app, &on_link(txt_record("path=/"), "eth0", 2));
+    app.send_queries();
+    // SRV and TXT both gone: one fresh PTR re-arms both on eth0.
+    age_srv_rows(&mut app, WIRE, 130);
+    age_rows(&mut app, WIRE, rtype::TXT, "", 130);
+    ingest(&mut app, &ptr_on("eth0", 2));
+    app.send_queries();
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    render_to_buffer(&app, 120, 40);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
+    super::manual_refresh::cursor_to_question(&mut app, |n, t, s| {
+        t == "SRV" && n.eq_ignore_ascii_case("Test._http._tcp.local.") && s == SELF_SOURCE
+    });
+    rx.try_iter().count();
+    press(&mut app, KeyCode::Char('r'));
+    assert!(sent_on(&rx.try_iter().flatten().collect::<Vec<_>>(), rtype::SRV).is_some());
+    // The re-armed link stream was due within 120 ms: it now waits out
+    // the manual query's one-second spacing.
+    let due = srv_view(&app)
+        .next_due
+        .unwrap()
+        .saturating_duration_since(Instant::now());
+    assert!(
+        due >= Duration::from_millis(900),
+        "next SRV send in {due:?}"
+    );
+    // The TXT question's link stream is no business of the manual SRV
+    // query: still due within its first delay.
+    let txt_due = app
+        .interest_view(&(INSTANCE.to_string(), rtype::TXT))
+        .next_due
+        .unwrap()
+        .saturating_duration_since(Instant::now());
+    assert!(
+        txt_due <= Duration::from_millis(120),
+        "next TXT send in {txt_due:?}"
+    );
+}
+
+#[test]
+fn an_earlier_re_armed_browse_owns_the_due_over_a_pending_maintenance_query() {
+    let (mut app, _rx) = answered_on(&["eth0", "wlan0"]);
+    age_rows(&mut app, WIRE, rtype::SRV, "eth0", 130);
+    age_rows(&mut app, WIRE, rtype::SRV, "wlan0", 100);
+    // wlan0's SRV gets its maintenance query; the next is due at 85%.
+    app.send_queries();
+    assert_eq!(srv_view(&app).timer, TimerKind::Refresh);
+    // eth0's SRV is gone: a fresh PTR there re-arms it, due within 120 ms.
+    ingest(&mut app, &ptr_on("eth0", 2));
+    let view = srv_view(&app);
+    assert_eq!(view.timer, TimerKind::Browse);
+    assert_eq!(view.browse_links, vec!["eth0".to_string()]);
+}
