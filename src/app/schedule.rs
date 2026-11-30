@@ -58,11 +58,6 @@ pub(super) struct Scheduler {
     /// keyed like `continuous` by (lowercased name, type) — see
     /// `provenance_key`. Pruned with dead interests in `evict_expired`.
     query_history: HashMap<(String, u16), InterestQueryState>,
-    /// Enumeration answers learned from `_services._dns-sd._udp.local`
-    /// PTR answers: service type -> (original TTL, received_at, ingress
-    /// interface). Used as known answers on enumeration cache maintenance
-    /// (RFC 6762 §7.1, shared), scoped to the interface they came from.
-    enum_known: HashMap<String, (u32, Instant, String)>,
     /// Whether the startup QU batch was already sent (RFC 6762 §5.4:
     /// QU only on wake/interface-activation batch, QM afterwards).
     startup_qu_sent: bool,
@@ -79,22 +74,15 @@ pub(super) struct Scheduler {
 }
 
 impl Scheduler {
-    /// Learn a service type from an enumeration answer and track it as a
-    /// known answer (RFC 6762 §7.1) until it expires or says goodbye.
-    pub(super) fn note_enum_type(&mut self, target: &str, rec: &browse::RawRecord) {
-        let key = target.to_ascii_lowercase();
-        self.known_types.insert(key.clone());
-        if rec.ttl > 0 {
-            self.enum_known
-                .insert(key, (rec.ttl, rec.received_at, rec.iface.clone()));
-        } else {
-            self.enum_known.remove(&key);
-        }
+    /// Learn a service type from an enumeration answer. Its known
+    /// answers come from the cache's enumeration records (#535).
+    pub(super) fn note_enum_type(&mut self, target: &str) {
+        self.known_types.insert(target.to_ascii_lowercase());
     }
 
     /// Every learned service type, from enumeration or announcements.
     pub(super) fn type_names(&self) -> impl Iterator<Item = &String> {
-        self.known_types.iter().chain(self.enum_known.keys())
+        self.known_types.iter()
     }
 
     /// An answer refreshed this interest: its maintenance summary is done.
@@ -202,10 +190,6 @@ impl Scheduler {
 
     pub(super) fn query_history(&self) -> &HashMap<(String, u16), InterestQueryState> {
         &self.query_history
-    }
-
-    pub(super) fn enum_known(&self) -> &HashMap<String, (u32, Instant, String)> {
-        &self.enum_known
     }
 
     /// Map key for `continuous` and `maintenance`: the name with ASCII
@@ -423,12 +407,9 @@ impl Scheduler {
     }
 
     /// Prune schedules to live interests. `live` holds every
-    /// (lowercased name, type) the cache still has; enumeration known
-    /// answers are added here before they expire at 100% TTL.
-    pub(super) fn evict(&mut self, mut live: HashSet<(String, u16)>) {
-        for t in self.enum_known.keys() {
-            live.insert((t.clone(), rtype::PTR));
-        }
+    /// (lowercased name, type) the cache still has, the types a live
+    /// enumeration record names included.
+    pub(super) fn evict(&mut self, live: HashSet<(String, u16)>) {
         self.maintenance
             .retain(|k, _| live.contains(&(k.0.to_ascii_lowercase(), k.1)));
         self.continuous.retain(|k, _| live.contains(k));
@@ -452,10 +433,8 @@ impl Scheduler {
         // Duplicate QM questions are single-use and short-lived (§7.3).
         self.duplicate_questions
             .retain(|_, (seen, _, _)| seen.elapsed() < DUPLICATE_WINDOW);
-        // Expire enumeration known answers at 100% TTL; prune the type
-        // cache to live interests so it cannot grow without bound.
-        self.enum_known
-            .retain(|_, (ttl, received, _)| received.elapsed().as_secs() as u32 <= *ttl);
+        // Prune the type cache to live interests so it cannot grow
+        // without bound.
         let live_types: HashSet<String> = live
             .iter()
             .filter(|(_, t)| *t == rtype::PTR)
@@ -465,12 +444,10 @@ impl Scheduler {
     }
 
     /// Forget what was learned on `iface`, which went away (#533): the
-    /// duplicate questions overheard there stand in for nothing any more,
-    /// and its enumeration answers are no known answers for the restart
-    /// there, which must hear them again (RFC 6762 §10.4).
+    /// duplicate questions overheard there stand in for nothing any more.
+    /// Its enumeration answers are flushed with the cache (#535).
     pub(super) fn forget_learned_on(&mut self, iface: &str) {
         self.duplicate_questions.retain(|_, (_, _, on)| on != iface);
-        self.enum_known.retain(|_, (_, _, on)| on != iface);
     }
 
     /// Drop the duplicate copy of a question our own manual query just
@@ -566,61 +543,39 @@ impl App {
     /// services and unresolved instances of the type hold — the same
     /// records, per interface, as when each held its copies.
     pub(super) fn known_ptrs(&self, owner: &str) -> Vec<browse::KnownAnswer> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        let mut push_rec = |rec: &browse::RawRecord, out: &mut Vec<browse::KnownAnswer>| {
-            if rec.rtype != rtype::PTR || rec.ttl == 0 {
-                return;
-            }
-            let remaining = rec.remaining_ttl();
-            // u64: twice a 32-bit TTL overflows u32.
-            if u64::from(remaining) * 2 < u64::from(rec.ttl) {
-                return;
-            }
-            let target = rec.rdata.trim_end_matches('.').to_string();
-            if seen.insert((target.clone(), rec.iface.clone())) {
-                out.push(browse::KnownAnswer {
-                    target,
-                    ttl: remaining,
-                    iface: rec.iface.clone(),
-                });
-            }
-        };
-        for s in &self.services {
-            if !s.service_type.eq_ignore_ascii_case(owner) {
-                continue;
-            }
-            for rec in self.records.instance_ptrs(&s.instance, &s.service_type) {
-                push_rec(rec, &mut out);
-            }
-        }
-        for p in &self.unresolved_instances {
-            if !p.service_type.eq_ignore_ascii_case(owner) {
-                continue;
-            }
-            for rec in self.records.instance_ptrs(&p.instance, &p.service_type) {
-                push_rec(rec, &mut out);
-            }
-        }
-        out
+        let rows = self
+            .services
+            .iter()
+            .map(|s| (&s.instance, &s.service_type))
+            .chain(
+                self.unresolved_instances
+                    .iter()
+                    .map(|p| (&p.instance, &p.service_type)),
+            )
+            .filter(|(_, service_type)| service_type.eq_ignore_ascii_case(owner))
+            .flat_map(|(instance, service_type)| {
+                self.records.instance_ptrs(instance, service_type)
+            });
+        known_answers(rows)
     }
 
+    /// Service Type Enumeration's known answers (RFC 6762 §7.1), from the
+    /// cache's enumeration records (#535), as for a type browse: one per
+    /// type and interface it was heard on, so losing one interface never
+    /// costs another its known answer.
     pub(super) fn known_enum_answers(&self) -> Vec<browse::KnownAnswer> {
-        let now = Instant::now();
-        let mut out = Vec::new();
-        for (svc_type, (ttl, received, iface)) in &self.scheduler.enum_known {
-            let elapsed = now.duration_since(*received).as_secs() as u32;
-            let remaining = ttl.saturating_sub(elapsed);
-            if *ttl == 0 || u64::from(remaining) * 2 < u64::from(*ttl) {
-                continue;
-            }
-            out.push(browse::KnownAnswer {
-                target: svc_type.clone(),
-                ttl: remaining,
-                iface: iface.clone(),
-            });
-        }
-        out
+        known_answers(self.records.ptrs_of_type(ENUM_SERVICE))
+    }
+
+    /// The service types a live enumeration record names (#535),
+    /// lowercased: those Service Type Enumeration currently vouches for.
+    pub(super) fn live_enum_types(&self) -> BTreeSet<String> {
+        self.records
+            .ptrs_of_type(ENUM_SERVICE)
+            .into_iter()
+            .filter(|r| r.is_live())
+            .map(|r| r.rdata.trim_end_matches('.').to_ascii_lowercase())
+            .collect()
     }
 
     pub(super) fn maintain_expiring(&mut self) {
@@ -1545,8 +1500,8 @@ impl App {
                     .known_types
                     .insert(p.service_type.to_ascii_lowercase());
             }
-            for t in self.scheduler.enum_known.keys() {
-                self.scheduler.known_types.insert(t.clone());
+            for t in self.live_enum_types() {
+                self.scheduler.known_types.insert(t);
             }
 
             // While no family can transmit, queries would be queued and
@@ -2031,4 +1986,33 @@ impl App {
         };
         own.into_iter().chain(hosts).filter(fresh)
     }
+}
+
+/// Known answers (RFC 6762 §7.1) from cached PTR `rows`: each live one
+/// with at least half its TTL left, sent with its remaining TTL and scoped
+/// to the interface it arrived on, once per target and interface.
+fn known_answers<'a>(
+    rows: impl IntoIterator<Item = &'a browse::RawRecord>,
+) -> Vec<browse::KnownAnswer> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for rec in rows {
+        if rec.rtype != rtype::PTR || rec.ttl == 0 {
+            continue;
+        }
+        let remaining = rec.remaining_ttl();
+        // u64: twice a 32-bit TTL overflows u32.
+        if u64::from(remaining) * 2 < u64::from(rec.ttl) {
+            continue;
+        }
+        let target = rec.rdata.trim_end_matches('.').to_string();
+        if seen.insert((target.to_ascii_lowercase(), rec.iface.clone())) {
+            out.push(browse::KnownAnswer {
+                target,
+                ttl: remaining,
+                iface: rec.iface.clone(),
+            });
+        }
+    }
+    out
 }

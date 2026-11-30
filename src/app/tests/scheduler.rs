@@ -236,24 +236,10 @@ fn eviction_keeps_maintenance_summaries_of_live_names_by_ascii_case_only() {
 }
 
 #[test]
-fn enumeration_goodbye_drops_the_known_answer_but_keeps_the_type() {
+fn an_enumeration_answer_learns_its_type_case_folded() {
     let mut s = Scheduler::default();
-    let mut rec = raw_record(
-        "_services._dns-sd._udp.local.",
-        rtype::PTR,
-        "PTR",
-        "_ipp._tcp.local.",
-        4500,
-    );
-    s.note_enum_type("_IPP._tcp.local", &rec);
-    assert!(s.enum_known().contains_key("_ipp._tcp.local"));
-    rec.ttl = 0;
-    s.note_enum_type("_ipp._tcp.local", &rec);
-    assert!(s.enum_known().is_empty(), "a goodbye is no known answer");
-    assert!(
-        s.known_types().contains("_ipp._tcp.local"),
-        "the type stays learned"
-    );
+    s.note_enum_type("_IPP._tcp.local");
+    assert!(s.known_types().contains("_ipp._tcp.local"));
 }
 
 #[test]

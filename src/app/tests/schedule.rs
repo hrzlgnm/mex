@@ -41,7 +41,7 @@ fn huge_ttl_enumeration_answer_is_a_known_answer_without_overflow() {
     let mut rec = ptr_record(u32::MAX);
     rec.name = "_services._dns-sd._udp.local.".to_string();
     rec.rdata = "_http._tcp.local.".to_string();
-    app.scheduler.note_enum_type("_http._tcp.local", &rec);
+    ingest(&mut app, &rec);
     let kas = app.known_enum_answers();
     assert_eq!(kas.len(), 1);
     assert_eq!(kas[0].target, "_http._tcp.local");
@@ -1131,7 +1131,7 @@ fn enumeration_answers_past_half_their_ttl_are_no_known_answers() {
         120,
     );
     rec.received_at = old;
-    app.scheduler.note_enum_type("_http._tcp.local", &rec);
+    ingest(&mut app, &rec);
     assert!(app.known_enum_answers().is_empty(), "50 of 120 s left");
 }
 
@@ -1299,7 +1299,7 @@ fn enumeration_types_are_browsed_even_after_the_type_cache_was_pruned() {
         "_ipp._tcp.local.",
         4500,
     );
-    app.scheduler.note_enum_type("_ipp._tcp.local", &rec);
+    ingest(&mut app, &rec);
     app.scheduler.known_types_mut().clear();
     app.send_queries();
     assert!(app.scheduler.known_types().contains("_ipp._tcp.local"));
@@ -1403,4 +1403,33 @@ fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance_live() {
     };
     assert!(gone("Test"));
     assert!(!gone("Other"));
+}
+
+#[test]
+fn an_enumeration_goodbye_drops_the_known_answer_then_the_type_at_eviction() {
+    // #535: the known answer is the cache's record, so its goodbye ends it.
+    // The type stays learned until the next eviction pass, which prunes it
+    // since nothing (no live enumeration record, no service) vouches for it.
+    let mut app = App::new().unwrap();
+    let mut rec = raw_record(
+        "_services._dns-sd._udp.local.",
+        rtype::PTR,
+        "PTR",
+        "_ipp._tcp.local.",
+        4500,
+    );
+    ingest(&mut app, &rec);
+    assert_eq!(app.known_enum_answers().len(), 1);
+    rec.ttl = 0;
+    ingest(&mut app, &rec);
+    assert!(
+        app.known_enum_answers().is_empty(),
+        "a goodbye is no known answer"
+    );
+    assert!(app.scheduler.known_types().contains("_ipp._tcp.local"));
+    app.evict_expired();
+    assert!(
+        !app.scheduler.known_types().contains("_ipp._tcp.local"),
+        "nothing vouches for the type any more"
+    );
 }

@@ -240,7 +240,7 @@ impl App {
             // The answer itself files in the cache's PTR store under the
             // enumeration name (#462); the selectable row only notes the
             // packet.
-            self.scheduler.note_enum_type(target, rec);
+            self.scheduler.note_enum_type(target);
             if let Some(entry) = self
                 .enum_entries
                 .iter_mut()

@@ -218,7 +218,7 @@ impl App {
             format!(
                 "{} / {}",
                 self.scheduler.known_types().len(),
-                self.scheduler.enum_known().len()
+                self.live_enum_types().len()
             ),
         );
         for entry in &self.enum_entries {

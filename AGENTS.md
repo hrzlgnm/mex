@@ -264,7 +264,11 @@ terms where they exist, mex's own marked there.
   each instance's SRV/TXT rows once (#461).
 * Known-Answer Suppression is PTR-only (shared records, §7.1): only
   answers with ≥half the original TTL remaining, sent with remaining
-  TTL, scoped to the egress interface.
+  TTL, scoped to the egress interface. They come from the cache's live
+  PTR records, one per target and interface, for a type browse
+  (`App::known_ptrs`) and for Service Type Enumeration alike
+  (`App::known_enum_answers`, the records filed under the enumeration
+  name, #535).
 * QU bit only on the startup enumeration batch, and on the first
   enumeration and browse send of an interface startup begun because the
   interface became usable (RFC 6762 §5.4, #533); everything else is QM.
@@ -282,14 +286,16 @@ terms where they exist, mex's own marked there.
   rather than reading `received_at`, and the dump adds
   `topology_flushed_secs`. What was only heard there goes gone (#531);
   copies heard on other interfaces stay live. The interface's address
-  denials, duplicate questions and enumeration known answers go with it
-  (`Scheduler::forget_learned_on`), so the restart there hears those
-  types again. Out-of-scope sightings and Questions rows keep their own
+  denials and duplicate questions go with it
+  (`Scheduler::forget_learned_on`); its enumeration answers are flushed
+  records, so the restart there lists none of them as known answers and
+  hears those types again, while other interfaces keep theirs. Out-of-scope sightings and Questions rows keep their own
   lifetimes. One info line names the interface and how many services,
   unresolved instances and hosts went gone.
 * A/AAAA query names keep wire case.
 * No queries for dead interests: `evict_expired` prunes `continuous`,
-  `maintenance`, `enum_known`, `known_types` to live names, and gone
+  `maintenance`, `known_types` to live names (the types a live
+  enumeration record names included, `App::live_enum_types`), and gone
   services and unresolved instances drive no interest (#531).
 * Records show the ingress interface (`%iface` for IPv6 link-local,
   `@iface` otherwise) from IP_PKTINFO.

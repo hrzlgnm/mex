@@ -216,8 +216,8 @@ fn enum_query_kas_never_become_answers() {
         "query KAs must not become enumeration answers"
     );
     assert!(
-        app.scheduler.enum_known().is_empty(),
-        "query KAs must not seed known-answer bookkeeping"
+        app.known_enum_answers().is_empty(),
+        "query KAs must not seed known answers"
     );
     assert!(app.scheduler.known_types().is_empty());
 
@@ -231,7 +231,10 @@ fn enum_query_kas_never_become_answers() {
     let ev = event_for(&ans);
     app.ingest_event(&ev);
     assert_eq!(app.enum_ordered_answers(&app.enum_entries[0]).len(), 1);
-    assert!(app.scheduler.enum_known().contains_key("_dacp._tcp.local"));
+    assert!(app
+        .known_enum_answers()
+        .iter()
+        .any(|k| k.target == "_dacp._tcp.local"));
     assert!(app.scheduler.known_types().contains("_dacp._tcp.local"));
 }
 
@@ -1605,7 +1608,7 @@ fn a_query_s_additional_records_are_never_filed_nor_known_answers() {
     app.ingest_event(&ev);
     assert_eq!(app.enum_entries[0].questions.len(), 1);
     assert!(app.enum_ordered_answers(&app.enum_entries[0]).is_empty());
-    assert!(app.scheduler.enum_known().is_empty());
+    assert!(app.known_enum_answers().is_empty());
     assert!(app.sightings.is_empty(), "{:#?}", app.sightings.len());
     let duplicate_questions = app
         .scheduler

@@ -1835,6 +1835,11 @@ impl App {
         // retains below stay O(1) `contains` lookups.
         let mut live: HashSet<(String, u16)> = HashSet::new();
         live.insert((ENUM_SERVICE.to_string(), rtype::PTR));
+        // The types a live enumeration record names stay live interests
+        // until that record expires (#535).
+        for t in self.live_enum_types() {
+            live.insert((t, rtype::PTR));
+        }
         for entry in &self.enum_entries {
             live.insert((entry.name.to_ascii_lowercase(), rtype::PTR));
             // The row's PTRs are the cache's, filed under the

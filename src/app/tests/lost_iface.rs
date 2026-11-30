@@ -567,3 +567,58 @@ fn a_flushed_srv_with_the_largest_ttl_gets_no_cache_maintenance() {
         app.scheduler.maintenance()
     );
 }
+
+// --- #535: enumeration known answers come from the cache, per interface ---
+
+/// An enumeration answer naming `_http._tcp`, heard on `iface`.
+fn enum_answer_on(iface: &str, index: u32) -> browse::RawRecord {
+    on_iface(
+        raw_record(
+            "_services._dns-sd._udp.local.",
+            rtype::PTR,
+            "PTR",
+            "_http._tcp.local.",
+            4500,
+        ),
+        iface,
+        index,
+    )
+}
+
+/// The enumeration known answers by interface: (target, interface).
+fn enum_kas(app: &App) -> Vec<(String, String)> {
+    let mut kas: Vec<(String, String)> = app
+        .known_enum_answers()
+        .into_iter()
+        .map(|k| (k.target.to_ascii_lowercase(), k.iface))
+        .collect();
+    kas.sort();
+    kas
+}
+
+#[test]
+fn a_type_heard_on_two_interfaces_is_a_known_answer_on_both() {
+    let mut app = heard_on(&[]);
+    ingest(&mut app, &enum_answer_on("eth0", 2));
+    ingest(&mut app, &enum_answer_on("wlan0", 3));
+    assert_eq!(
+        enum_kas(&app),
+        [
+            ("_http._tcp.local".to_string(), "eth0".to_string()),
+            ("_http._tcp.local".to_string(), "wlan0".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn losing_one_interface_keeps_the_other_s_enumeration_known_answer() {
+    let mut app = heard_on(&[]);
+    ingest(&mut app, &enum_answer_on("eth0", 2));
+    // Heard on wlan0 last.
+    ingest(&mut app, &enum_answer_on("wlan0", 3));
+    lose_wlan0(&mut app);
+    assert_eq!(
+        enum_kas(&app),
+        [("_http._tcp.local".to_string(), "eth0".to_string())]
+    );
+}
