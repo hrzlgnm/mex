@@ -1319,3 +1319,73 @@ fn local_addresses_are_refreshed_every_ten_seconds() {
     app.send_queries();
     assert!(app.last_ip_refresh.elapsed() < LOCAL_IPS_REFRESH);
 }
+
+// --- #527: an unresolved instance lives as long as its live PTR ---
+
+/// A lone PTR (TTL 4500, no SRV ever) filed `age` seconds ago, its
+/// unresolved instance last touched then too, as with no traffic since.
+fn lone_ptr_aged(age: u64) -> App {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    assert!(app.services.is_empty());
+    assert_eq!(app.unresolved_instances.len(), 1);
+    let past = Instant::now() - Duration::from_secs(age);
+    for p in &mut app.unresolved_instances {
+        p.last_seen = past;
+    }
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local") {
+        rec.received_at = past;
+    }
+    app
+}
+
+#[test]
+fn a_lone_ptr_keeps_its_unresolved_instance_and_maintenance_past_the_grace() {
+    // 3700 s of 4500 (82%): the PTR is live and inside its maintenance window.
+    let mut app = lone_ptr_aged(3700);
+    app.evict_expired();
+    assert_eq!(app.unresolved_instances.len(), 1, "the live PTR keeps it");
+    app.maintain_expiring();
+    assert!(
+        app.scheduler
+            .maintenance()
+            .contains_key(&("_http._tcp.local".to_string(), rtype::PTR)),
+        "the PTR gets its cache maintenance"
+    );
+    // Its SRV is still wanted, so the continuous query keeps asking.
+    app.poll_continuous();
+    assert!(
+        app.scheduler
+            .continuous()
+            .contains_key(&Scheduler::continuous_key(
+                "Test._http._tcp.local",
+                rtype::SRV
+            )),
+        "the SRV is still asked"
+    );
+}
+
+#[test]
+fn an_unresolved_instance_goes_once_its_ptr_has_lapsed_past_the_grace() {
+    // 4500 s TTL plus the 120 s grace, and then some.
+    let mut app = lone_ptr_aged(4700);
+    app.evict_expired();
+    assert!(app.unresolved_instances.is_empty());
+}
+
+#[test]
+fn a_goodbye_leaves_the_unresolved_instance_only_the_grace() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    let mut bye = ptr_record(0);
+    bye.received_at = Instant::now() - Duration::from_secs(200);
+    ingest(&mut app, &bye);
+    for p in &mut app.unresolved_instances {
+        p.last_seen = Instant::now() - Duration::from_secs(200);
+    }
+    app.evict_expired();
+    assert!(
+        app.unresolved_instances.is_empty(),
+        "a goodbye 200 s ago ends it"
+    );
+}

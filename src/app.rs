@@ -1683,8 +1683,24 @@ impl App {
         if services_expired > 0 {
             self.touch();
         }
-        self.unresolved_instances
-            .retain(|p| now.duration_since(p.last_seen) < grace);
+        // An unresolved instance lives as long as its rows do, as a service
+        // lives while its PTR does (#527): a PTR, or a TXT ahead of its
+        // SRV, keeps it until the row lapsed past the grace, so its PTR's
+        // cache maintenance and its SRV/TXT questions go on with no
+        // traffic. A goodbye (TTL 0) leaves it only the grace.
+        let records = &self.records;
+        let row_holds = |r: &browse::RawRecord| {
+            now.saturating_duration_since(r.received_at)
+                < Duration::from_secs(u64::from(r.ttl)) + grace
+        };
+        self.unresolved_instances.retain(|p| {
+            now.duration_since(p.last_seen) < grace
+                || records
+                    .instance_ptrs(&p.instance, &p.service_type)
+                    .into_iter()
+                    .chain(records.instance_rows(&service_key(&p.instance, &p.service_type)))
+                    .any(row_holds)
+        });
         // Denials live for their NSEC's TTL and only while their service
         // (or unresolved instance) does: pruned after both were pruned, so a
         // returning instance never inherits a stale denial.
