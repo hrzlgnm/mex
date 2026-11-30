@@ -60,7 +60,7 @@ impl App {
         // as our own do (`route_own_question`), and move to the service on
         // promotion.
         if !is_enum_name(&name) {
-            for p in &mut self.pending_instances {
+            for p in &mut self.unresolved_instances {
                 let full =
                     crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
                 if full == name || p.service_type.to_ascii_lowercase() == name {
@@ -215,7 +215,7 @@ impl App {
                 );
             }
         }
-        for p in &mut self.pending_instances {
+        for p in &mut self.unresolved_instances {
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
             if full == key || p.service_type.to_ascii_lowercase() == key {

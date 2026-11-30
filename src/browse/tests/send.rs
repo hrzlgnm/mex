@@ -38,7 +38,7 @@ fn instance_names_with_spaces_and_punctuation_reach_the_wire() {
         record_type: TYPE::SRV,
         known_answers: Vec::new(),
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     });
     assert_eq!(ev.questions.len(), 1);
     assert_eq!(ev.questions[0].name, format!("{name}."));
@@ -55,7 +55,7 @@ fn utf8_instance_names_survive_the_wire_round_trip() {
         record_type: TYPE::SRV,
         known_answers: Vec::new(),
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     });
     assert_eq!(ev.questions[0].name, format!("{name}."));
 }
@@ -108,7 +108,7 @@ fn dotted_instance_query_round_trips_in_presentation_form() {
         record_type: TYPE::SRV,
         known_answers: Vec::new(),
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     });
     assert_eq!(ev.questions[0].name, format!("{name}."));
     assert_eq!(
@@ -128,7 +128,7 @@ fn known_answers_with_spaces_are_sent() {
             iface: String::new(),
         }],
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     });
     assert_eq!(ev.query_kas.len(), 1);
     assert_eq!(ev.query_kas[0].rdata, "Denon AVR-X1400H._http._tcp.local.");
@@ -151,7 +151,7 @@ fn oversized_ka_list_truncates_but_keeps_question() {
             record_type: TYPE::PTR,
             known_answers: kas,
             qu: false,
-            links: Vec::new(),
+            ifaces: Vec::new(),
         },
         "",
     )
@@ -204,7 +204,7 @@ fn own_copies_expire_and_are_bounded() {
 
 #[test]
 fn only_successfully_sent_copies_are_remembered() {
-    let links = [("eth0".to_string(), 2u32)];
+    let ifaces = [("eth0".to_string(), 2u32)];
     let mut failures = SendFailures::default();
     let mut copies = SentCopies::default();
     let socket = FakeSocket::default();
@@ -214,7 +214,7 @@ fn only_successfully_sent_copies_are_remembered() {
         &[ptr_query()],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut failures,
         &mut copies,
     );
@@ -225,7 +225,7 @@ fn only_successfully_sent_copies_are_remembered() {
         &[ptr_query()],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut failures,
         &mut copies,
     );
@@ -237,14 +237,14 @@ fn each_copy_is_pinned_right_before_it_is_sent() {
     // The egress pin is socket-wide: pinning every link first would
     // send all copies out of the last one.
     let socket = FakeSocket::default();
-    let links = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
+    let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
     let mut failures = SendFailures::default();
     send_on_all_interfaces(
         &socket,
         &[ptr_query()],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut failures,
         &mut SentCopies::default(),
     );
@@ -260,20 +260,20 @@ fn each_copy_is_pinned_right_before_it_is_sent() {
 }
 
 #[test]
-fn failed_pin_skips_only_that_links_copy() {
+fn failed_pin_skips_only_that_iface_s_copy() {
     let eth0 = Ipv4Addr::new(192, 168, 1, 2);
     let wlan0 = Ipv4Addr::new(10, 0, 0, 2);
     let socket = FakeSocket {
         failing_pin: Some(Egress::V4(eth0)),
         ..FakeSocket::default()
     };
-    let links = [("eth0".to_string(), eth0), ("wlan0".to_string(), wlan0)];
+    let ifaces = [("eth0".to_string(), eth0), ("wlan0".to_string(), wlan0)];
     let mut failures = SendFailures::default();
     send_on_all_interfaces(
         &socket,
         &[ptr_query()],
         Family::V4,
-        &links,
+        &ifaces,
         &[],
         &mut failures,
         &mut SentCopies::default(),
@@ -300,17 +300,17 @@ fn failed_pin_skips_only_that_links_copy() {
 }
 
 #[test]
-fn send_failure_is_recorded_until_the_link_recovers() {
+fn send_failure_is_recorded_until_the_iface_recovers() {
     let socket = FakeSocket::default();
     socket.failing_send.set(true);
-    let links = [("eth0".to_string(), 2u32)];
+    let ifaces = [("eth0".to_string(), 2u32)];
     let mut failures = SendFailures::default();
     send_on_all_interfaces(
         &socket,
         &[ptr_query()],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut failures,
         &mut SentCopies::default(),
     );
@@ -330,7 +330,7 @@ fn send_failure_is_recorded_until_the_link_recovers() {
         &[ptr_query()],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut failures,
         &mut SentCopies::default(),
     );
@@ -342,7 +342,7 @@ fn send_failure_is_recorded_until_the_link_recovers() {
 }
 
 #[test]
-fn no_usable_link_means_no_send_target() {
+fn no_usable_iface_means_no_send_target() {
     // An empty list never falls back to an unpinned copy (which
     // would leave by the default interface, maybe an unselected one).
     assert!(send_targets(Family::V4, &[], &[]).is_empty());
@@ -364,7 +364,7 @@ fn no_usable_link_means_no_send_target() {
 }
 
 #[test]
-fn one_pinned_target_per_usable_link() {
+fn one_pinned_target_per_usable_iface() {
     let v4 = [
         ("eth0".to_string(), Ipv4Addr::new(192, 168, 1, 2)),
         ("wlan0".to_string(), Ipv4Addr::new(10, 0, 0, 2)),
@@ -375,12 +375,12 @@ fn one_pinned_target_per_usable_link() {
         send_targets(Family::V4, &v4, &v6),
         [
             SendTarget {
-                link: "eth0",
+                iface: "eth0",
                 dest: mdns_v4,
                 egress: Egress::V4(Ipv4Addr::new(192, 168, 1, 2)),
             },
             SendTarget {
-                link: "wlan0",
+                iface: "wlan0",
                 dest: mdns_v4,
                 egress: Egress::V4(Ipv4Addr::new(10, 0, 0, 2)),
             },
@@ -389,7 +389,7 @@ fn one_pinned_target_per_usable_link() {
     assert_eq!(
         send_targets(Family::V6, &v4, &v6),
         [SendTarget {
-            link: "eth0",
+            iface: "eth0",
             dest: mdns_dest_v6(2),
             egress: Egress::V6(2),
         }],
@@ -450,7 +450,7 @@ fn send_failures_log_once_per_kind_until_recovery() {
 }
 
 #[test]
-fn send_failures_forget_pruned_links() {
+fn send_failures_forget_pruned_ifaces() {
     use std::io::ErrorKind::NetworkUnreachable;
     use SendOp::Send;
     let failed = Some(SendLog::Failed);
@@ -459,7 +459,7 @@ fn send_failures_forget_pruned_links() {
     failures.record_failure(Family::V4, "wlan0", Send, NetworkUnreachable);
     failures.record_failure(Family::V6, "eth0", Send, NetworkUnreachable);
     // eth0 left the v4 list; the v6 list is unaffected.
-    failures.retain_links(Family::V4, ["wlan0"]);
+    failures.retain_ifaces(Family::V4, ["wlan0"]);
     assert_eq!(
         failures.record_failure(Family::V4, "eth0", Send, NetworkUnreachable),
         failed
@@ -473,7 +473,7 @@ fn send_failures_forget_pruned_links() {
         None
     );
     // A pruned link that comes back and succeeds logs no recovery.
-    failures.retain_links(Family::V4, ["wlan0"]);
+    failures.retain_ifaces(Family::V4, ["wlan0"]);
     assert_eq!(failures.record_success(Family::V4, "eth0"), None);
 }
 
@@ -488,7 +488,7 @@ fn ptr_query() -> QueryRequest {
         record_type: TYPE::PTR,
         known_answers: Vec::new(),
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     }
 }
 
@@ -501,14 +501,14 @@ fn repeat_pin_failure_still_skips_the_copy() {
         failing_pin: Some(Egress::V4(eth0)),
         ..FakeSocket::default()
     };
-    let links = [("eth0".to_string(), eth0)];
+    let ifaces = [("eth0".to_string(), eth0)];
     let mut failures = SendFailures::default();
     for _ in 0..2 {
         send_on_all_interfaces(
             &socket,
             &[ptr_query()],
             Family::V4,
-            &links,
+            &ifaces,
             &[],
             &mut failures,
             &mut SentCopies::default(),
@@ -526,7 +526,7 @@ fn repeat_send_failure_is_not_remembered_as_sent() {
     // taken for our own loopback copy later.
     let socket = FakeSocket::default();
     socket.failing_send.set(true);
-    let links = [("eth0".to_string(), 2u32)];
+    let ifaces = [("eth0".to_string(), 2u32)];
     let mut failures = SendFailures::default();
     let mut sent = SentCopies::default();
     for _ in 0..2 {
@@ -535,7 +535,7 @@ fn repeat_send_failure_is_not_remembered_as_sent() {
             &[ptr_query()],
             Family::V6,
             &[],
-            &links,
+            &ifaces,
             &mut failures,
             &mut sent,
         );
@@ -717,16 +717,16 @@ fn own_queries_keep_opcode_zero() {
 // --- #431: each copy that left is reported as our own send ---
 
 #[test]
-fn each_sent_copy_is_reported_with_its_link_family_and_question() {
+fn each_sent_copy_is_reported_with_its_iface_family_and_question() {
     let socket = FakeSocket::default();
-    let links = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
+    let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
     let before = Instant::now();
     let sent = send_on_all_interfaces(
         &socket,
         &[ptr_query()],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut SendFailures::default(),
         &mut SentCopies::default(),
     );
@@ -768,13 +768,13 @@ fn each_sent_copy_is_reported_with_its_link_family_and_question() {
 fn failed_or_unencodable_copies_are_not_reported() {
     let eth0 = Ipv4Addr::new(192, 168, 1, 2);
     let wlan0 = Ipv4Addr::new(10, 0, 0, 2);
-    let links = [("eth0".to_string(), eth0), ("wlan0".to_string(), wlan0)];
+    let ifaces = [("eth0".to_string(), eth0), ("wlan0".to_string(), wlan0)];
     let send = |socket: &FakeSocket, req: &QueryRequest| {
         send_on_all_interfaces(
             socket,
             std::slice::from_ref(req),
             Family::V4,
-            &links,
+            &ifaces,
             &[],
             &mut SendFailures::default(),
             &mut SentCopies::default(),
@@ -786,8 +786,8 @@ fn failed_or_unencodable_copies_are_not_reported() {
         ..FakeSocket::default()
     };
     let sent = send(&socket, &ptr_query());
-    let links_sent: Vec<_> = sent.iter().map(|s| s.iface.as_str()).collect();
-    assert_eq!(links_sent, ["wlan0"]);
+    let ifaces_sent: Vec<_> = sent.iter().map(|s| s.iface.as_str()).collect();
+    assert_eq!(ifaces_sent, ["wlan0"]);
     // A failed send reports nothing.
     let socket = FakeSocket::default();
     socket.failing_send.set(true);
@@ -809,7 +809,7 @@ fn ask(name: &str, rtype: TYPE) -> QueryRequest {
         record_type: rtype,
         known_answers: Vec::new(),
         qu: false,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     }
 }
 
@@ -992,32 +992,32 @@ fn a_codec_failure_ends_the_batch_without_a_panic() {
 }
 
 #[test]
-fn every_packet_of_a_batch_leaves_on_every_link() {
+fn every_packet_of_a_batch_leaves_on_every_iface() {
     // Two packets (the batch splits) on two links: each pinned once,
     // every copy remembered and reported with its own questions.
     let socket = FakeSocket::default();
-    let links = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
+    let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
     let batch: Vec<_> = (0..6)
         .map(|i| ptr_with_kas(&format!("_svc{i}._tcp.local"), 120, ""))
         .collect();
-    let per_link = encode_batch(&batch, "eth0").len();
-    assert!(per_link > 1);
+    let per_iface = encode_batch(&batch, "eth0").len();
+    assert!(per_iface > 1);
     let mut copies = SentCopies::default();
     let sent = send_on_all_interfaces(
         &socket,
         &batch,
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut SendFailures::default(),
         &mut copies,
     );
     let calls = socket.calls.borrow();
     let pins: Vec<_> = calls.iter().filter(|c| c.starts_with("pin")).collect();
     assert_eq!(pins, ["pin V6(2)", "pin V6(3)"]);
-    assert_eq!(calls.len(), 2 + 2 * per_link);
-    assert_eq!(sent.len(), 2 * per_link);
-    assert_eq!(copies.recent.len(), 2 * per_link);
+    assert_eq!(calls.len(), 2 + 2 * per_iface);
+    assert_eq!(sent.len(), 2 * per_iface);
+    assert_eq!(copies.recent.len(), 2 * per_iface);
     let eth0_questions: usize = sent
         .iter()
         .filter(|s| s.iface == "eth0")
@@ -1029,11 +1029,11 @@ fn every_packet_of_a_batch_leaves_on_every_link() {
 // --- #441: a question limited to some links goes out only there ---
 
 #[test]
-fn a_question_for_one_link_leaves_only_on_that_link() {
+fn a_question_for_one_iface_leaves_only_on_that_iface() {
     let socket = FakeSocket::default();
-    let links = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
+    let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
     let only_wlan0 = QueryRequest {
-        links: vec!["wlan0".to_string()],
+        ifaces: vec!["wlan0".to_string()],
         ..ptr_query()
     };
     let everywhere = ask("Host.local", TYPE::A);
@@ -1042,7 +1042,7 @@ fn a_question_for_one_link_leaves_only_on_that_link() {
         &[only_wlan0, everywhere],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut SendFailures::default(),
         &mut SentCopies::default(),
     );
@@ -1054,11 +1054,11 @@ fn a_question_for_one_link_leaves_only_on_that_link() {
 }
 
 #[test]
-fn a_link_with_nothing_to_ask_gets_no_copy() {
+fn an_iface_with_nothing_to_ask_gets_no_copy() {
     let socket = FakeSocket::default();
-    let links = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
+    let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
     let only_wlan0 = QueryRequest {
-        links: vec!["wlan0".to_string()],
+        ifaces: vec!["wlan0".to_string()],
         ..ptr_query()
     };
     send_on_all_interfaces(
@@ -1066,7 +1066,7 @@ fn a_link_with_nothing_to_ask_gets_no_copy() {
         &[only_wlan0],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut SendFailures::default(),
         &mut SentCopies::default(),
     );
@@ -1080,9 +1080,9 @@ fn a_link_with_nothing_to_ask_gets_no_copy() {
 // --- #443: our sends report the known answers they listed ---
 
 #[test]
-fn each_sent_copy_reports_the_known_answers_it_listed_on_its_link() {
+fn each_sent_copy_reports_the_known_answers_it_listed_on_its_iface() {
     let socket = FakeSocket::default();
-    let links = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
+    let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
     let mut req = ptr_with_kas("_http._tcp.local", 1, "eth0");
     req.known_answers.push(KnownAnswer {
         target: "Elsewhere._http._tcp.local".to_string(),
@@ -1094,7 +1094,7 @@ fn each_sent_copy_reports_the_known_answers_it_listed_on_its_link() {
         &[req],
         Family::V6,
         &[],
-        &links,
+        &ifaces,
         &mut SendFailures::default(),
         &mut SentCopies::default(),
     );

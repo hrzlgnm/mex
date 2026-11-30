@@ -15,7 +15,7 @@ pub fn local_ips() -> HashSet<IpAddr> {
 /// demand from `if_addrs` (same source as the listener joins), so the App
 /// thread sees link changes without new thread communication.
 #[derive(Debug, Clone, Default)]
-pub struct LinkStats {
+pub struct InterfaceStats {
     /// Usable v4 links: (interface name, address).
     pub v4: Vec<(String, Ipv4Addr)>,
     /// Usable v6 links: (interface name, index).
@@ -31,16 +31,16 @@ pub struct LinkStats {
 /// default skip policy, or the selected usable links under an explicit
 /// selection (which overrides the policy). Unselected usable links are
 /// reported as skipped so the snapshot still enumerates every link.
-pub fn link_stats(selection: Option<&HashSet<String>>) -> LinkStats {
-    link_stats_in(&if_addrs::get_if_addrs().unwrap_or_default(), selection)
+pub fn iface_stats(selection: Option<&HashSet<String>>) -> InterfaceStats {
+    iface_stats_in(&if_addrs::get_if_addrs().unwrap_or_default(), selection)
 }
 
-/// `link_stats` over a given if-addrs listing.
-pub(super) fn link_stats_in(
+/// `iface_stats` over a given if-addrs listing.
+pub(super) fn iface_stats_in(
     ifaces: &[if_addrs::Interface],
     selection: Option<&HashSet<String>>,
-) -> LinkStats {
-    let mut stats = LinkStats::default();
+) -> InterfaceStats {
+    let mut stats = InterfaceStats::default();
     let mut seen_v4 = HashSet::new();
     let mut seen_v6 = HashSet::new();
     let mut seen_skipped = HashSet::new();
@@ -88,7 +88,7 @@ pub(super) fn link_stats_in(
 /// every link, including ones skipped for multicast joins.
 pub(super) type SubnetMap = HashMap<u32, Vec<(IpAddr, IpAddr)>>;
 
-pub(super) fn link_maps() -> (HashMap<u32, String>, SubnetMap) {
+pub(super) fn iface_maps() -> (HashMap<u32, String>, SubnetMap) {
     let mut names = HashMap::new();
     let mut subnets: SubnetMap = HashMap::new();
     for iface in if_addrs::get_if_addrs().unwrap_or_default() {
@@ -107,8 +107,8 @@ pub(super) fn link_maps() -> (HashMap<u32, String>, SubnetMap) {
 /// since the last 10s refresh. Re-queries if-addrs once per unknown
 /// index (remembered in `unknown` until the next refresh) so a
 /// permanently unmapped index costs one scan, not one per packet.
-/// The scan is injected for testing; the listener passes `link_maps`.
-pub(super) fn backfill_link(
+/// The scan is injected for testing; the listener passes `iface_maps`.
+pub(super) fn backfill_iface(
     ifindex: u32,
     ifnames: &mut HashMap<u32, String>,
     subnets: &mut SubnetMap,

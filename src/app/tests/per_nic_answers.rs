@@ -118,12 +118,12 @@ fn foreign_responder_expiry_leaves_only_the_host() {
 }
 
 #[test]
-fn cursor_and_txt_expansion_stay_on_their_link() {
+fn cursor_and_txt_expansion_stay_on_their_iface() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
     let txt = |iface: &str, ifindex| {
-        on_link(
+        on_iface(
             raw_record(
                 "Test._http._tcp.local.",
                 rtype::TXT,
@@ -188,10 +188,10 @@ fn a_stale_copy_does_not_shadow_a_live_one() {
 }
 
 #[test]
-fn goodbye_on_one_link_keeps_a_service_announced_on_another_active() {
+fn goodbye_on_one_iface_keeps_a_service_announced_on_another_active() {
     let mut app = App::new().unwrap();
-    let ptr = |ttl| on_link(ptr_record(ttl), "eth0", 2);
-    let ptr_wlan = |ttl| on_link(ptr_record(ttl), "wlan0", 3);
+    let ptr = |ttl| on_iface(ptr_record(ttl), "eth0", 2);
+    let ptr_wlan = |ttl| on_iface(ptr_record(ttl), "wlan0", 3);
     ingest(&mut app, &ptr(4500));
     ingest(&mut app, &ptr_wlan(4500));
     ingest(&mut app, &srv_record(120));

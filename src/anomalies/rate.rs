@@ -100,7 +100,7 @@ type AskingKey = (String, u16, SocketAddr);
 
 /// An ingress link: interface name and index, so two unnamed links stay
 /// two.
-type Link = (String, u32);
+type Iface = (String, u32);
 
 fn asking_key(name: &str, rtype: u16, source: SocketAddr) -> AskingKey {
     (name.to_ascii_lowercase(), rtype, source)
@@ -114,14 +114,14 @@ fn asking_key(name: &str, rtype: u16, source: SocketAddr) -> AskingKey {
 /// in the address).
 pub(super) struct QuestionTally<T> {
     all: HashMap<AskingKey, T>,
-    per_link: HashMap<(AskingKey, String), T>,
+    per_iface: HashMap<(AskingKey, String), T>,
 }
 
 impl<T: Default> QuestionTally<T> {
     pub(super) fn new() -> Self {
         Self {
             all: HashMap::new(),
-            per_link: HashMap::new(),
+            per_iface: HashMap::new(),
         }
     }
 
@@ -133,7 +133,7 @@ impl<T: Default> QuestionTally<T> {
             let key = asking_key(&q.name, q.rtype, q.source);
             if in_packet.insert(key.clone()) {
                 add(self.all.entry(key.clone()).or_default(), q);
-                add(self.per_link.entry((key, q.source_label())).or_default(), q);
+                add(self.per_iface.entry((key, q.source_label())).or_default(), q);
             }
         }
     }
@@ -144,7 +144,7 @@ impl<T: Default> QuestionTally<T> {
         if q.source_label == q.source.to_string() {
             self.all.get(&key)
         } else {
-            self.per_link.get(&(key, q.source_label.clone()))
+            self.per_iface.get(&(key, q.source_label.clone()))
         }
     }
 }
@@ -174,7 +174,7 @@ pub(super) fn check_query_rate(
     }
     // Each question's askings, per link: one querier asking once on each
     // of two links is not a repeat.
-    let mut times: HashMap<AskingKey, HashMap<Link, Vec<Instant>>> = HashMap::new();
+    let mut times: HashMap<AskingKey, HashMap<Iface, Vec<Instant>>> = HashMap::new();
     for ev in events.iter().filter(|ev| !ev.is_probe()) {
         let mut in_packet = HashSet::new();
         for q in ev
@@ -183,34 +183,34 @@ pub(super) fn check_query_rate(
             .filter(|q| is_continuous_querier(&q.source))
         {
             let key = asking_key(&q.name, q.rtype, q.source);
-            let link = (q.iface.clone(), q.ifindex);
-            if in_packet.insert((key.clone(), link.clone())) {
+            let iface = (q.iface.clone(), q.ifindex);
+            if in_packet.insert((key.clone(), iface.clone())) {
                 times
                     .entry(key)
                     .or_default()
-                    .entry(link)
+                    .entry(iface)
                     .or_default()
                     .push(ev.received_at);
             }
         }
     }
-    let mut verdicts: HashMap<(AskingKey, Option<Link>), Option<Repeats>> = HashMap::new();
+    let mut verdicts: HashMap<(AskingKey, Option<Iface>), Option<Repeats>> = HashMap::new();
     for q in questions
         .iter()
         .filter(|q| is_continuous_querier(&q.source))
     {
         let key = asking_key(q.name, q.rtype, q.source);
-        let link = q.link.map(|(iface, index)| (iface.to_string(), index));
+        let iface = q.iface.map(|(iface, index)| (iface.to_string(), index));
         // A sighting is one asking on its own link, judged on that link. A
         // row stands for every link the querier asked on: its worst link
         // (the shortest gap) decides.
         let verdict = verdicts
-            .entry((key.clone(), link.clone()))
+            .entry((key.clone(), iface.clone()))
             .or_insert_with(|| {
-                let links = times.get(&key)?;
-                match &link {
-                    Some(link) => repeats(links.get(link)?.clone()),
-                    None => links
+                let ifaces = times.get(&key)?;
+                match &iface {
+                    Some(iface) => repeats(ifaces.get(iface)?.clone()),
+                    None => ifaces
                         .values()
                         .filter_map(|t| repeats(t.clone()))
                         .min_by_key(|r| r.min_gap),
@@ -241,7 +241,7 @@ pub(super) fn check_query_rate(
 /// Identity of one record transmission: the owner name folded ASCII-only
 /// (RFC 6762 §16), the type, the content, the responder address, and its
 /// link (interface name and index, so two unnamed links stay two).
-type SendKey = (String, u16, String, SocketAddr, Link);
+type SendKey = (String, u16, String, SocketAddr, Iface);
 
 /// A record's content as an identity: one record sent twice, or listed
 /// twice, compares equal.
@@ -318,7 +318,7 @@ struct Probe<'a> {
 /// One device asking one question on one link: the device identity
 /// (`DeviceLabel::id`), the question name folded ASCII-only, its type,
 /// and the link.
-type DeviceAskingKey = (String, String, u16, Link);
+type DeviceAskingKey = (String, String, u16, Iface);
 
 /// Multicast record sends in the retained packets, indexed once per
 /// analysis so every row is checked against them cheaply (#407).
@@ -552,7 +552,7 @@ impl<'a> MulticastIndex<'a> {
     /// one-second floor (RFC 6762 §6, §8.2, §9).
     fn probe_conflicts(&self, probe: &Probe<'a>, rec: &RawRecord, at: Instant) -> bool {
         let name = rec.name.to_ascii_lowercase();
-        let link = (rec.iface.clone(), rec.ifindex);
+        let iface = (rec.iface.clone(), rec.ifindex);
         // First, see whether the probe proposes anything for this name.
         let mut proposed_any = false;
         for pr in probe.authority.iter().copied() {
@@ -565,7 +565,7 @@ impl<'a> MulticastIndex<'a> {
                 pr.rtype,
                 record_content(pr),
                 rec.source,
-                link.clone(),
+                iface.clone(),
             );
             // Responder has not multicast this type+content: a real
             // conflict, so the probe defends the name.
@@ -864,12 +864,12 @@ impl<'a> MulticastIndex<'a> {
             .take_while(|ev| at.saturating_duration_since(ev.received_at) <= MIN_GAP)
             .filter(|ev| ev.source != rec.source && !ev.is_probe())
             .filter_map(|ev| {
-                let on_link: Vec<&RawRecord> = ev
+                let on_iface: Vec<&RawRecord> = ev
                     .questions
                     .iter()
                     .filter(|q| q.iface == rec.iface && q.ifindex == rec.ifindex)
                     .collect();
-                pick_question(&on_link, rec, names, |q| (q.name.as_str(), q.rtype))
+                pick_question(&on_iface, rec, names, |q| (q.name.as_str(), q.rtype))
                     .map(|q| (ev.received_at, *q))
             })
             .collect()
@@ -1021,10 +1021,10 @@ impl<'a> MulticastIndex<'a> {
                     continue;
                 }
                 let ev = &self.events[q.packet];
-                let on_link = ev.questions.iter().any(|q| {
+                let on_iface = ev.questions.iter().any(|q| {
                     q.iface == rec.iface && q.ifindex == rec.ifindex && asks(&q.name, q.rtype)
                 });
-                if !on_link {
+                if !on_iface {
                     continue;
                 }
                 asked = true;

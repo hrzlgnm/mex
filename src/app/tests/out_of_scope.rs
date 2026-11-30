@@ -142,7 +142,7 @@ fn sighting_on_shared_host_is_recorded_once_for_the_host() {
 }
 
 #[test]
-fn sighting_for_pending_instance_is_attributed() {
+fn sighting_for_unresolved_instance_is_attributed() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     assert!(app.services.is_empty(), "instance still pending");
@@ -267,11 +267,11 @@ fn out_of_scope_records_never_drive_queries() {
         &mut app,
         &raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500),
     );
-    assert!(!app.scheduler.requeries().keys().any(|k| k.1 == 6));
+    assert!(!app.scheduler.maintenance().keys().any(|k| k.1 == 6));
     assert!(!app.scheduler.continuous().keys().any(|k| k.1 == 6));
     assert!(!app
         .scheduler
-        .refresh_rows()
+        .maintenance_rows()
         .keys()
         .any(|r| r.1 == rtype::SOA));
 }
@@ -741,7 +741,7 @@ fn host_sighting_keeps_one_finding_per_source() {
 }
 
 #[test]
-fn same_source_on_two_links_keeps_a_sighting_per_link() {
+fn same_source_on_two_ifaces_keeps_a_sighting_per_iface() {
     // One IPv4 address heard on two links: two responders. A goodbye
     // on one link leaves the other link's finding in place.
     let mut app = App::new().unwrap();
@@ -794,7 +794,7 @@ fn expired_srv_no_longer_makes_its_target_an_owned_host() {
 }
 
 #[test]
-fn same_querier_on_two_links_keeps_a_question_finding_per_link() {
+fn same_querier_on_two_ifaces_keeps_a_question_finding_per_iface() {
     // One querier address asking an out-of-scope question on two
     // links: two findings, named with their links.
     let mut app = App::new().unwrap();

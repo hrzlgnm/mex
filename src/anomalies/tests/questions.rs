@@ -431,7 +431,7 @@ fn qview(service: &str, name: &str, rtype: u16, source: SocketAddr) -> QuestionV
         rtype_str,
         source,
         source_label: source.to_string(),
-        link: None,
+        iface: None,
     }
 }
 

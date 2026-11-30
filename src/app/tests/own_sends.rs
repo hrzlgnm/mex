@@ -106,7 +106,7 @@ fn own_sends_touch_no_view_or_counter() {
     assert!(app.diagnostics.packet_times.is_empty());
     assert_eq!(app.diagnostics.questions_total, 0);
     assert!(app.sightings.is_empty());
-    assert!(app.scheduler.overheard().is_empty());
+    assert!(app.scheduler.duplicate_questions().is_empty());
     assert!(app.enum_entries.iter().all(|e| e.questions.is_empty()));
 }
 

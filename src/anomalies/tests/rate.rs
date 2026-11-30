@@ -86,7 +86,7 @@ fn row<'a>(service: &str, q: &'a RawRecord) -> QuestionView<'a> {
         rtype_str: &q.rtype_str,
         source: q.source,
         source_label: q.source.to_string(),
-        link: None,
+        iface: None,
     }
 }
 
@@ -159,7 +159,7 @@ fn different_queriers_asking_close_together_stay_quiet() {
 }
 
 #[test]
-fn one_querier_on_two_links_stays_quiet() {
+fn one_querier_on_two_ifaces_stays_quiet() {
     // One Questions row (rows carry no link), asked once on each link.
     let q = question(NAME, rtype::SRV, "SRV", querier(), "eth0");
     let mut events = askings(querier(), "eth0", &[0]);
@@ -177,7 +177,7 @@ fn one_querier_on_two_links_stays_quiet() {
 }
 
 #[test]
-fn querier_repeating_on_a_named_link_is_flagged_on_its_row() {
+fn querier_repeating_on_a_named_iface_is_flagged_on_its_row() {
     // Packets know their link; the Questions row doesn't. The repeats on
     // eth0 still land on the querier's row.
     let q = question(NAME, rtype::SRV, "SRV", querier(), "eth0");
@@ -514,7 +514,7 @@ fn copies_a_second_or_more_apart_stay_quiet() {
 }
 
 #[test]
-fn copies_from_two_sources_or_on_two_links_stay_quiet() {
+fn copies_from_two_sources_or_on_two_ifaces_stay_quiet() {
     let other: SocketAddr = "192.168.1.110:5353".parse().unwrap();
     let mine = host_a(responder(), "");
     let theirs = host_a(other, "");
@@ -932,7 +932,7 @@ fn opaque_records_compare_by_content_not_length() {
 }
 
 #[test]
-fn copies_on_two_unnamed_links_stay_quiet() {
+fn copies_on_two_unnamed_ifaces_stay_quiet() {
     let mut on_three = host_a(responder(), "");
     on_three.ifindex = 3;
     let mut on_four = on_three.clone();
@@ -1077,7 +1077,7 @@ fn a_foreign_query_after_ours_wins_the_trigger() {
 }
 
 #[test]
-fn our_query_on_another_link_or_for_another_name_is_ignored() {
+fn our_query_on_another_iface_or_for_another_name_is_ignored() {
     let at = base();
     let (a, events) = eth0_copies(at, &[20, 270]);
     let own = [
@@ -1093,7 +1093,7 @@ fn our_query_on_another_link_or_for_another_name_is_ignored() {
 /// A link removed and re-created under the same name gets a new index:
 /// a send on the old one never answers a copy on the new one.
 #[test]
-fn our_query_on_a_same_named_link_with_another_index_is_ignored() {
+fn our_query_on_a_same_named_iface_with_another_index_is_ignored() {
     let at = base();
     let (a, events) = eth0_copies(at, &[20, 270]);
     let mut old_eth0 = own_at(at, 0, "Repeater.local", rtype::A, "eth0");
@@ -2014,7 +2014,7 @@ fn our_own_known_answers_count() {
 }
 
 #[test]
-fn a_query_on_another_link_does_not_count() {
+fn a_query_on_another_iface_does_not_count() {
     let at = base();
     let a = host_a(responder(), "eth0");
     let mut ev = query_at(

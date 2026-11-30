@@ -109,7 +109,7 @@ fn a_question_queued_twice_in_one_tick_goes_in_once() {
         record_type: TYPE::PTR,
         known_answers: kas,
         qu,
-        links: Vec::new(),
+        ifaces: Vec::new(),
     };
     app.queue_question(ptr(
         "_http._tcp.local",
@@ -130,7 +130,7 @@ fn a_question_queued_twice_in_one_tick_goes_in_once() {
 }
 
 #[test]
-fn an_overheard_question_stays_out_of_the_batch() {
+fn a_duplicate_question_stays_out_of_the_batch() {
     // RFC 6762 §7.3: another querier just asked the SRV with no known
     // answer we'd send, so ours counts as sent and is left out.
     let mut app = App::new().unwrap();

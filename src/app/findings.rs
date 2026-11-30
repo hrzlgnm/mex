@@ -38,7 +38,7 @@ impl App {
                     source: *source,
                     // Questions rows carry no ingress link.
                     source_label: source.to_string(),
-                    link: None,
+                    iface: None,
                 });
             }
         }
@@ -74,11 +74,11 @@ impl App {
         // checks, read from the cache (#462). Dedup in the analyzer keeps
         // rows already represented on a confirmed service to one finding;
         // the identity format matches so shared findings collapse.
-        let mut pending_rows: Vec<Vec<&browse::RawRecord>> = Vec::new();
-        for p in &self.pending_instances {
-            pending_rows.push(self.pending_answers(p));
+        let mut unresolved_rows: Vec<Vec<&browse::RawRecord>> = Vec::new();
+        for p in &self.unresolved_instances {
+            unresolved_rows.push(self.unresolved_answers(p));
         }
-        for (p, rows) in self.pending_instances.iter().zip(&pending_rows) {
+        for (p, rows) in self.unresolved_instances.iter().zip(&unresolved_rows) {
             services.push(anomalies::ServiceView {
                 instance: &p.instance,
                 service_type: &p.service_type,
@@ -153,7 +153,7 @@ impl App {
                 &s.questions,
             );
         }
-        for p in &self.pending_instances {
+        for p in &self.unresolved_instances {
             Self::push_question_views(
                 &mut questions,
                 anomalies::service_id(&p.instance, &p.service_type),
@@ -185,7 +185,7 @@ impl App {
                         rtype_str: &s.rec.rtype_str,
                         source: s.rec.source,
                         source_label: s.rec.source_label(),
-                        link: Some((s.rec.iface.as_str(), s.rec.ifindex)),
+                        iface: Some((s.rec.iface.as_str(), s.rec.ifindex)),
                     }),
                     SightingKind::Response | SightingKind::KnownAnswer => {
                         sightings.push((service, &s.rec))
@@ -267,7 +267,7 @@ impl App {
             .iter()
             .map(|s| anomalies::service_id(&s.instance, &s.service_type))
             .chain(
-                self.pending_instances
+                self.unresolved_instances
                     .iter()
                     .map(|p| anomalies::service_id(&p.instance, &p.service_type)),
             )

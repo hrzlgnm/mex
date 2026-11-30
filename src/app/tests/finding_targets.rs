@@ -36,7 +36,7 @@ fn record_findings_sit_under_every_announcing_source() {
 }
 
 #[test]
-fn record_findings_stay_per_link_for_one_address() {
+fn record_findings_stay_per_iface_for_one_address() {
     // One address heard on two links: two rows, two findings, each
     // under its own link's row.
     assert_enum_subtype_per_copy(&[

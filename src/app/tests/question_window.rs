@@ -93,10 +93,10 @@ fn promotion_keeps_parked_rows_and_carries_cap_drops() {
     // question rows there.
     ingest(&mut app, &ptr_record(4500));
     app.route_own_question("Test._http._tcp.local.", rtype::TXT, false);
-    assert_eq!(app.pending_instances[0].questions.len(), 1);
+    assert_eq!(app.unresolved_instances[0].questions.len(), 1);
     age_questions(&mut app, SELF_SOURCE, 600);
     // Cap drops recorded while parked carry over on promotion.
-    app.pending_instances[0].questions_dropped = 3;
+    app.unresolved_instances[0].questions_dropped = 3;
     ingest(&mut app, &srv_record(120));
     app.evict_expired();
     let dump = app.state_dump();
@@ -164,7 +164,7 @@ fn age_questions(app: &mut App, source: SocketAddr, secs: u64) {
         .services
         .iter_mut()
         .map(|s| &mut s.questions)
-        .chain(app.pending_instances.iter_mut().map(|p| &mut p.questions))
+        .chain(app.unresolved_instances.iter_mut().map(|p| &mut p.questions))
         .chain(app.enum_entries.iter_mut().map(|e| &mut e.questions))
     {
         for q in rows.iter_mut().filter(|q| q.2 == source) {

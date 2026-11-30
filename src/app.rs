@@ -236,7 +236,7 @@ fn same_rdata(rtype: u16, a: &str, b: &str) -> bool {
     }
 }
 
-struct PendingService {
+struct UnresolvedInstance {
     instance: String,
     service_type: String,
     subtypes: Vec<Vec<u8>>,
@@ -287,19 +287,19 @@ pub(crate) enum OwnQuery {
 
 /// Which schedule owns an interest's next query: the TTL refresh
 /// stream, the continuous browse stream, or neither (terminal). Read
-/// from the live `requeries`/`continuous` maps, never stored.
+/// from the live `maintenance`/`continuous` maps, never stored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TimerKind {
-    Refresh,
-    Browse,
+    Maintenance,
+    Continuous,
     Expired,
 }
 
 impl TimerKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            TimerKind::Refresh => "refresh",
-            TimerKind::Browse => "browse",
+            TimerKind::Maintenance => "refresh",
+            TimerKind::Continuous => "browse",
             TimerKind::Expired => "expired",
         }
     }
@@ -330,7 +330,7 @@ impl InterestStatus {
 /// Computed per-interest query snapshot for dumps and the TUI: last
 /// query event, refresh attempt count, next deadline, owning timer,
 /// and lifecycle status. Schedules stay authoritative in
-/// `requeries`/`continuous`; nothing here is stored.
+/// `maintenance`/`continuous`; nothing here is stored.
 struct InterestView {
     state: Option<InterestQueryState>,
     attempt: u8,
@@ -339,7 +339,7 @@ struct InterestView {
     status: InterestStatus,
     /// The links a browse DUE asks, when fewer than every usable link
     /// (#510); empty for a browse on every link, or no browse DUE.
-    browse_links: Vec<String>,
+    continuous_ifaces: Vec<String>,
 }
 
 impl InterestView {
@@ -382,7 +382,7 @@ pub struct InterestSummary {
     pub timer: TimerKind,
     /// The links a browse DUE asks, when fewer than every usable link
     /// (#510); empty otherwise.
-    pub browse_links: Vec<String>,
+    pub continuous_ifaces: Vec<String>,
     pub next_due_in_secs: Option<u64>,
     /// Whether we ever transmitted or stood down for this interest.
     /// Distinguishes a lapsed local demand ("expired") from a
@@ -402,7 +402,7 @@ pub struct InterestSummary {
 /// down to §7.3 suppression, and last saw a remote querier ask. Keyed
 /// like `continuous` by (lowercased name, type) — see
 /// `provenance_key`. Schedules stay authoritative in
-/// `requeries`/`continuous`; this records what *happened* so dumps and
+/// `maintenance`/`continuous`; this records what *happened* so dumps and
 /// the TUI can tell a sent refresh from suppression and from someone
 /// else's question.
 #[derive(Clone, Debug, Default)]
@@ -451,7 +451,7 @@ struct ContinuousQuery {
 
 /// A question's startup stream on one newly usable link (#441): asked
 /// there alone, doubling until it catches up with the question's stream.
-pub(super) struct LinkStream {
+pub(super) struct InterfaceStartup {
     pub(super) next_due: Instant,
     pub(super) interval: Duration,
 }
@@ -554,7 +554,7 @@ fn srv_target(rdata: &str) -> Option<&str> {
 const MAX_CONTINUOUS_INTERVAL: Duration = Duration::from_secs(3600);
 /// Minimum gap between a manual query and any earlier send of the same
 /// question (#394; RFC 6762 §5.2 spacing).
-const MANUAL_REFRESH_SPACING: Duration = Duration::from_secs(1);
+const MANUAL_QUERY_SPACING: Duration = Duration::from_secs(1);
 /// Local address refresh is unrelated to querying; keep it on its own timer.
 const LOCAL_IPS_REFRESH: Duration = Duration::from_secs(10);
 
@@ -572,31 +572,31 @@ pub const SELF_SOURCE_LABEL: &str = "self";
 /// Whether a record `elapsed` seconds old has reached its 80%-TTL refresh
 /// window (RFC 6762 §5.2). Widened to u64: TTLs are unbounded u32 from the
 /// wire, so `ttl * 4` would overflow for TTLs of 2^30 s or more.
-fn in_refresh_window(elapsed: u32, ttl: u32) -> bool {
+fn in_maintenance_window(elapsed: u32, ttl: u32) -> bool {
     u64::from(elapsed) * 5 >= u64::from(ttl) * 4
 }
 
 /// Identity of one cached row for refresh bookkeeping: refresh key, then
 /// source, rdata and receive time. A re-announcement replaces the row
 /// with a new `received_at`, so it gets a fresh identity.
-type RefreshRow = (String, u16, std::net::SocketAddr, String, Instant);
+type MaintenanceRow = (String, u16, std::net::SocketAddr, String, Instant);
 
 /// A row inside its refresh window this pass: identity, TTL, and
 /// whether its own next attempt is due.
-type PendingRow = (RefreshRow, u32, bool);
+type PendingRow = (MaintenanceRow, u32, bool);
 
 /// Refresh progress of one cached row: queries so far (sent or
 /// suppressed) and when the next one is due.
 #[derive(Clone, Copy, Debug)]
-struct RowRefresh {
+struct RowMaintenance {
     next_due: Instant,
     attempts: u8,
 }
 
 /// Refresh queries per row before it is left to expire (RFC 6762 §5.2).
-const REFRESH_ATTEMPTS: u8 = 4;
+const MAINTENANCE_ATTEMPTS: u8 = 4;
 
-fn refresh_row(rec: &browse::RawRecord) -> RefreshRow {
+fn maintenance_row(rec: &browse::RawRecord) -> MaintenanceRow {
     (
         rec.name.trim_end_matches('.').to_string(),
         rec.rtype,
@@ -610,15 +610,15 @@ fn refresh_row(rec: &browse::RawRecord) -> RefreshRow {
 /// queries land at ~80/85/90/95% with 80-82/85-87/90-92/95-97% jitter
 /// (RFC 6762 §5.2). No 1s floor: the >=1s rule governs the continuous
 /// stream, while refresh must still hit its windows for small TTLs.
-fn refresh_step(ttl_secs: u32, jitter_pct: u32) -> Duration {
+fn maintenance_step(ttl_secs: u32, jitter_pct: u32) -> Duration {
     let step_millis = (ttl_secs as u64) * 50 + (ttl_secs as u64) * (jitter_pct as u64) / 10;
     Duration::from_millis(step_millis.max(1))
 }
 
-/// How long an overheard QM query suppresses our own duplicate (RFC 6762
+/// How long an duplicate_questions QM query suppresses our own duplicate (RFC 6762
 /// §7.3). Checked only when our query is due, so this is the window for
 /// near-simultaneous queries from multiple queriers.
-const OVERHEARD_WINDOW: Duration = Duration::from_secs(2);
+const DUPLICATE_WINDOW: Duration = Duration::from_secs(2);
 
 /// How long after a question a unicast-style response is still
 /// attributed to it. RFC 6762 §6 delays responses by at most ~500ms
@@ -757,13 +757,13 @@ pub struct DiagnosticsCounters {
     pub iface_rx: HashMap<String, u64>,
     pub source_rx: HashMap<std::net::SocketAddr, u64>,
     pub q_sent_continuous: u64,
-    pub q_sent_refresh: u64,
+    pub q_sent_maintenance: u64,
     /// Queries sent by hand (`r` on a `self` question row).
     pub q_sent_manual: u64,
     pub qu_sent: u64,
     pub ka_sent: u64,
     pub suppressed_continuous: u64,
-    pub suppressed_refresh: u64,
+    pub suppressed_maintenance: u64,
     /// When each §7.3 suppression happened (sliding window for recency).
     pub suppressed_times: VecDeque<Instant>,
     pub services_seen_total: u64,
@@ -868,7 +868,7 @@ struct Transport {
     rx: mpsc::Receiver<browse::Event>,
     own_rx: mpsc::Receiver<browse::OwnSend>,
     drop_stats: Arc<browse::DropStats>,
-    link_stats: browse::LinkStats,
+    iface_stats: browse::InterfaceStats,
     local_ips: HashSet<std::net::IpAddr>,
 }
 
@@ -894,11 +894,11 @@ pub struct App {
     state_gen: u64,
     clamped_gen: Option<u64>,
     /// Cached usable/skipped link snapshot, refreshed on the 10s tick.
-    link_stats: browse::LinkStats,
-    /// Tests pinned `link_stats` to fake links: a snapshot refresh (the
+    iface_stats: browse::InterfaceStats,
+    /// Tests pinned `iface_stats` to fake links: a snapshot refresh (the
     /// 10 s tick, a transmit-hold resume) keeps them.
     #[cfg(test)]
-    links_pinned: bool,
+    ifaces_pinned: bool,
     /// Refused-packet accounting from the listener thread (RFC 6762 §11).
     drop_stats: Arc<browse::DropStats>,
     /// Where Ctrl+J writes state dumps: the working directory (empty
@@ -953,7 +953,7 @@ pub struct App {
     /// demand has a home; answers and questions file here instead of
     /// being skipped as noise.
     enum_entries: Vec<EnumEntry>,
-    pending_instances: Vec<PendingService>,
+    unresolved_instances: Vec<UnresolvedInstance>,
     /// Every in-scope record as observed, one store per kind (#456):
     /// A/AAAA and host-owned rows per host (#460), SRV, TXT and
     /// instance NSEC rows per instance (#461), PTR and subtype PTR
@@ -1229,7 +1229,7 @@ impl App {
         // families to "can transmit"; hold tests pin their own state.
         #[cfg(test)]
         query_tx.transmit().pin(true, true);
-        let link_stats = browse::link_stats(interfaces.as_ref());
+        let iface_stats = browse::iface_stats(interfaces.as_ref());
         log::info!(
             "mex: app created (passive={}, interfaces={:?})",
             passive,
@@ -1243,7 +1243,7 @@ impl App {
                 rx,
                 own_rx,
                 drop_stats,
-                link_stats,
+                iface_stats,
                 local_ips: browse::local_ips(),
             },
             None,
@@ -1264,7 +1264,7 @@ impl App {
                 rx: replay.events,
                 own_rx,
                 drop_stats: replay.drops,
-                link_stats: browse::LinkStats::default(),
+                iface_stats: browse::InterfaceStats::default(),
                 local_ips: HashSet::new(),
             },
             Some(replay.info),
@@ -1282,7 +1282,7 @@ impl App {
             rx,
             own_rx,
             drop_stats,
-            link_stats,
+            iface_stats,
             local_ips,
         } = transport;
         Self {
@@ -1321,7 +1321,7 @@ impl App {
                 last_seen: Instant::now(),
                 last_event: None,
             }],
-            pending_instances: Vec::new(),
+            unresolved_instances: Vec::new(),
             records: cache::RecordCache::default(),
             raw_events: Vec::new(),
             ignored_events: Vec::new(),
@@ -1332,9 +1332,9 @@ impl App {
             scheduler: Scheduler::default(),
             state_gen: 0,
             clamped_gen: None,
-            link_stats,
+            iface_stats,
             #[cfg(test)]
-            links_pinned: false,
+            ifaces_pinned: false,
             drop_stats,
             state_dump_dir: std::path::PathBuf::new(),
             capture,
@@ -1605,7 +1605,7 @@ impl App {
 
     /// Display key for an ingress link: the interface name, or the
     /// kernel index when the name never resolved.
-    fn link_key(iface: &str, ifindex: u32) -> String {
+    fn iface_key(iface: &str, ifindex: u32) -> String {
         if iface.is_empty() {
             format!("if#{ifindex}")
         } else {
@@ -1615,7 +1615,7 @@ impl App {
 
     /// Re-read local addresses and per-link interface stats (the
     /// snapshot `note_query` records as a query's interfaces).
-    fn refresh_link_snapshot(&mut self) {
+    fn refresh_iface_snapshot(&mut self) {
         self.last_ip_refresh = Instant::now();
         // A replay's traffic was captured elsewhere: this host's links
         // and addresses say nothing about it.
@@ -1624,10 +1624,10 @@ impl App {
         }
         self.local_ips = browse::local_ips();
         #[cfg(test)]
-        if self.links_pinned {
+        if self.ifaces_pinned {
             return;
         }
-        self.link_stats = browse::link_stats(self.interfaces.as_ref());
+        self.iface_stats = browse::iface_stats(self.interfaces.as_ref());
     }
 
     /// Flip services with no live browse (PTR) record left to inactive
@@ -1683,7 +1683,7 @@ impl App {
         if services_expired > 0 {
             self.touch();
         }
-        self.pending_instances
+        self.unresolved_instances
             .retain(|p| now.duration_since(p.last_seen) < grace);
         // Denials live for their NSEC's TTL and only while their service
         // (or pending instance) does: pruned after both were pruned, so a
@@ -1698,7 +1698,7 @@ impl App {
             .services
             .iter_mut()
             .map(|s| &mut s.questions)
-            .chain(self.pending_instances.iter_mut().map(|p| &mut p.questions))
+            .chain(self.unresolved_instances.iter_mut().map(|p| &mut p.questions))
             .chain(self.enum_entries.iter_mut().map(|e| &mut e.questions))
         {
             let before = rows.len();
@@ -1795,7 +1795,7 @@ impl App {
                 ));
             }
         }
-        for p in &self.pending_instances {
+        for p in &self.unresolved_instances {
             live.insert((p.service_type.to_ascii_lowercase(), rtype::PTR));
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();

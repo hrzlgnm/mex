@@ -394,7 +394,7 @@ pub struct QuestionView<'a> {
     /// The ingress link it was asked on (interface name and index), when
     /// the view stands for one asking: a question sighting. `None` for a
     /// Questions row, which stands for every link the querier asked on.
-    pub link: Option<(&'a str, u32)>,
+    pub iface: Option<(&'a str, u32)>,
 }
 
 /// One transmitted A/AAAA lookup for a live SRV target.
@@ -503,7 +503,7 @@ fn check_conflicting_answers(
         } else {
             Severity::Info
         };
-        let link = match (iface.is_empty(), ifindex) {
+        let iface = match (iface.is_empty(), ifindex) {
             (false, _) => format!(" on {iface}"),
             (true, 0) => String::new(),
             (true, index) => format!(" on #{index}"),
@@ -529,7 +529,7 @@ fn check_conflicting_answers(
             rdata: None,
             source: None,
             message: format!(
-                "{} responders disagree on {} {family}{link}: {}",
+                "{} responders disagree on {} {family}{iface}: {}",
                 responders.len(),
                 view.host,
                 detail.join("; ")

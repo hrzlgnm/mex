@@ -95,7 +95,7 @@ impl App {
                 self.ingest_sighting(SightingKind::Question, q.clone());
                 continue;
             }
-            self.note_overheard(q, ev);
+            self.note_duplicate(q, ev);
             self.route_question(q, ev);
         }
         // Out-of-scope known answers are beliefs, not facts, but still
@@ -113,7 +113,7 @@ impl App {
             .iter()
             .map(|s| service_key(&s.instance, &s.service_type))
             .chain(
-                self.pending_instances
+                self.unresolved_instances
                     .iter()
                     .map(|p| service_key(&p.instance, &p.service_type)),
             )
@@ -230,9 +230,9 @@ impl App {
                     .records
                     .ptrs_of_type(&rec.name)
                     .into_iter()
-                    .any(|r| row_in_refresh_window(r, &key));
+                    .any(|r| row_in_maintenance_window(r, &key));
                 if !still_expiring {
-                    self.scheduler.refresh_answered(&key);
+                    self.scheduler.maintenance_answered(&key);
                 }
             }
             return;
@@ -272,13 +272,13 @@ impl App {
                 self.note_filed_record(idx, rec);
                 return;
             }
-            let pi = self.ensure_pending(instance, &svc_type);
-            if !self.pending_instances[pi]
+            let pi = self.ensure_unresolved(instance, &svc_type);
+            if !self.unresolved_instances[pi]
                 .subtypes
                 .iter()
                 .any(|s| s.as_slice().eq_ignore_ascii_case(&subtype))
             {
-                self.pending_instances[pi].subtypes.push(subtype);
+                self.unresolved_instances[pi].subtypes.push(subtype);
             }
             return;
         }
@@ -303,7 +303,7 @@ impl App {
         }
         // No service yet: the row waits in the cache as a pending
         // instance's PTR (PTR seen, SRV not yet, #462).
-        self.ensure_pending(instance, st);
+        self.ensure_unresolved(instance, st);
     }
 
     /// (instance, service type) a PTR target names under the browsed
@@ -427,7 +427,7 @@ impl App {
         for s in &self.services {
             consider(&s.service_type);
         }
-        for p in &self.pending_instances {
+        for p in &self.unresolved_instances {
             consider(&p.service_type);
         }
         for t in self.scheduler.type_names() {
@@ -514,15 +514,15 @@ impl App {
         let svc_idx = idx;
         let mut promoted: Vec<(String, String)> = Vec::new();
         let mut i = 0;
-        while i < self.pending_instances.len() {
-            if self.pending_instances[i]
+        while i < self.unresolved_instances.len() {
+            if self.unresolved_instances[i]
                 .instance
                 .eq_ignore_ascii_case(&instance)
-                && self.pending_instances[i]
+                && self.unresolved_instances[i]
                     .service_type
                     .eq_ignore_ascii_case(&service_type)
             {
-                let p = self.pending_instances.swap_remove(i);
+                let p = self.unresolved_instances.swap_remove(i);
                 for sub in p.subtypes {
                     if !self.services[svc_idx]
                         .subtypes
@@ -591,42 +591,42 @@ impl App {
             self.note_filed_record(idx, rec);
             return;
         }
-        self.ensure_pending(&instance, &service_type);
+        self.ensure_unresolved(&instance, &service_type);
         // The pending instance already drives the TXT stream: a TXT
         // arriving before its SRV answers it too (#438).
-        self.dampen_if_unique(rec);
+        self.mark_answered_if_unique(rec);
     }
 
     /// RFC 6762 §5.2: a unique answer (`is_unique_answer`: cache-flush
     /// bit, or a type unique by definition) means no other answers are
-    /// forthcoming, so dampen its question's exponential discovery stream
+    /// forthcoming, so to_steady_state its question's exponential discovery stream
     /// and let the 80%-TTL refresh take over. Only a fresh answer does,
     /// as at stream creation (`has_fresh_unique_answer`): a goodbye, or a
     /// row that expired or reached its refresh window while it waited on a
     /// pending instance, leaves the stream asking, since the refresh won't
     /// maintain it.
-    fn dampen_if_unique(&mut self, rec: &browse::RawRecord) {
+    fn mark_answered_if_unique(&mut self, rec: &browse::RawRecord) {
         let elapsed = rec.received_at.elapsed().as_secs() as u32;
-        let fresh = rec.ttl > 0 && elapsed < rec.ttl && !in_refresh_window(elapsed, rec.ttl);
+        let fresh = rec.ttl > 0 && elapsed < rec.ttl && !in_maintenance_window(elapsed, rec.ttl);
         if fresh && is_unique_answer(rec) {
             let ckey = Scheduler::continuous_key(rec.name.trim_end_matches('.'), rec.rtype);
             // Per link (#441): the answer covers the link it came in on;
             // the stream is dampened once every link it asks (its
-            // candidates, #511) is covered, or at once when the answer's
+            // candidates, #511) is answered_ifaces, or at once when the answer's
             // link is unknown.
-            let candidates = self.candidate_links(&ckey, &self.query_links());
-            let Some(link) = self.answer_link(rec) else {
+            let candidates = self.candidate_ifaces(&ckey, &self.query_ifaces());
+            let Some(iface) = self.answer_iface(rec) else {
                 // An unknown link covers every link usable now (dampening
                 // at once, as before), so a link appearing later is still
                 // noticed and asked.
-                for link in &candidates {
-                    self.scheduler.cover(&ckey, link.clone(), &candidates);
+                for iface in &candidates {
+                    self.scheduler.mark_answered(&ckey, iface.clone(), &candidates);
                 }
-                self.scheduler.dampen(&ckey);
+                self.scheduler.to_steady_state(&ckey);
                 return;
             };
-            if self.scheduler.cover(&ckey, link, &candidates) {
-                self.scheduler.dampen(&ckey);
+            if self.scheduler.mark_answered(&ckey, iface, &candidates) {
+                self.scheduler.to_steady_state(&ckey);
             }
         }
     }
@@ -673,12 +673,12 @@ impl App {
             let elapsed = r.received_at.elapsed().as_secs() as u32;
             r.name.trim_end_matches('.') == key.0.as_str()
                 && elapsed <= r.ttl
-                && in_refresh_window(elapsed, r.ttl)
+                && in_maintenance_window(elapsed, r.ttl)
         });
         if !still_expiring {
-            self.scheduler.refresh_answered(&key);
+            self.scheduler.maintenance_answered(&key);
         }
-        self.dampen_if_unique(rec);
+        self.mark_answered_if_unique(rec);
     }
 
     /// In-scope records other than PTR/SRV/TXT/A/AAAA (NS, CNAME,
@@ -714,7 +714,7 @@ impl App {
             // per-instance already (#462); the pending instance only
             // notes the packet.
             if rec.rtype == rtype::NSEC {
-                for p in &mut self.pending_instances {
+                for p in &mut self.unresolved_instances {
                     let full = crate::browse::instance_name(&p.instance, &p.service_type)
                         .to_ascii_lowercase();
                     if full != name {
@@ -737,26 +737,26 @@ impl App {
                 let elapsed = r.received_at.elapsed().as_secs() as u32;
                 r.name.trim_end_matches('.') == key.0.as_str()
                     && elapsed <= r.ttl
-                    && in_refresh_window(elapsed, r.ttl)
+                    && in_maintenance_window(elapsed, r.ttl)
             });
             if !still_expiring {
-                self.scheduler.refresh_answered(&key);
+                self.scheduler.maintenance_answered(&key);
             }
-            self.dampen_if_unique(rec);
+            self.mark_answered_if_unique(rec);
         }
     }
 
-    pub(super) fn ensure_pending(&mut self, instance: &str, service_type: &str) -> usize {
-        for (i, p) in self.pending_instances.iter().enumerate() {
+    pub(super) fn ensure_unresolved(&mut self, instance: &str, service_type: &str) -> usize {
+        for (i, p) in self.unresolved_instances.iter().enumerate() {
             if p.instance.eq_ignore_ascii_case(instance)
                 && p.service_type.eq_ignore_ascii_case(service_type)
             {
-                self.pending_instances[i].last_seen = Instant::now();
+                self.unresolved_instances[i].last_seen = Instant::now();
                 return i;
             }
         }
-        let i = self.pending_instances.len();
-        self.pending_instances.push(PendingService {
+        let i = self.unresolved_instances.len();
+        self.unresolved_instances.push(UnresolvedInstance {
             instance: instance.to_string(),
             service_type: service_type.to_string(),
             subtypes: Vec::new(),
@@ -834,7 +834,7 @@ impl App {
                         &self.services[svc_idx].service_type,
                     )
                     .into_iter()
-                    .any(|r| row_in_refresh_window(r, &key))
+                    .any(|r| row_in_maintenance_window(r, &key))
             } else {
                 let instance = service_key(
                     &self.services[svc_idx].instance,
@@ -843,12 +843,12 @@ impl App {
                 self.records
                     .instance_rows(&instance)
                     .into_iter()
-                    .any(|r| row_in_refresh_window(r, &key))
+                    .any(|r| row_in_maintenance_window(r, &key))
             };
             if !still_expiring {
-                self.scheduler.refresh_answered(&key);
+                self.scheduler.maintenance_answered(&key);
             }
-            self.dampen_if_unique(rec);
+            self.mark_answered_if_unique(rec);
         }
         // Host-owned records (addresses, and e.g. HINFO for the host
         // name) say the host is alive, not the service. They never
@@ -924,10 +924,10 @@ impl App {
 /// Whether `r` is a live row of `key` still inside its 80%-TTL refresh
 /// window — the sibling that keeps a fresh answer from resetting the
 /// question's requery schedule.
-fn row_in_refresh_window(r: &browse::RawRecord, key: &(String, u16)) -> bool {
+fn row_in_maintenance_window(r: &browse::RawRecord, key: &(String, u16)) -> bool {
     if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1 {
         return false;
     }
     let elapsed = r.received_at.elapsed().as_secs() as u32;
-    elapsed <= r.ttl && in_refresh_window(elapsed, r.ttl)
+    elapsed <= r.ttl && in_maintenance_window(elapsed, r.ttl)
 }

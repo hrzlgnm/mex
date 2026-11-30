@@ -316,7 +316,7 @@ fn same_packet_additional_is_never_filed_on_a_denying_service() {
 }
 
 #[test]
-fn pending_instance_picks_up_a_legacy_denial_on_promotion() {
+fn unresolved_instance_picks_up_a_legacy_denial_on_promotion() {
     let mut app = App::new().unwrap();
     // PTR seen, SRV not yet: the instance is pending.
     ingest(

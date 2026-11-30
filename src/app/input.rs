@@ -658,7 +658,7 @@ impl App {
                         .modifiers
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
-                    self.manual_refresh_selected()
+                    self.manual_query_selected()
                 }
                 _ => {}
             },

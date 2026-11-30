@@ -115,12 +115,12 @@ impl SendFailures {
     }
 
     /// Forget links of `family` no longer in `links`.
-    pub(super) fn retain_links<'a>(
+    pub(super) fn retain_ifaces<'a>(
         &mut self,
         family: Family,
-        links: impl IntoIterator<Item = &'a str>,
+        ifaces: impl IntoIterator<Item = &'a str>,
     ) {
-        let keep: HashSet<&str> = links.into_iter().collect();
+        let keep: HashSet<&str> = ifaces.into_iter().collect();
         self.failing
             .retain(|(f, name), _| *f != family || keep.contains(name.as_str()));
     }
@@ -145,7 +145,7 @@ pub(super) trait QuerySocket {
 /// egress interface pinned for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SendTarget<'a> {
-    pub(super) link: &'a str,
+    pub(super) iface: &'a str,
     pub(super) dest: SocketAddr,
     pub(super) egress: Egress,
 }
@@ -164,7 +164,7 @@ pub(super) fn send_targets<'a>(
         Family::V4 => ifaces_v4
             .iter()
             .map(|(name, ip)| SendTarget {
-                link: name,
+                iface: name,
                 dest: SocketAddr::from(SocketAddrV4::new(MDNS_V4, MDNS_PORT)),
                 egress: Egress::V4(*ip),
             })
@@ -172,7 +172,7 @@ pub(super) fn send_targets<'a>(
         Family::V6 => ifaces_v6
             .iter()
             .map(|(name, idx)| SendTarget {
-                link: name,
+                iface: name,
                 dest: mdns_dest_v6(*idx),
                 egress: Egress::V6(*idx),
             })
@@ -201,22 +201,22 @@ pub(super) fn send_on_all_interfaces(
     let family_label = family.label();
     let mut sent_ok = Vec::new();
     for target in send_targets(family, ifaces_v4, ifaces_v6) {
-        let SendTarget { link, dest, egress } = target;
+        let SendTarget { iface, dest, egress } = target;
         // Only the questions still asked on this link (#441); none, and
         // the link gets no copy at all.
-        let on_link: std::borrow::Cow<'_, [QueryRequest]> =
-            if batch.iter().all(|q| q.links.is_empty()) {
+        let on_iface: std::borrow::Cow<'_, [QueryRequest]> =
+            if batch.iter().all(|q| q.ifaces.is_empty()) {
                 std::borrow::Cow::Borrowed(batch)
             } else {
                 std::borrow::Cow::Owned(
                     batch
                         .iter()
-                        .filter(|q| q.links.is_empty() || q.links.iter().any(|l| l == link))
+                        .filter(|q| q.ifaces.is_empty() || q.ifaces.iter().any(|l| l == iface))
                         .cloned()
                         .collect(),
                 )
             };
-        if on_link.is_empty() {
+        if on_iface.is_empty() {
             continue;
         }
         // The egress pin is socket-wide: set it right before this copy.
@@ -224,14 +224,14 @@ pub(super) fn send_on_all_interfaces(
         // interface instead: skip it.
         if let Err(e) = socket.pin(egress) {
             if failures
-                .record_failure(family, link, SendOp::Pin, e.kind())
+                .record_failure(family, iface, SendOp::Pin, e.kind())
                 .is_some()
             {
-                log::error!("mex: {family_label} egress pin on {link} failed: {e}; copy skipped");
+                log::error!("mex: {family_label} egress pin on {iface} failed: {e}; copy skipped");
             }
             continue;
         }
-        for (bytes, asked) in encode_batch(&on_link, link) {
+        for (bytes, asked) in encode_batch(&on_iface, iface) {
             match socket.send_to(&bytes, dest) {
                 Ok(()) => {
                     let now = Instant::now();
@@ -239,9 +239,9 @@ pub(super) fn send_on_all_interfaces(
                     sent_ok.push(OwnSend {
                         questions: asked
                             .iter()
-                            .map(|&i| (on_link[i].name.clone(), u16::from(on_link[i].record_type)))
+                            .map(|&i| (on_iface[i].name.clone(), u16::from(on_iface[i].record_type)))
                             .collect(),
-                        iface: link.to_string(),
+                        iface: iface.to_string(),
                         // An IPv6 copy is pinned by index; an IPv4 one by
                         // address, so the listener fills its index in.
                         ifindex: match egress {
@@ -253,23 +253,23 @@ pub(super) fn send_on_all_interfaces(
                         known_answers: asked
                             .iter()
                             .flat_map(|&i| {
-                                let q = &on_link[i];
-                                known_answers_for_iface(&q.known_answers, link)
+                                let q = &on_iface[i];
+                                known_answers_for_iface(&q.known_answers, iface)
                                     .into_iter()
                                     .map(|(target, ttl)| (q.name.clone(), target.to_string(), ttl))
                             })
                             .collect(),
                     });
-                    if failures.record_success(family, link).is_some() {
-                        log::info!("mex: {family_label} send on {link} recovered");
+                    if failures.record_success(family, iface).is_some() {
+                        log::info!("mex: {family_label} send on {iface} recovered");
                     }
                 }
                 Err(e) => {
                     if failures
-                        .record_failure(family, link, SendOp::Send, e.kind())
+                        .record_failure(family, iface, SendOp::Send, e.kind())
                         .is_some()
                     {
-                        log::error!("mex: {family_label} send on {link} to {dest} failed: {e}");
+                        log::error!("mex: {family_label} send on {iface} to {dest} failed: {e}");
                     }
                 }
             }

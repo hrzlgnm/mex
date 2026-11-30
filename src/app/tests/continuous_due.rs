@@ -4,7 +4,7 @@
 //! #509: the interest view shows a browse DUE only when the next browse
 //! tick really sends.
 
-use super::per_link::pin_links;
+use super::per_iface::pin_ifaces;
 use super::*;
 
 const INSTANCE: &str = "test._http._tcp.local";
@@ -14,16 +14,16 @@ fn srv_view(app: &App) -> InterestView {
 }
 
 #[test]
-fn a_covered_srv_with_a_long_ttl_shows_its_refresh() {
+fn an_answered_srv_with_a_long_ttl_shows_its_maintenance() {
     // TTL 7200: the 80% refresh (5760 s) falls after the hourly tick,
-    // which would send nothing on the one covered link.
+    // which would send nothing on the one answered_ifaces link.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
-    ingest(&mut app, &on_link(ptr_record(7200), "eth0", 2));
-    ingest(&mut app, &on_link(srv_record(7200), "eth0", 2));
+    pin_ifaces(&mut app, &["eth0"]);
+    ingest(&mut app, &on_iface(ptr_record(7200), "eth0", 2));
+    ingest(&mut app, &on_iface(srv_record(7200), "eth0", 2));
     app.send_queries();
     let view = srv_view(&app);
-    assert_eq!(view.timer, TimerKind::Refresh);
+    assert_eq!(view.timer, TimerKind::Maintenance);
     let secs = view
         .next_due
         .unwrap()
@@ -36,18 +36,18 @@ fn a_covered_srv_with_a_long_ttl_shows_its_refresh() {
 /// A pending instance on `links`, its PTR seen on an unknown link (so
 /// every link asks its SRV, #511) and its SRV on `eth0`, the streams
 /// started, and its queries captured.
-fn srv_on_eth0(links: &[&str], ttl: u32) -> (App, mpsc::Receiver<browse::QueryBatch>) {
+fn srv_on_eth0(ifaces: &[&str], ttl: u32) -> (App, mpsc::Receiver<browse::QueryBatch>) {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, links);
+    pin_ifaces(&mut app, ifaces);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(ttl));
-    ingest(&mut app, &on_link(srv_record(ttl), "eth0", 2));
+    ingest(&mut app, &on_iface(srv_record(ttl), "eth0", 2));
     app.send_queries();
     (app, rx)
 }
 
 #[test]
-fn a_covered_srv_with_its_refreshes_used_shows_no_due_and_stays_answered() {
+fn an_answered_srv_with_its_maintenance_used_shows_no_due_and_stays_answered() {
     let (mut app, _rx) = srv_on_eth0(&["eth0"], 7200);
     let rows: Vec<browse::RawRecord> = app
         .records
@@ -58,11 +58,11 @@ fn a_covered_srv_with_its_refreshes_used_shows_no_due_and_stays_answered() {
         .collect();
     assert!(!rows.is_empty());
     for row in &rows {
-        app.scheduler.refresh_rows_mut().insert(
-            refresh_row(row),
-            RowRefresh {
+        app.scheduler.maintenance_rows_mut().insert(
+            maintenance_row(row),
+            RowMaintenance {
                 next_due: Instant::now(),
-                attempts: REFRESH_ATTEMPTS,
+                attempts: MAINTENANCE_ATTEMPTS,
             },
         );
     }
@@ -73,22 +73,22 @@ fn a_covered_srv_with_its_refreshes_used_shows_no_due_and_stays_answered() {
 }
 
 #[test]
-fn a_partly_covered_stream_still_shows_browse() {
+fn a_partly_answered_query_still_shows_continuous() {
     let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
-    assert_eq!(srv_view(&app).timer, TimerKind::Browse);
+    assert_eq!(srv_view(&app).timer, TimerKind::Continuous);
 }
 
 #[test]
-fn a_passive_browser_shows_no_browse_due() {
+fn a_passive_browser_shows_no_continuous_due() {
     let mut app = App::new_with(true, None).unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     ingest(&mut app, &ptr_record(120));
     // The streams exist (as after a switch to passive), yet nothing is sent.
     app.poll_continuous();
     let ptr = app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR));
     assert!(!app.scheduler.continuous().is_empty());
-    assert_ne!(ptr.timer, TimerKind::Browse);
-    assert_ne!(srv_view(&app).timer, TimerKind::Browse);
+    assert_ne!(ptr.timer, TimerKind::Continuous);
+    assert_ne!(srv_view(&app).timer, TimerKind::Continuous);
 }
 
 /// Make every stream, dampened or not, due now.
@@ -106,29 +106,29 @@ fn sent(rx: &mpsc::Receiver<browse::QueryBatch>, rtype: u16) -> bool {
 }
 
 #[test]
-fn the_view_shows_a_browse_exactly_when_the_due_stream_sends() {
-    // One link covered of two: browse shown, and sent. Both covered:
+fn the_view_shows_a_continuous_query_exactly_when_the_due_query_sends() {
+    // One link answered_ifaces of two: browse shown, and sent. Both answered_ifaces:
     // neither.
-    for (links, sends) in [(&["eth0", "wlan0"][..], true), (&["eth0"][..], false)] {
-        let (mut app, rx) = srv_on_eth0(links, 7200);
+    for (ifaces, sends) in [(&["eth0", "wlan0"][..], true), (&["eth0"][..], false)] {
+        let (mut app, rx) = srv_on_eth0(ifaces, 7200);
         rx.try_iter().count();
-        let shows = srv_view(&app).timer == TimerKind::Browse;
+        let shows = srv_view(&app).timer == TimerKind::Continuous;
         every_stream_due(&mut app);
         app.send_queries();
-        assert_eq!(sent(&rx, rtype::SRV), sends, "links {links:?}");
-        assert_eq!(shows, sends, "links {links:?}");
+        assert_eq!(sent(&rx, rtype::SRV), sends, "links {ifaces:?}");
+        assert_eq!(shows, sends, "links {ifaces:?}");
     }
 }
 
 #[test]
-fn a_link_stream_about_to_send_owns_the_due() {
+fn an_interface_startup_about_to_send_owns_the_due() {
     // eth0 answered and dampened the SRV; wlan0 comes up and starts its
     // own startup stream, due within the 20–120 ms first delay.
     let (mut app, _rx) = srv_on_eth0(&["eth0"], 7200);
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     let view = srv_view(&app);
-    assert_eq!(view.timer, TimerKind::Browse);
+    assert_eq!(view.timer, TimerKind::Continuous);
     let due = view
         .next_due
         .unwrap()
@@ -137,10 +137,10 @@ fn a_link_stream_about_to_send_owns_the_due() {
 }
 
 #[test]
-fn no_browse_due_while_transmission_is_on_hold() {
+fn no_continuous_due_while_transmission_is_on_hold() {
     let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
     app.query_tx.transmit().pin(false, false);
-    assert_ne!(srv_view(&app).timer, TimerKind::Browse);
+    assert_ne!(srv_view(&app).timer, TimerKind::Continuous);
 }
 
 // --- #510: a partial browse names its links ---
@@ -150,30 +150,30 @@ fn ptr_view(app: &App) -> InterestView {
 }
 
 #[test]
-fn a_partial_browse_names_the_uncovered_link() {
+fn a_partial_continuous_query_names_the_unanswered_iface() {
     let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
     let view = srv_view(&app);
-    assert_eq!(view.timer, TimerKind::Browse);
-    assert_eq!(view.browse_links, vec!["wlan0".to_string()]);
+    assert_eq!(view.timer, TimerKind::Continuous);
+    assert_eq!(view.continuous_ifaces, vec!["wlan0".to_string()]);
 }
 
 #[test]
-fn a_browse_on_every_link_names_none() {
+fn a_continuous_query_on_every_iface_names_none() {
     let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
     let view = ptr_view(&app);
-    assert_eq!(view.timer, TimerKind::Browse);
-    assert!(view.browse_links.is_empty(), "{:?}", view.browse_links);
+    assert_eq!(view.timer, TimerKind::Continuous);
+    assert!(view.continuous_ifaces.is_empty(), "{:?}", view.continuous_ifaces);
 }
 
 #[test]
-fn a_due_browse_goes_out_on_exactly_the_links_its_view_names() {
+fn a_due_continuous_query_goes_out_on_exactly_the_ifaces_its_view_names() {
     let (mut app, rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
     rx.try_iter().count();
     let shown = |app: &App, view: InterestView| {
-        if view.browse_links.is_empty() {
-            app.query_links().into_iter().collect()
+        if view.continuous_ifaces.is_empty() {
+            app.query_ifaces().into_iter().collect()
         } else {
-            view.browse_links
+            view.continuous_ifaces
         }
     };
     let srv = shown(&app, srv_view(&app));
@@ -186,10 +186,10 @@ fn a_due_browse_goes_out_on_exactly_the_links_its_view_names() {
             .iter()
             .find(|q| u16::from(q.record_type) == rtype && q.name.eq_ignore_ascii_case(name))
             .unwrap_or_else(|| panic!("{name} not sent"));
-        if q.links.is_empty() {
-            app.query_links().into_iter().collect()
+        if q.ifaces.is_empty() {
+            app.query_ifaces().into_iter().collect()
         } else {
-            q.links.clone()
+            q.ifaces.clone()
         }
     };
     assert_eq!(sent_on(rtype::SRV, INSTANCE), srv);
@@ -197,10 +197,10 @@ fn a_due_browse_goes_out_on_exactly_the_links_its_view_names() {
 }
 
 #[test]
-fn the_state_dump_carries_a_partial_browse_s_links() {
+fn the_state_dump_carries_a_partial_continuous_query_s_ifaces() {
     let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
     let dump = app.state_dump();
-    let links = |name: &str, rtype: u16| {
+    let ifaces = |name: &str, rtype: u16| {
         dump.interests
             .iter()
             .find(|i| i.name.eq_ignore_ascii_case(name) && i.rtype == rtype)
@@ -208,12 +208,12 @@ fn the_state_dump_carries_a_partial_browse_s_links() {
             .browse_links
             .clone()
     };
-    assert_eq!(links(INSTANCE, rtype::SRV), vec!["wlan0".to_string()]);
-    assert!(links("_http._tcp.local", rtype::PTR).is_empty());
+    assert_eq!(ifaces(INSTANCE, rtype::SRV), vec!["wlan0".to_string()]);
+    assert!(ifaces("_http._tcp.local", rtype::PTR).is_empty());
 }
 
 #[test]
-fn the_due_cell_names_a_partial_browse_s_links() {
+fn the_due_cell_names_a_partial_continuous_query_s_ifaces() {
     let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
     // Send once, so both questions have self rows.
     every_stream_due(&mut app);
@@ -234,19 +234,19 @@ fn the_due_cell_names_a_partial_browse_s_links() {
 }
 
 #[test]
-fn a_link_stream_s_due_names_its_link() {
+fn an_interface_startup_s_due_names_its_iface() {
     let (mut app, _rx) = srv_on_eth0(&["eth0"], 7200);
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
-    assert_eq!(srv_view(&app).browse_links, vec!["wlan0".to_string()]);
+    assert_eq!(srv_view(&app).continuous_ifaces, vec!["wlan0".to_string()]);
 }
 
 #[test]
-fn the_due_cell_shows_long_link_names_in_full() {
+fn the_due_cell_shows_long_iface_names_in_full() {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["enp12s0", "wlp13s0"]);
+    pin_ifaces(&mut app, &["enp12s0", "wlp13s0"]);
     ingest(&mut app, &ptr_record(120));
-    ingest(&mut app, &on_link(srv_record(120), "enp12s0", 2));
+    ingest(&mut app, &on_iface(srv_record(120), "enp12s0", 2));
     app.send_queries();
     every_stream_due(&mut app);
     app.send_queries();

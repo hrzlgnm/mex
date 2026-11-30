@@ -259,7 +259,7 @@ fn a_reverse_ptr_alone_seeds_no_service() {
         false,
     );
     assert!(app.services.is_empty());
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert!(
         app.enum_entries
             .iter()

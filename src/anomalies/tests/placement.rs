@@ -76,7 +76,7 @@ fn row<'a>(service: &str, q: &'a RawRecord) -> QuestionView<'a> {
         rtype_str: &q.rtype_str,
         source: q.source,
         source_label: q.source.to_string(),
-        link: None,
+        iface: None,
     }
 }
 
@@ -296,15 +296,15 @@ fn an_enumeration_question_is_flagged_there() {
 
 /// A sighting row names its link: it counts that link's queries only.
 #[test]
-fn a_link_labelled_row_counts_its_own_link() {
+fn an_iface_labelled_row_counts_its_own_iface() {
     let q = question(NAME, rtype::SRV, "SRV", querier());
-    let on_link = |iface: &str, ifindex| {
+    let on_iface = |iface: &str, ifindex| {
         let mut q = q.clone();
         q.iface = iface.to_string();
         q.ifindex = ifindex;
         q
     };
-    let (eth0, wlan0) = (on_link("eth0", 2), on_link("wlan0", 3));
+    let (eth0, wlan0) = (on_iface("eth0", 2), on_iface("wlan0", 3));
     let events = vec![
         packet(vec![eth0.clone()], vec![misplaced_srv()]),
         packet(vec![wlan0.clone()], Vec::new()),
@@ -314,7 +314,7 @@ fn a_link_labelled_row_counts_its_own_link() {
         .into_iter()
         .map(|q| QuestionView {
             source_label: sighting(q),
-            link: None,
+            iface: None,
             ..row(SERVICE, q)
         })
         .collect();

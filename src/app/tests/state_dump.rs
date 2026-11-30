@@ -207,7 +207,7 @@ fn dump_reports_interest_query_state_and_truncation() {
     ingest(&mut app, &srv_record(120));
     // Age the SRV into the refresh window and drive one refresh.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
-    app.requery_expiring();
+    app.maintain_expiring();
     app.flush_outbox();
     let dump = app.state_dump();
     let srv = dump

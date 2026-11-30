@@ -190,7 +190,7 @@ fn r_right_after_a_scheduled_send_is_held_back() {
 }
 
 #[test]
-fn r_postpones_a_due_browse_query_and_keeps_the_refresh_timer() {
+fn r_postpones_a_due_continuous_query_and_keeps_the_maintenance_timer() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
     // The discovery stream for the same question is due right now.
@@ -217,19 +217,19 @@ fn r_postpones_a_due_browse_query_and_keeps_the_refresh_timer() {
     );
     let entry = &app.scheduler.continuous()[&("_http._tcp.local".to_string(), rtype::PTR)];
     assert_eq!(entry.interval, Duration::from_secs(8), "backoff unchanged");
-    let refresh_after = app.interest_summary("_http._tcp.local", rtype::PTR);
+    let maintenance_after = app.interest_summary("_http._tcp.local", rtype::PTR);
     assert_eq!(
-        app.scheduler.requeries()[&("_http._tcp.local".to_string(), rtype::PTR)].1,
+        app.scheduler.maintenance()[&("_http._tcp.local".to_string(), rtype::PTR)].1,
         1,
         "the manual send used no refresh attempt"
     );
     // The browse was due first (it owned DUE, #509); postponed past the
     // pending refresh, the refresh owns DUE again.
-    assert_eq!(refresh_after.timer, TimerKind::Refresh);
+    assert_eq!(maintenance_after.timer, TimerKind::Maintenance);
 }
 
 #[test]
-fn r_starts_no_browse_stream_for_an_interest_without_one() {
+fn r_starts_no_continuous_query_for_an_interest_without_one() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
     let key = ("_http._tcp.local".to_string(), rtype::PTR);
@@ -240,7 +240,7 @@ fn r_starts_no_browse_stream_for_an_interest_without_one() {
 }
 
 #[test]
-fn r_is_not_suppressed_by_an_overheard_identical_question() {
+fn r_is_not_suppressed_by_a_duplicate_question() {
     let mut app = app_with_self_ptr_row();
     app.ingest_event(&query_event(
         "_http._tcp.local.",
@@ -251,14 +251,14 @@ fn r_is_not_suppressed_by_an_overheard_identical_question() {
         remote_source(),
     ));
     cursor_to_self_ptr(&mut app);
-    let suppressed = app.diagnostics.suppressed_refresh + app.diagnostics.suppressed_continuous;
+    let suppressed = app.diagnostics.suppressed_maintenance + app.diagnostics.suppressed_continuous;
     press(&mut app, KeyCode::Char('r'));
     assert_eq!(
         app.diagnostics.q_sent_manual, 1,
         "user intent wins over §7.3"
     );
     assert_eq!(
-        app.diagnostics.suppressed_refresh + app.diagnostics.suppressed_continuous,
+        app.diagnostics.suppressed_maintenance + app.diagnostics.suppressed_continuous,
         suppressed
     );
 }
@@ -409,19 +409,19 @@ fn ctrl_r_and_alt_r_send_nothing() {
 }
 
 #[test]
-fn a_due_refresh_waits_out_the_spacing_after_r() {
+fn a_due_maintenance_waits_out_the_spacing_after_r() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
     // The PTR row's next refresh attempt is due right now.
-    for state in app.scheduler.refresh_rows_mut().values_mut() {
+    for state in app.scheduler.maintenance_rows_mut().values_mut() {
         state.next_due = Instant::now() - Duration::from_millis(1);
     }
-    let refresh_sent = app.diagnostics.q_sent_refresh;
+    let maintenance_sent = app.diagnostics.q_sent_maintenance;
     press(&mut app, KeyCode::Char('r'));
     assert_eq!(app.diagnostics.q_sent_manual, 1);
     app.send_queries();
     assert_eq!(
-        app.diagnostics.q_sent_refresh, refresh_sent,
+        app.diagnostics.q_sent_maintenance, maintenance_sent,
         "no refresh right on top of the manual query"
     );
     // Once the second has passed, the refresh goes out and keeps its
@@ -434,11 +434,11 @@ fn a_due_refresh_waits_out_the_spacing_after_r() {
     state.transmitted = state.transmitted.map(|t| t - Duration::from_millis(1100));
     state.manual = state.manual.map(|t| t - Duration::from_millis(1100));
     app.send_queries();
-    assert_eq!(app.diagnostics.q_sent_refresh, refresh_sent + 1);
+    assert_eq!(app.diagnostics.q_sent_maintenance, maintenance_sent + 1);
 }
 
 #[test]
-fn r_consumes_an_overheard_question_so_the_next_send_is_not_suppressed() {
+fn r_consumes_a_duplicate_question_so_the_next_send_is_not_suppressed() {
     let mut app = app_with_self_ptr_row();
     app.ingest_event(&query_event(
         "_http._tcp.local.",
@@ -450,7 +450,7 @@ fn r_consumes_an_overheard_question_so_the_next_send_is_not_suppressed() {
     ));
     cursor_to_self_ptr(&mut app);
     press(&mut app, KeyCode::Char('r'));
-    // The discovery stream comes due while the overheard question is
+    // The discovery stream comes due while the duplicate_questions question is
     // still inside its window.
     let key = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
@@ -555,7 +555,7 @@ fn r_on_an_empty_questions_pane_sends_nothing() {
 }
 
 #[test]
-fn r_leaves_a_browse_stream_that_is_already_due_later_alone() {
+fn r_leaves_a_continuous_query_that_is_already_due_later_alone() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
     let key = ("_http._tcp.local".to_string(), rtype::PTR);

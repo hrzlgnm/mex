@@ -21,10 +21,10 @@ mod listener;
 mod send;
 mod wire;
 pub use iface::available_interfaces;
-pub use iface::link_stats;
+pub use iface::iface_stats;
 pub use iface::local_ips;
 pub use iface::validate_selection;
-pub use iface::LinkStats;
+pub use iface::InterfaceStats;
 use iface::*;
 use listener::*;
 pub(crate) use send::inferred_question_packet;
@@ -327,7 +327,7 @@ pub struct QueryRequest {
     /// The links (interface names) the question goes out on, empty for
     /// every usable link (#441): a question already answered with a unique
     /// record on one link is asked only where it still isn't.
-    pub links: Vec<String>,
+    pub ifaces: Vec<String>,
 }
 
 /// One query copy mex sent (#431), reported by the listener when the
@@ -438,8 +438,8 @@ impl TransmitState {
         }
         let old = self.bits.load(Ordering::Relaxed);
         let mut new = old;
-        for (family, has_links) in [(Family::V4, v4), (Family::V6, v6)] {
-            match has_links {
+        for (family, has_ifaces) in [(Family::V4, v4), (Family::V6, v6)] {
+            match has_ifaces {
                 Some(true) => new |= family_bit(family),
                 Some(false) => new &= !family_bit(family),
                 None => {}
@@ -616,7 +616,7 @@ pub fn spawn(selection: Option<HashSet<String>>) -> Result<Spawned> {
     // reflect usable links by the app's first tick, so no startup query
     // is counted as sent while nothing can transmit.
     listener.refresh();
-    listener.next_refresh = Instant::now() + IFACE_REFRESH;
+    listener.next_maintenance = Instant::now() + IFACE_REFRESH;
     thread::spawn(move || listener.run());
     Ok((
         QueryTx {

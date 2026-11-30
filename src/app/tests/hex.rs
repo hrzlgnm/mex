@@ -883,7 +883,7 @@ fn answers_table_marks_hex_source_when_hosts_focused() {
     );
     // Moving the host selection keeps marker and hex dump in sync: the
     // marker follows the detail cursor (test answers carry no wire
-    // bytes, so the dump itself is covered by the title tests).
+    // bytes, so the dump itself is answered_ifaces by the title tests).
     app.view_state.focus = Focus::Services;
     select_instance(&mut app, "Test");
     assert!(app.selected_detail_entry().is_some());

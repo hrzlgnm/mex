@@ -43,7 +43,7 @@ impl App {
             .unwrap_or(("", 0));
         *diag
             .iface_rx
-            .entry(Self::link_key(iface, ifindex))
+            .entry(Self::iface_key(iface, ifindex))
             .or_insert(0) += 1;
         diag.count_source(ev.source);
     }
@@ -249,7 +249,7 @@ impl App {
         kv(
             &mut rows,
             "pending inst",
-            self.pending_instances.len().to_string(),
+            self.unresolved_instances.len().to_string(),
         );
         let (live, expired, goodbye) = self.current_record_liveness();
         kv(
@@ -358,9 +358,9 @@ impl App {
         section(&mut rows, "Queries");
         // Scheduled sends only: suppression applies to due queries, never
         // to manual ones (#394).
-        let scheduled = self.diagnostics.q_sent_continuous + self.diagnostics.q_sent_refresh;
+        let scheduled = self.diagnostics.q_sent_continuous + self.diagnostics.q_sent_maintenance;
         let sent = scheduled + self.diagnostics.q_sent_manual;
-        let supp = self.diagnostics.suppressed_continuous + self.diagnostics.suppressed_refresh;
+        let supp = self.diagnostics.suppressed_continuous + self.diagnostics.suppressed_maintenance;
         let supp_pct = if scheduled + supp > 0 {
             supp as f64 * 100.0 / (scheduled + supp) as f64
         } else {
@@ -372,7 +372,7 @@ impl App {
             format!(
                 "{sent} ({} continuous · {} refresh · {} manual · {} QU)",
                 self.diagnostics.q_sent_continuous,
-                self.diagnostics.q_sent_refresh,
+                self.diagnostics.q_sent_maintenance,
                 self.diagnostics.q_sent_manual,
                 self.diagnostics.qu_sent
             ),
@@ -413,8 +413,8 @@ impl App {
             "requeries",
             format!(
                 "{} pending · {} overdue · {}",
-                self.scheduler.requeries().len(),
-                self.requery_overdue(),
+                self.scheduler.maintenance().len(),
+                self.maintenance_overdue(),
                 self.unanswered_histogram()
             ),
         );
@@ -422,8 +422,8 @@ impl App {
         // Links.
         section(&mut rows, "Links");
         kv(&mut rows, "local addrs", self.local_ips.len().to_string());
-        let v4names: Vec<String> = self.link_stats.v4.iter().map(|(n, _)| n.clone()).collect();
-        let v6names: Vec<String> = self.link_stats.v6.iter().map(|(n, _)| n.clone()).collect();
+        let v4names: Vec<String> = self.iface_stats.v4.iter().map(|(n, _)| n.clone()).collect();
+        let v6names: Vec<String> = self.iface_stats.v6.iter().map(|(n, _)| n.clone()).collect();
         if let Some(sel) = &self.interfaces {
             let mut names: Vec<&str> = sel.iter().map(String::as_str).collect();
             names.sort();
@@ -452,15 +452,15 @@ impl App {
             "skipped / inactive",
             format!(
                 "{}/{}",
-                if self.link_stats.skipped.is_empty() {
+                if self.iface_stats.skipped.is_empty() {
                     "—".to_string()
                 } else {
-                    self.link_stats.skipped.join(", ")
+                    self.iface_stats.skipped.join(", ")
                 },
-                if self.link_stats.inactive.is_empty() {
+                if self.iface_stats.inactive.is_empty() {
                     "—".to_string()
                 } else {
-                    self.link_stats.inactive.join(", ")
+                    self.iface_stats.inactive.join(", ")
                 }
             ),
         );
@@ -634,10 +634,10 @@ impl App {
             .join(" ")
     }
 
-    pub(super) fn requery_overdue(&self) -> usize {
+    pub(super) fn maintenance_overdue(&self) -> usize {
         let now = Instant::now();
         self.scheduler
-            .requeries()
+            .maintenance()
             .values()
             .filter(|(due, _)| now >= *due)
             .count()
@@ -691,11 +691,11 @@ impl App {
     }
 
     pub(super) fn unanswered_histogram(&self) -> String {
-        if self.scheduler.requeries().is_empty() {
+        if self.scheduler.maintenance().is_empty() {
             return "none unanswered".to_string();
         }
         let mut counts = [0usize; 4];
-        for (_, c) in self.scheduler.requeries().values() {
+        for (_, c) in self.scheduler.maintenance().values() {
             let idx = usize::from((*c).min(4).saturating_sub(1).min(3));
             counts[idx] += 1;
         }

@@ -65,7 +65,7 @@ fn row<'a>(service: &str, q: &'a RawRecord) -> QuestionView<'a> {
         rtype_str: &q.rtype_str,
         source: q.source,
         source_label: q.source.to_string(),
-        link: None,
+        iface: None,
     }
 }
 
@@ -223,7 +223,7 @@ fn an_enumeration_question_is_flagged_there() {
 }
 
 /// `q` as received on `iface`.
-fn on_link(q: &RawRecord, iface: &str, ifindex: u32) -> RawRecord {
+fn on_iface(q: &RawRecord, iface: &str, ifindex: u32) -> RawRecord {
     let mut q = q.clone();
     q.iface = iface.to_string();
     q.ifindex = ifindex;
@@ -234,7 +234,7 @@ fn on_link(q: &RawRecord, iface: &str, ifindex: u32) -> RawRecord {
 fn sighting(q: &RawRecord) -> QuestionView<'_> {
     QuestionView {
         source_label: q.source_label(),
-        link: None,
+        iface: None,
         ..row(SERVICE, q)
     }
 }
@@ -242,10 +242,10 @@ fn sighting(q: &RawRecord) -> QuestionView<'_> {
 /// A sighting row names its link: it counts that link's queries only,
 /// while a Questions row (no link) counts every link's.
 #[test]
-fn a_link_labelled_row_counts_its_own_link() {
+fn an_iface_labelled_row_counts_its_own_iface() {
     let q = question(NAME, rtype::SRV, "SRV", querier());
-    let eth0 = on_link(&q, "eth0", 2);
-    let wlan0 = on_link(&q, "wlan0", 3);
+    let eth0 = on_iface(&q, "eth0", 2);
+    let wlan0 = on_iface(&q, "wlan0", 3);
     let mut events = queries(&eth0, 2, 2);
     events.extend(queries(&wlan0, 3, 0));
     let found = aa_findings(

@@ -58,16 +58,16 @@ fn address_due() -> browse::RawRecord {
 
 fn refreshes_address(app: &App) -> bool {
     app.scheduler
-        .refresh_rows()
+        .maintenance_rows()
         .keys()
         .any(|r| r.0 == "test.local" && r.1 == rtype::A)
 }
 
 #[test]
-fn an_address_outliving_its_srv_is_not_refreshed() {
+fn an_address_outliving_its_srv_is_not_maintained() {
     let mut app = service_with_expired_srv();
     ingest(&mut app, &address_due());
-    app.requery_expiring();
+    app.maintain_expiring();
     assert!(
         !refreshes_address(&app),
         "no refresh for a host no live SRV names"
@@ -75,7 +75,7 @@ fn an_address_outliving_its_srv_is_not_refreshed() {
 }
 
 #[test]
-fn a_sibling_naming_the_host_keeps_its_address_refreshed() {
+fn a_sibling_naming_the_host_keeps_its_address_maintained() {
     let mut app = service_with_expired_srv();
     let mut ptr = raw_record(
         "_ipp._tcp.local.",
@@ -96,7 +96,7 @@ fn a_sibling_naming_the_host_keeps_its_address_refreshed() {
     srv.flush_bit = true;
     ingest(&mut app, &srv);
     ingest(&mut app, &address_due());
-    app.requery_expiring();
+    app.maintain_expiring();
     assert!(
         refreshes_address(&app),
         "the sibling's live SRV names the host"

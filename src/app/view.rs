@@ -282,7 +282,7 @@ impl App {
     /// pending instance is a cache entry without an SRV yet, so
     /// promotion moves no records; the dump, the analyzer and the
     /// refresh scan read this view.
-    pub(super) fn pending_answers(&self, p: &PendingService) -> Vec<&browse::RawRecord> {
+    pub(super) fn unresolved_answers(&self, p: &UnresolvedInstance) -> Vec<&browse::RawRecord> {
         let mut rows = self
             .records
             .instance_ptrs(&p.instance, &p.service_type)

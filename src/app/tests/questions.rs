@@ -56,14 +56,14 @@ fn discovery_self_question_survives_promotion() {
     // PTR first: the instance lives in pending, no service yet.
     ingest(&mut app, &ptr_record(120));
     assert!(app.services.is_empty());
-    assert_eq!(app.pending_instances.len(), 1);
+    assert_eq!(app.unresolved_instances.len(), 1);
     // Our continuous stream asks for the pending SRV: parked, not dropped.
     app.route_own_question("Test._http._tcp.local.", rtype::SRV, false);
     assert!(app.services.is_empty());
-    assert_eq!(app.pending_instances[0].questions.len(), 1);
+    assert_eq!(app.unresolved_instances[0].questions.len(), 1);
     // The SRV reply promotes the service with the question kept.
     ingest(&mut app, &srv_record(120));
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     let filed: Vec<_> = app.services[0]
         .questions
         .iter()
@@ -78,7 +78,7 @@ fn active_sends_file_self_questions() {
     let mut app = due_query_setup();
     assert!(app.services[0].questions.is_empty());
     app.send_queries();
-    assert_eq!(app.diagnostics.q_sent_refresh, 1);
+    assert_eq!(app.diagnostics.q_sent_maintenance, 1);
     // Dampened interests with cached unique answers file pending
     // rows too; the refresh send itself files exactly one PTR row.
     let filed: Vec<_> = app.services[0]
@@ -177,7 +177,7 @@ fn questions_pane_shows_last_and_due() {
     app.poll_continuous();
     app.flush_outbox();
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
-    app.requery_expiring();
+    app.maintain_expiring();
     app.flush_outbox();
     // An observed PTR question from a peer.
     let ev = query_event(
@@ -240,7 +240,7 @@ fn questions_pane_last_self_suppressed() {
     select_instance(&mut app, "Test");
     app.poll_continuous();
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
-    app.requery_expiring();
+    app.maintain_expiring();
     // Overhear a peer's SRV question so the next refresh is suppressed.
     let ev = query_event(
         "Test._http._tcp.local.",
@@ -251,8 +251,8 @@ fn questions_pane_last_self_suppressed() {
         remote_source(),
     );
     app.ingest_event(&ev);
-    make_refresh_due(&mut app, "Test._http._tcp.local", rtype::SRV);
-    app.requery_expiring();
+    make_maintenance_due(&mut app, "Test._http._tcp.local", rtype::SRV);
+    app.maintain_expiring();
     let text = questions_pane_text(&app);
     assert!(
         text.contains("suppressed"),

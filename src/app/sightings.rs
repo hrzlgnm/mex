@@ -34,7 +34,7 @@ impl App {
         if !self.records.instances_on(&name).is_empty() {
             add(anomalies::host_id(&name));
         }
-        for p in &self.pending_instances {
+        for p in &self.unresolved_instances {
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
             if full == name || (question && p.service_type.to_ascii_lowercase() == name) {

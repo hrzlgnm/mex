@@ -55,15 +55,15 @@ fn backfill_rescans_once_per_unknown_index() {
     let mut subnets: SubnetMap = HashMap::new();
     let mut unknown = HashSet::new();
     // Miss + scan finds it: both maps backfilled for later packets.
-    backfill_link(7, &mut ifnames, &mut subnets, &mut unknown, &scan);
+    backfill_iface(7, &mut ifnames, &mut subnets, &mut unknown, &scan);
     assert_eq!(ifnames.get(&7).map(String::as_str), Some("wlp13s0"));
     assert!(subnets.contains_key(&7));
     assert_eq!(scans.get(), 1);
     // Remembered from here on: no second scan for the same index.
-    backfill_link(7, &mut ifnames, &mut subnets, &mut unknown, &scan);
+    backfill_iface(7, &mut ifnames, &mut subnets, &mut unknown, &scan);
     assert_eq!(scans.get(), 1);
     // Miss + absent from scan: one scan, stays unknown.
-    backfill_link(9, &mut ifnames, &mut subnets, &mut unknown, &scan);
+    backfill_iface(9, &mut ifnames, &mut subnets, &mut unknown, &scan);
     assert_eq!(scans.get(), 2);
     assert!(unknown.contains(&9));
     assert!(!ifnames.contains_key(&9));
@@ -141,8 +141,8 @@ fn source_on_link_applies_subnet_mask() {
 }
 
 #[test]
-fn link_stats_lists_are_sorted_and_disjoint() {
-    let stats = link_stats(None);
+fn iface_stats_lists_are_sorted_and_disjoint() {
+    let stats = iface_stats(None);
     let mut v4 = stats.v4.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
     let mut sorted = v4.clone();
     sorted.sort();
@@ -159,12 +159,12 @@ fn link_stats_lists_are_sorted_and_disjoint() {
 }
 
 #[test]
-fn link_stats_selection_confines_usable_to_selected() {
+fn iface_stats_selection_confines_usable_to_selected() {
     // Whatever this machine has, a selection must only ever report
     // selected names as usable and never as skipped: display and
     // transport join set cannot contradict each other.
     let sel = HashSet::from(["br0".to_string(), "eth0".to_string(), "lo".to_string()]);
-    let stats = link_stats(Some(&sel));
+    let stats = iface_stats(Some(&sel));
     for (name, _) in &stats.v4 {
         assert!(sel.contains(name), "usable {name} not selected");
     }
@@ -183,14 +183,14 @@ fn link_stats_selection_confines_usable_to_selected() {
 }
 
 #[test]
-fn selection_unset_allows_every_link() {
+fn selection_unset_allows_every_iface() {
     assert!(interface_selected("br0", None));
     assert!(interface_selected("eth0", None));
     assert!(interface_selected("", None));
 }
 
 #[test]
-fn selection_set_restricts_to_named_links() {
+fn selection_set_restricts_to_named_ifaces() {
     let sel = HashSet::from(["br0".to_string()]);
     assert!(interface_selected("br0", Some(&sel)));
     assert!(!interface_selected("eth0", Some(&sel)));
@@ -269,13 +269,13 @@ fn iface(name: &str, addr: &str, index: u32, up: bool) -> if_addrs::Interface {
     }
 }
 
-fn p2p(mut link: if_addrs::Interface) -> if_addrs::Interface {
-    link.is_p2p = true;
-    link
+fn p2p(mut iface: if_addrs::Interface) -> if_addrs::Interface {
+    iface.is_p2p = true;
+    iface
 }
 
 /// A host with every kind of link the classification tells apart.
-fn host_links() -> Vec<if_addrs::Interface> {
+fn host_ifaces() -> Vec<if_addrs::Interface> {
     vec![
         // Two v4 and two link-local v6 addresses: joined once each.
         iface("eth0", "192.168.1.2", 2, true),
@@ -296,8 +296,8 @@ fn host_links() -> Vec<if_addrs::Interface> {
 }
 
 #[test]
-fn link_stats_classify_every_kind_of_link() {
-    let stats = link_stats_in(&host_links(), None);
+fn iface_stats_classify_every_kind_of_iface() {
+    let stats = iface_stats_in(&host_ifaces(), None);
     assert_eq!(
         stats.v4,
         [("eth0".to_string(), Ipv4Addr::new(192, 168, 1, 2))]
@@ -308,9 +308,9 @@ fn link_stats_classify_every_kind_of_link() {
 }
 
 #[test]
-fn link_stats_selection_overrides_policy_but_not_usability() {
+fn iface_stats_selection_overrides_policy_but_not_usability() {
     let sel = HashSet::from(["lo".to_string(), "eth1".to_string()]);
-    let stats = link_stats_in(&host_links(), Some(&sel));
+    let stats = iface_stats_in(&host_ifaces(), Some(&sel));
     assert_eq!(stats.v4, [("lo".to_string(), Ipv4Addr::LOCALHOST)]);
     assert!(stats.v6.is_empty());
     // Unselected usable links are skipped; the selected but down link
@@ -320,28 +320,28 @@ fn link_stats_selection_overrides_policy_but_not_usability() {
 }
 
 #[test]
-fn join_lists_take_one_address_per_usable_link() {
-    let links = host_links();
+fn join_lists_take_one_address_per_usable_iface() {
+    let ifaces = host_ifaces();
     assert_eq!(
-        v4_interfaces_in(&links, None),
+        v4_interfaces_in(&ifaces, None),
         [("eth0".to_string(), Ipv4Addr::new(192, 168, 1, 2))]
     );
-    assert_eq!(v6_interfaces_in(&links, None), [("eth0".to_string(), 2)]);
+    assert_eq!(v6_interfaces_in(&ifaces, None), [("eth0".to_string(), 2)]);
     let sel = HashSet::from(["eth1".to_string()]);
     assert!(
-        v4_interfaces_in(&links, Some(&sel)).is_empty(),
+        v4_interfaces_in(&ifaces, Some(&sel)).is_empty(),
         "eth1 is down"
     );
 }
 
 #[test]
-fn available_interfaces_name_every_link_in_any_state() {
+fn available_interfaces_name_every_iface_in_any_state() {
     // The selection universe: down, point-to-point and policy-skipped
     // links validate too, each name once.
     let names: HashSet<String> = ["eth0", "eth1", "eth2", "wg0", "lo", "docker0"]
         .map(String::from)
         .into();
-    assert_eq!(available_interfaces_in(&host_links()), names);
+    assert_eq!(available_interfaces_in(&host_ifaces()), names);
     // The host listing: a single enumeration, so no race with link
     // changes between two scans.
     assert!(available_interfaces().iter().all(|n| !n.is_empty()));

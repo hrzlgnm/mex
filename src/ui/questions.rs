@@ -99,13 +99,13 @@ pub(super) fn draw_questions_tab(
                     use crate::app::TimerKind;
                     match (s.timer, s.next_due_in_secs) {
                         // A partial browse names its links (#510).
-                        (TimerKind::Browse, Some(d)) if !s.browse_links.is_empty() => format!(
+                        (TimerKind::Continuous, Some(d)) if !s.continuous_ifaces.is_empty() => format!(
                             "{} {} {}",
                             fmt_qage(d),
                             s.timer.as_str(),
-                            s.browse_links.join(",")
+                            s.continuous_ifaces.join(",")
                         ),
-                        (TimerKind::Refresh | TimerKind::Browse, Some(d)) => {
+                        (TimerKind::Maintenance | TimerKind::Continuous, Some(d)) => {
                             format!("{} {}", fmt_qage(d), s.timer.as_str())
                         }
                         // No schedule: "expired" only for lapsed local demand.

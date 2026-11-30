@@ -86,7 +86,7 @@ fn packet_diagnostics_count_by_type_and_iface() {
 }
 
 #[test]
-fn packet_diagnostics_buckets_unmapped_link_by_index() {
+fn packet_diagnostics_buckets_unmapped_iface_by_index() {
     let mut app = App::new().unwrap();
     let mut rec = ptr_record(120);
     rec.iface = String::new();
@@ -97,8 +97,8 @@ fn packet_diagnostics_buckets_unmapped_link_by_index() {
         !app.diagnostics.iface_rx.contains_key(""),
         "no opaque empty bucket"
     );
-    assert_eq!(App::link_key("", 0), "if#0");
-    assert_eq!(App::link_key("br0", 2), "br0");
+    assert_eq!(App::iface_key("", 0), "if#0");
+    assert_eq!(App::iface_key("br0", 2), "br0");
 }
 
 #[test]
@@ -337,9 +337,9 @@ fn diagnostics_suppression_row_shows_recency() {
 }
 
 #[test]
-fn diagnostics_has_no_flickering_overheard_rows() {
+fn diagnostics_has_no_flickering_duplicate_question_rows() {
     let mut app = App::new().unwrap();
-    // A live overheard QM question must not sprout short-lived rows:
+    // A live duplicate_questions QM question must not sprout short-lived rows:
     // suppression context lives in the counter row (total + last
     // 60s), not in a feed of 2s-lifetime entries.
     let ev = query_event(
@@ -351,7 +351,7 @@ fn diagnostics_has_no_flickering_overheard_rows() {
         remote_source(),
     );
     app.ingest_event(&ev);
-    assert_eq!(app.scheduler.overheard().len(), 1);
+    assert_eq!(app.scheduler.duplicate_questions().len(), 1);
     let rows = app.diagnostics_rows();
     assert!(
         rows.iter()
@@ -478,7 +478,7 @@ fn diagnostics_describe_received_traffic() {
 }
 
 #[test]
-fn diagnostics_summarize_discovery_and_refresh_schedules() {
+fn diagnostics_summarize_discovery_and_maintenance_schedules() {
     let mut app = App::new().unwrap();
     assert_eq!(
         diagnostics_value(&app, "continuous interests"),
@@ -523,7 +523,7 @@ fn diagnostics_summarize_discovery_and_refresh_schedules() {
             now + Duration::from_secs(due_in as u64)
         };
         app.scheduler
-            .requeries_mut()
+            .maintenance_mut()
             .insert((name.to_string(), rtype::A), (due, misses));
     }
     assert_eq!(

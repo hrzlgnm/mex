@@ -146,7 +146,7 @@ fn type_format_finding_lands_on_the_malformed_instance_only() {
 }
 
 #[test]
-fn refresh_state_is_kept_per_instance() {
+fn maintenance_state_is_kept_per_instance() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &srv(DOTTED, 80));
     let dotted_key = ("a\\.b._x._tcp.local".to_string(), rtype::SRV);
@@ -223,7 +223,7 @@ fn late_ptr_for_dotted_instance_finds_its_service() {
         &mut app,
         &raw_record("_x._tcp.local.", rtype::PTR, "PTR", DOTTED, 4500),
     );
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert_eq!(rows_of(&app, dotted(&app), rtype::PTR).len(), 1);
     assert!(rows_of(&app, plain(&app), rtype::PTR).is_empty());
 }
@@ -282,7 +282,7 @@ fn ptr_to_a_deeper_target_files_on_the_instance_its_labels_name() {
         &mut app,
         &raw_record("_x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500),
     );
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert!(
         rows_of(&app, dotted(&app), rtype::PTR).is_empty(),
         "not a.b's PTR"
@@ -298,7 +298,7 @@ fn ptr_to_a_deeper_target_parks_under_its_own_type() {
         &raw_record("_x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500),
     );
     let pending: Vec<_> = app
-        .pending_instances
+        .unresolved_instances
         .iter()
         .map(|p| (p.instance.as_str(), p.service_type.as_str()))
         .collect();
@@ -312,7 +312,7 @@ fn subtype_ptr_to_a_deeper_target_files_on_the_instance_its_labels_name() {
         &mut app,
         &raw_record("_s._sub._x._tcp.local.", rtype::PTR, "PTR", PLAIN, 4500),
     );
-    assert!(app.pending_instances.is_empty());
+    assert!(app.unresolved_instances.is_empty());
     assert!(dotted(&app).subtypes.is_empty(), "not a.b's subtype");
     assert_eq!(plain(&app).subtypes, [b"_s".to_vec()]);
 }
@@ -331,7 +331,7 @@ fn ptr_target_outside_its_type_stays_the_instance_of_that_type() {
         ),
     );
     let pending: Vec<_> = app
-        .pending_instances
+        .unresolved_instances
         .iter()
         .map(|p| (p.instance.as_str(), p.service_type.as_str()))
         .collect();

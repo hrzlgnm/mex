@@ -104,7 +104,7 @@ fn pending_ptr_flush_is_analyzed() {
     bad.flush_bit = true;
     ingest(&mut app, &bad);
     assert!(app.services.is_empty());
-    assert!(!app.pending_instances.is_empty());
+    assert!(!app.unresolved_instances.is_empty());
     assert!(app
         .anomalies()
         .iter()

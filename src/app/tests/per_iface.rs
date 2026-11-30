@@ -10,9 +10,9 @@ const INSTANCE: &str = "test._http._tcp.local";
 /// Pin the usable links to `names` (both families, IPv6 index 2, 3, …),
 /// so tests don't depend on this host's interfaces; snapshot refreshes
 /// keep them.
-pub(super) fn pin_links(app: &mut App, names: &[&str]) {
-    app.links_pinned = true;
-    app.link_stats = browse::LinkStats {
+pub(super) fn pin_ifaces(app: &mut App, names: &[&str]) {
+    app.ifaces_pinned = true;
+    app.iface_stats = browse::InterfaceStats {
         v4: names
             .iter()
             .map(|n| (n.to_string(), std::net::Ipv4Addr::new(192, 168, 1, 2)))
@@ -28,9 +28,9 @@ pub(super) fn pin_links(app: &mut App, names: &[&str]) {
 
 /// A pending instance (PTR seen) on two links, its SRV/TXT streams
 /// started, and its queries captured.
-fn two_link_app() -> (App, mpsc::Receiver<browse::QueryBatch>) {
+fn two_iface_app() -> (App, mpsc::Receiver<browse::QueryBatch>) {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
@@ -61,17 +61,17 @@ fn all_due(app: &mut App) {
 }
 
 /// The links each question of the last batch goes out on, by type.
-fn links_of(rx: &mpsc::Receiver<browse::QueryBatch>, rtype: u16) -> Option<Vec<String>> {
+fn ifaces_of(rx: &mpsc::Receiver<browse::QueryBatch>, rtype: u16) -> Option<Vec<String>> {
     rx.try_iter()
         .last()?
         .into_iter()
         .find(|q| u16::from(q.record_type) == rtype && q.name.eq_ignore_ascii_case(INSTANCE))
-        .map(|q| q.links)
+        .map(|q| q.ifaces)
 }
 
 #[test]
-fn a_unique_answer_on_one_link_dampens_that_link_only() {
-    let (mut app, rx) = two_link_app();
+fn an_unique_answer_on_one_iface_settles_that_iface_only() {
+    let (mut app, rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
     assert!(
         interval(&app, rtype::SRV) < MAX_CONTINUOUS_INTERVAL,
@@ -80,33 +80,33 @@ fn a_unique_answer_on_one_link_dampens_that_link_only() {
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
-fn answers_on_every_link_dampen_the_stream() {
-    let (mut app, _rx) = two_link_app();
+fn answers_on_every_iface_settle_the_query() {
+    let (mut app, _rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
     ingest(&mut app, &srv_on("wlan0", 3));
     assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
 }
 
 #[test]
-fn an_answer_on_a_link_without_a_resolved_name_covers_it_by_index() {
+fn an_answer_on_an_iface_without_a_resolved_name_answers_it_by_index() {
     // IP_PKTINFO always gives the index; an unresolved name still maps to
     // its link through the IPv6 index.
-    let (mut app, rx) = two_link_app();
+    let (mut app, rx) = two_iface_app();
     ingest(&mut app, &srv_on("", 3));
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["eth0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["eth0".to_string()]));
 }
 
 #[test]
-fn a_single_link_app_dampens_as_before() {
+fn a_single_iface_app_settles_as_before() {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     ingest(&mut app, &srv_on("eth0", 2));
@@ -114,9 +114,9 @@ fn a_single_link_app_dampens_as_before() {
 }
 
 #[test]
-fn an_answer_cached_on_one_link_starts_the_stream_on_the_others() {
+fn an_answer_cached_on_one_iface_starts_the_query_on_the_others() {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_on("eth0", 2));
@@ -124,14 +124,14 @@ fn an_answer_cached_on_one_link_starts_the_stream_on_the_others() {
     assert!(interval(&app, rtype::SRV) < MAX_CONTINUOUS_INTERVAL);
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
-fn a_query_overheard_on_one_link_stands_in_for_ours_there_only() {
+fn a_duplicate_question_on_one_iface_stands_in_for_ours_there_only() {
     // RFC 6762 §7.3 per link: another querier asked on eth0, so ours goes
     // out on wlan0 alone and still counts as sent.
-    let (mut app, rx) = two_link_app();
+    let (mut app, rx) = two_iface_app();
     let mut ev = query_event(
         "Test._http._tcp.local.",
         rtype::SRV,
@@ -147,18 +147,18 @@ fn a_query_overheard_on_one_link_stands_in_for_ours_there_only() {
     let suppressed = app.diagnostics.suppressed_continuous;
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
     assert_eq!(app.diagnostics.suppressed_continuous, suppressed);
 }
 
 #[test]
-fn per_link_sends_keep_one_self_row_per_question() {
-    let (mut app, _rx) = two_link_app();
+fn per_iface_sends_keep_one_self_row_per_question() {
+    let (mut app, _rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
     all_due(&mut app);
     app.send_queries();
     let rows = app
-        .pending_instances
+        .unresolved_instances
         .iter()
         .flat_map(|p| p.questions.iter())
         .filter(|q| q.1 == "SRV" && q.2 == SELF_SOURCE)
@@ -173,30 +173,30 @@ fn per_link_sends_keep_one_self_row_per_question() {
 }
 
 #[test]
-fn a_question_queued_for_two_link_sets_asks_their_union() {
+fn a_question_queued_for_two_iface_sets_asks_their_union() {
     let mut app = App::new().unwrap();
-    let ptr = |links: &[&str]| browse::QueryRequest {
+    let ptr = |ifaces: &[&str]| browse::QueryRequest {
         name: "_http._tcp.local".to_string(),
         record_type: TYPE::PTR,
         known_answers: Vec::new(),
         qu: false,
-        links: links.iter().map(|l| l.to_string()).collect(),
+        ifaces: ifaces.iter().map(|l| l.to_string()).collect(),
     };
     app.queue_question(ptr(&["eth0"]));
     app.queue_question(ptr(&["wlan0", "eth0"]));
     assert_eq!(app.outbox.len(), 1);
-    assert_eq!(app.outbox[0].links, ["eth0", "wlan0"]);
+    assert_eq!(app.outbox[0].ifaces, ["eth0", "wlan0"]);
     // One copy for every link wins.
     app.queue_question(ptr(&[]));
-    assert!(app.outbox[0].links.is_empty());
+    assert!(app.outbox[0].ifaces.is_empty());
 }
 
 #[test]
-fn an_overheard_query_skips_its_link_among_the_uncovered_ones() {
-    // Three links: eth0 answered, the query overheard on wlan0, so ours
+fn a_duplicate_question_skips_its_iface_among_the_unanswered_ones() {
+    // Three links: eth0 answered, the query duplicate_questions on wlan0, so ours
     // goes out on usb0 alone.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0", "usb0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "usb0", "wlan0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
@@ -215,15 +215,15 @@ fn an_overheard_query_skips_its_link_among_the_uncovered_ones() {
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["usb0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["usb0".to_string()]));
 }
 
 #[test]
-fn an_interface_selection_limits_the_links_to_cover() {
+fn an_interface_selection_limits_the_ifaces_to_answer() {
     // With `-i eth0`, wlan0 isn't asked at all: one answer on eth0 covers
     // every usable link and dampens the stream.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.interfaces = Some(HashSet::from(["eth0".to_string()]));
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
@@ -231,7 +231,7 @@ fn an_interface_selection_limits_the_links_to_cover() {
     assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
 }
 
-/// A remote query for the instance's SRV, overheard on `iface`.
+/// A remote query for the instance's SRV, duplicate_questions on `iface`.
 fn overhear_srv(app: &mut App, iface: &str, ifindex: u32) {
     let mut ev = query_event(
         "Test._http._tcp.local.",
@@ -247,51 +247,51 @@ fn overhear_srv(app: &mut App, iface: &str, ifindex: u32) {
 }
 
 #[test]
-fn a_query_overheard_on_a_covered_link_leaves_ours_in_place() {
-    // eth0 answered, so we ask wlan0 alone; a query overheard on eth0
+fn a_duplicate_question_on_an_answered_iface_leaves_ours_in_place() {
+    // eth0 answered, so we ask wlan0 alone; a query duplicate_questions on eth0
     // can't stand in for ours on wlan0, and isn't used up.
-    let (mut app, rx) = two_link_app();
+    let (mut app, rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
     overhear_srv(&mut app, "eth0", 2);
     rx.try_iter().count();
     let suppressed = app.diagnostics.suppressed_continuous;
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
     assert_eq!(app.diagnostics.suppressed_continuous, suppressed);
     assert!(app
         .scheduler
-        .overheard()
+        .duplicate_questions()
         .contains_key(&(INSTANCE.to_string(), rtype::SRV)));
 }
 
 #[test]
-fn a_refresh_overheard_on_one_link_still_goes_out_on_the_others() {
-    // §7.3 per link for the cache refresh too: the query overheard on
+fn a_maintenance_duplicate_question_on_one_iface_still_goes_out_on_the_others() {
+    // §7.3 per link for the cache refresh too: the query duplicate_questions on
     // eth0 stands in there; wlan0 gets its refresh, which counts as sent.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     overhear_srv(&mut app, "eth0", 2);
     let (sent, suppressed) = (
-        app.diagnostics.q_sent_refresh,
-        app.diagnostics.suppressed_refresh,
+        app.diagnostics.q_sent_maintenance,
+        app.diagnostics.suppressed_maintenance,
     );
-    app.requery_expiring();
+    app.maintain_expiring();
     app.flush_outbox();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
-    assert_eq!(app.diagnostics.q_sent_refresh, sent + 1);
-    assert_eq!(app.diagnostics.suppressed_refresh, suppressed);
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(app.diagnostics.q_sent_maintenance, sent + 1);
+    assert_eq!(app.diagnostics.suppressed_maintenance, suppressed);
 }
 
 #[test]
-fn capped_backoff_on_an_unanswered_link_is_kept() {
+fn capped_backoff_on_an_unanswered_iface_is_kept() {
     // eth0 answered, wlan0 not: the stream backs off to the hourly cap
     // normally, and nothing restarts it while the links stay the same.
-    let (mut app, _rx) = two_link_app();
+    let (mut app, _rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
     let later = Instant::now() + MAX_CONTINUOUS_INTERVAL;
     let entry = app
@@ -306,8 +306,8 @@ fn capped_backoff_on_an_unanswered_link_is_kept() {
 }
 
 #[test]
-fn a_scoped_query_records_only_its_links() {
-    let (mut app, _rx) = two_link_app();
+fn a_scoped_query_records_only_its_ifaces() {
+    let (mut app, _rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
     all_due(&mut app);
     app.send_queries();
@@ -319,18 +319,18 @@ fn a_scoped_query_records_only_its_links() {
 }
 
 /// Make every link stream due now.
-fn link_streams_due(app: &mut App) {
+fn interface_startups_due(app: &mut App) {
     let now = Instant::now() - Duration::from_millis(1);
-    for stream in app.scheduler.link_streams_mut().values_mut() {
+    for stream in app.scheduler.interface_startups_mut().values_mut() {
         stream.next_due = now;
     }
 }
 
 /// The interval of `rtype`'s link stream on `link`, if one runs.
-fn link_stream(app: &mut App, name: &str, rtype: u16, link: &str) -> Option<Duration> {
+fn interface_startup(app: &mut App, name: &str, rtype: u16, iface: &str) -> Option<Duration> {
     app.scheduler
-        .link_streams_mut()
-        .get(&((name.to_string(), rtype), link.to_string()))
+        .interface_startups_mut()
+        .get(&((name.to_string(), rtype), iface.to_string()))
         .map(|s| s.interval)
 }
 
@@ -347,15 +347,15 @@ fn park(app: &mut App, name: &str, rtype: u16) {
 }
 
 #[test]
-fn a_link_appearing_later_is_asked_alone_on_a_dampened_stream() {
+fn an_iface_appearing_later_is_asked_alone_on_a_steady_state_query() {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     ingest(&mut app, &srv_on("eth0", 2));
     assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     assert_eq!(
         interval(&app, rtype::SRV),
@@ -363,82 +363,82 @@ fn a_link_appearing_later_is_asked_alone_on_a_dampened_stream() {
         "eth0 keeps its schedule"
     );
     assert_eq!(
-        link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"),
+        interface_startup(&mut app, INSTANCE, rtype::SRV, "wlan0"),
         Some(Duration::from_secs(1))
     );
     rx.try_iter().count();
-    link_streams_due(&mut app);
+    interface_startups_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
-fn a_reconnecting_link_never_restarts_browsing_on_the_others() {
+fn a_reconnecting_iface_never_restarts_continuous_query_on_the_others() {
     // A PTR browse covers no link: when wlan0 (re)connects, it starts over
     // on wlan0 alone, and eth0 keeps its backed-off schedule.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     let browse = "_http._tcp.local";
     park(&mut app, browse, rtype::PTR);
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     assert_eq!(
         app.scheduler.continuous()[&(browse.to_string(), rtype::PTR)].interval,
         MAX_CONTINUOUS_INTERVAL
     );
     rx.try_iter().count();
-    link_streams_due(&mut app);
+    interface_startups_due(&mut app);
     app.send_queries();
     let asked: Vec<_> = rx
         .try_iter()
         .flatten()
         .filter(|q| q.name == browse)
-        .map(|q| q.links)
+        .map(|q| q.ifaces)
         .collect();
     assert_eq!(asked, [vec!["wlan0".to_string()]], "eth0 not asked");
 }
 
 #[test]
-fn a_link_that_comes_back_is_asked_again_alone() {
+fn an_iface_that_comes_back_is_asked_again_alone() {
     // Both links answered (dampened); wlan0 goes away and returns: its old
     // answer no longer counts, so wlan0 alone is asked again.
-    let (mut app, rx) = two_link_app();
+    let (mut app, rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
     ingest(&mut app, &srv_on("wlan0", 3));
     assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     app.send_queries();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
     rx.try_iter().count();
-    link_streams_due(&mut app);
+    interface_startups_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
-fn a_link_stream_starts_at_the_startup_delay() {
+fn an_interface_startup_starts_at_the_startup_delay() {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let _rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     let before = Instant::now();
     app.send_queries();
-    let next = app.scheduler.link_streams_mut()
+    let next = app.scheduler.interface_startups_mut()
         [&((INSTANCE.to_string(), rtype::SRV), "wlan0".to_string())]
         .next_due;
     assert!(next <= before + Duration::from_millis(200), "startup delay");
 }
 
 #[test]
-fn a_new_link_leaves_the_other_links_schedule_alone() {
-    let (mut app, _rx) = two_link_app();
+fn a_new_iface_leaves_the_other_ifaces_schedule_alone() {
+    let (mut app, _rx) = two_iface_app();
     all_due(&mut app);
     app.send_queries();
     let key = (INSTANCE.to_string(), rtype::SRV);
@@ -446,37 +446,37 @@ fn a_new_link_leaves_the_other_links_schedule_alone() {
         let e = &app.scheduler.continuous()[&key];
         (e.next_due, e.interval)
     };
-    pin_links(&mut app, &["eth0", "usb0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "usb0", "wlan0"]);
     app.send_queries();
     let e = &app.scheduler.continuous()[&key];
     assert_eq!((e.next_due, e.interval), (due, step));
 }
 
 #[test]
-fn an_answer_on_an_unknown_link_still_lets_a_new_link_be_asked() {
+fn an_answer_on_an_unknown_iface_still_lets_a_new_iface_be_asked() {
     // Its link unknown, the answer dampens at once and covers the links
     // usable then; a link appearing later is uncovered and asked alone.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     ingest(&mut app, &srv_on("", 0));
     assert_eq!(interval(&app, rtype::SRV), MAX_CONTINUOUS_INTERVAL);
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     rx.try_iter().count();
-    link_streams_due(&mut app);
+    interface_startups_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["wlan0".to_string()]));
 }
 
 #[test]
-fn a_link_stream_joins_the_stream_once_caught_up() {
+fn an_interface_startup_joins_the_continuous_query_once_caught_up() {
     // The question's stream is at 4 s: the new link's stream asks at 1 s
     // and 2 s, then joins, and the question goes out on every link again.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
@@ -488,14 +488,14 @@ fn a_link_stream_joins_the_stream_once_caught_up() {
         .unwrap();
     entry.interval = Duration::from_secs(4);
     entry.next_due = Instant::now() + MAX_CONTINUOUS_INTERVAL;
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     for _ in 0..2 {
-        link_streams_due(&mut app);
+        interface_startups_due(&mut app);
         app.send_queries();
     }
     assert_eq!(
-        link_stream(&mut app, browse, rtype::PTR, "wlan0"),
+        interface_startup(&mut app, browse, rtype::PTR, "wlan0"),
         None,
         "joined"
     );
@@ -511,87 +511,87 @@ fn a_link_stream_joins_the_stream_once_caught_up() {
         .try_iter()
         .flatten()
         .filter(|q| q.name == browse)
-        .map(|q| q.links)
+        .map(|q| q.ifaces)
         .collect();
     assert_eq!(asked, [Vec::<String>::new()], "every link");
 }
 
 #[test]
-fn an_answer_on_the_new_link_ends_its_stream() {
+fn an_answer_on_the_new_iface_ends_its_interface_startup() {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let _rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
-    assert!(link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0").is_some());
+    assert!(interface_startup(&mut app, INSTANCE, rtype::SRV, "wlan0").is_some());
     ingest(&mut app, &srv_on("wlan0", 3));
-    assert_eq!(link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"), None);
+    assert_eq!(interface_startup(&mut app, INSTANCE, rtype::SRV, "wlan0"), None);
 }
 
 #[test]
-fn a_query_overheard_on_the_new_link_stands_in_for_its_stream_send() {
+fn a_duplicate_question_on_the_new_iface_stands_in_for_its_query_send() {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
     park(&mut app, INSTANCE, rtype::SRV);
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     overhear_srv(&mut app, "wlan0", 3);
     rx.try_iter().count();
     let suppressed = app.diagnostics.suppressed_continuous;
-    link_streams_due(&mut app);
+    interface_startups_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), None, "no SRV sent");
+    assert_eq!(ifaces_of(&rx, rtype::SRV), None, "no SRV sent");
     assert_eq!(app.diagnostics.suppressed_continuous, suppressed + 1);
     assert_eq!(
-        link_stream(&mut app, INSTANCE, rtype::SRV, "wlan0"),
+        interface_startup(&mut app, INSTANCE, rtype::SRV, "wlan0"),
         Some(Duration::from_secs(2)),
         "the stream still doubles"
     );
 }
 
 #[test]
-fn the_question_s_stream_skips_a_link_on_its_own_stream() {
+fn the_question_s_query_skips_an_iface_on_its_own_interface_startup() {
     // wlan0 just came up and runs its own startup stream: when the
     // question's stream comes due meanwhile, it asks eth0 only.
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     let rx = capture(&mut app);
     ingest(&mut app, &ptr_record(4500));
     app.send_queries();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
-    for stream in app.scheduler.link_streams_mut().values_mut() {
+    for stream in app.scheduler.interface_startups_mut().values_mut() {
         stream.next_due = Instant::now() + MAX_CONTINUOUS_INTERVAL;
     }
     rx.try_iter().count();
     all_due(&mut app);
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), Some(vec!["eth0".to_string()]));
+    assert_eq!(ifaces_of(&rx, rtype::SRV), Some(vec!["eth0".to_string()]));
 }
 
 #[test]
-fn with_every_link_covered_or_streaming_the_question_s_stream_only_advances() {
+fn with_every_iface_answered_or_starting_up_the_question_s_query_only_advances() {
     // eth0 answered, wlan0 on its own stream: the question's stream has
     // no link left this round, so it sends nothing and moves on.
-    let (mut app, rx) = two_link_app();
+    let (mut app, rx) = two_iface_app();
     ingest(&mut app, &srv_on("eth0", 2));
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     app.send_queries();
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
-    for stream in app.scheduler.link_streams_mut().values_mut() {
+    for stream in app.scheduler.interface_startups_mut().values_mut() {
         stream.next_due = Instant::now() + MAX_CONTINUOUS_INTERVAL;
     }
     rx.try_iter().count();
     all_due(&mut app);
     let before = app.scheduler.continuous()[&(INSTANCE.to_string(), rtype::SRV)].interval;
     app.send_queries();
-    assert_eq!(links_of(&rx, rtype::SRV), None, "no SRV this round");
+    assert_eq!(ifaces_of(&rx, rtype::SRV), None, "no SRV this round");
     assert!(app.scheduler.continuous()[&(INSTANCE.to_string(), rtype::SRV)].interval > before);
 }
 
@@ -601,10 +601,10 @@ fn with_every_link_covered_or_streaming_the_question_s_stream_only_advances() {
 /// 20–120 ms first delay.
 fn wlan0_joins_an_answered_instance(srv_ttl: u32) -> App {
     let mut app = App::new().unwrap();
-    pin_links(&mut app, &["eth0"]);
+    pin_ifaces(&mut app, &["eth0"]);
     ingest(&mut app, &ptr_record(4500));
-    ingest(&mut app, &on_link(srv_record(srv_ttl), "eth0", 2));
-    ingest(&mut app, &on_link(txt_record("path=/"), "eth0", 2));
+    ingest(&mut app, &on_iface(srv_record(srv_ttl), "eth0", 2));
+    ingest(&mut app, &on_iface(txt_record("path=/"), "eth0", 2));
     app.send_queries();
     app
 }
@@ -617,10 +617,10 @@ fn due_in(app: &App, name: &str, rtype: u16) -> Duration {
 }
 
 #[test]
-fn a_manual_query_holds_back_that_question_s_link_streams() {
+fn a_manual_query_holds_back_that_question_s_interface_startups() {
     use crossterm::event::KeyCode;
     let mut app = wlan0_joins_an_answered_instance(4500);
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     assert!(due_in(&app, INSTANCE, rtype::SRV) <= Duration::from_millis(120));
     let _rx = capture(&mut app);
@@ -629,7 +629,7 @@ fn a_manual_query_holds_back_that_question_s_link_streams() {
     render_to_buffer(&app, 120, 40);
     press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::Tab);
-    super::manual_refresh::cursor_to_question(&mut app, |n, t, s| {
+    super::manual_query::cursor_to_question(&mut app, |n, t, s| {
         t == "SRV" && n.eq_ignore_ascii_case("Test._http._tcp.local.") && s == SELF_SOURCE
     });
     press(&mut app, KeyCode::Char('r'));
@@ -649,17 +649,17 @@ fn a_manual_query_holds_back_that_question_s_link_streams() {
 }
 
 #[test]
-fn a_link_stream_due_before_a_pending_refresh_owns_the_due() {
+fn an_interface_startup_due_before_a_pending_maintenance_owns_the_due() {
     let mut app = wlan0_joins_an_answered_instance(120);
     // 100 s of 120: the SRV's refresh goes out; the next is due at 85%.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.send_queries();
     let view = app.interest_view(&(INSTANCE.to_string(), rtype::SRV));
-    assert_eq!(view.timer, TimerKind::Refresh);
+    assert_eq!(view.timer, TimerKind::Maintenance);
     // wlan0 comes up: its SRV link stream fires within 120 ms.
-    pin_links(&mut app, &["eth0", "wlan0"]);
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
     let view = app.interest_view(&(INSTANCE.to_string(), rtype::SRV));
-    assert_eq!(view.timer, TimerKind::Browse);
-    assert_eq!(view.browse_links, vec!["wlan0".to_string()]);
+    assert_eq!(view.timer, TimerKind::Continuous);
+    assert_eq!(view.continuous_ifaces, vec!["wlan0".to_string()]);
 }
