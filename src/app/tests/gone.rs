@@ -473,3 +473,78 @@ fn a_gone_unresolved_instance_drops_its_address_denials() {
         "gone, it drops its denials as a gone service does"
     );
 }
+
+#[test]
+fn a_service_that_said_goodbye_stays_listed_as_gone() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    ingest(&mut app, &ptr_record(0));
+    app.evict_expired();
+    age_services(&mut app, 600);
+    app.evict_expired();
+    assert_eq!(app.services().len(), 1);
+    let svc = &app.services()[0];
+    assert!(!svc.is_active);
+    let ptr = app
+        .service_answers(svc)
+        .into_iter()
+        .find(|r| r.rtype == rtype::PTR)
+        .expect("its goodbye PTR is kept");
+    assert_eq!(record_liveness(ptr), RecordLiveness::Goodbye);
+}
+
+#[test]
+fn a_flapping_device_stays_one_entry() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    for _ in 0..3 {
+        ingest(&mut app, &ptr_record(0));
+        app.evict_expired();
+        assert!(!app.services()[0].is_active, "gone");
+        ingest(&mut app, &ptr_record(120));
+        app.evict_expired();
+        assert!(app.services()[0].is_active, "back");
+    }
+    assert_eq!(app.services().len(), 1);
+    assert_eq!(app.diagnostics.services_seen_total, 1);
+    assert_eq!(app.diagnostics.services_expired_total, 3);
+}
+
+#[test]
+fn a_returning_host_regroups_its_services() {
+    let mut app = service_with_host();
+    age_service_rows(&mut app, 420);
+    age_host_rows(&mut app, 420);
+    app.evict_expired();
+    assert_eq!(pane_order(&app), ["test.local", "Test"]);
+    // The device comes back: address, PTR and SRV.
+    ingest(
+        &mut app,
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.20", 120),
+    );
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    app.evict_expired();
+    assert!(!app.host_is_gone("test.local"));
+    assert!(app.services()[0].is_active);
+    assert_eq!(
+        pane_order(&app),
+        ["test.local", "Test"],
+        "one group, one entry"
+    );
+    assert_eq!(app.host_addresses("test.local"), ["192.168.1.20"]);
+}
+
+#[test]
+fn the_answers_pane_shows_a_gone_service_s_records_as_expired() {
+    let mut app = gone_service();
+    select_instance(&mut app, "Test");
+    let lines = answers_text(&app);
+    assert!(
+        lines.iter().any(|l| l.contains("SRV") && l.contains("exp")),
+        "{}",
+        lines.join("\n")
+    );
+}
