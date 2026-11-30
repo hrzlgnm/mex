@@ -151,6 +151,16 @@ impl App {
             self.toggle_collapse_all();
             return;
         }
+        // `F` turns every finding off or back on from any pane: the
+        // runtime counterpart of `--no-findings` (#537). `f` pages.
+        if no_ctrl_alt && key.code == KeyCode::Char('F') {
+            let on = !self.findings_enabled;
+            self.set_findings_enabled(on);
+            let state = if on { "on" } else { "off" };
+            log::info!("mex: findings {state} (F)");
+            self.status_msg = Some((format!("Findings {state}"), Instant::now()));
+            return;
+        }
         // Tab cycles pane focus in both directions.
         match key.code {
             KeyCode::Tab => {

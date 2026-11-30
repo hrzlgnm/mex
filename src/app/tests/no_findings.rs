@@ -29,7 +29,7 @@ fn with_findings_off_there_are_none_anywhere() {
     for key in ["anomalies_total", "anomalies_error", "anomalies_warning"] {
         assert_eq!(dump.diagnostics.get(key), Some(&0), "{key}");
     }
-    assert_eq!(summary(&app), "off (--no-findings)");
+    assert_eq!(summary(&app), "off (F or --no-findings)");
 }
 
 #[test]
@@ -144,4 +144,30 @@ fn turning_findings_off_drops_an_unattributed_entry_at_once() {
     app.set_findings_enabled(false);
     // Before any further analysis: the cached flag must not keep it.
     assert!(!unattributed(&app));
+}
+
+#[test]
+fn shift_f_toggles_every_finding_off_and_back_on() {
+    use crossterm::event::KeyCode;
+    let mut app = app_with_findings();
+    press(&mut app, KeyCode::Char('F'));
+    assert!(!app.findings_enabled());
+    assert!(app.anomalies().is_empty());
+    assert_eq!(app.status_popup().as_deref(), Some("Findings off"));
+    assert_eq!(summary(&app), "off (F or --no-findings)");
+    press(&mut app, KeyCode::Char('F'));
+    assert!(app.findings_enabled());
+    assert!(!app.anomalies().is_empty(), "the analyzer runs again");
+    assert_eq!(app.status_popup().as_deref(), Some("Findings on"));
+}
+
+#[test]
+fn lowercase_f_still_pages() {
+    use crossterm::event::KeyCode;
+    let mut app = app_with_findings();
+    press(&mut app, KeyCode::Char('f'));
+    assert!(
+        app.findings_enabled(),
+        "`f` pages down, it doesn't toggle findings"
+    );
 }

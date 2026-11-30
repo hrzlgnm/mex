@@ -527,7 +527,7 @@ impl App {
             "summary",
             if !self.findings_enabled {
                 // Nothing was checked: not the same as a clean network.
-                "off (--no-findings)".to_string()
+                "off (F or --no-findings)".to_string()
             } else if collapsed.is_empty() {
                 "none".to_string()
             } else {

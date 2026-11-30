@@ -116,11 +116,13 @@ leave hidden kinds out.
 entirely, so mex is a plain mDNS/DNS-SD browser that costs no analysis
 per frame (handy on a Raspberry Pi or a router). No badges, no finding
 rows, no `(unattributed)` entry; the Diagnostics overlay's Anomalies
-summary reads `off (--no-findings)`, and a state dump keeps its anomaly
+summary reads `off (F or --no-findings)`, and a state dump keeps its anomaly
 list and totals, empty and zero. Browsing, querying, the cache,
 sightings, the packet log and the hex pane are unchanged, and it
 combines with `--capture … --dump-state` for a dump of a capture's
-services and records without analysis.
+services and records without analysis. In the TUI, `F` (Shift+f)
+turns every finding off or back on at any time, whatever mex started
+with.
 
 With `-i/--interfaces`, mex joins, queries, and ingests only the named
 interfaces (repeatable and comma-separated: `-i br0,eth0`). Unknown names abort
@@ -260,6 +262,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `+` / `-` | fold / unfold host (Hosts) |
 | `r` | send the `self` question under the cursor now (Questions; its LAST then reads `manual`; QM, at most once per second per question, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
+| `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
 | `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
 | `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |

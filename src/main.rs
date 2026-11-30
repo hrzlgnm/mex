@@ -172,7 +172,8 @@ impl clap::Args for FindingFlags {
                         "Don't report any finding: no badges, no finding rows in the Answers or \
                          Questions panes, no anomaly counts in the diagnostics overlay, and an \
                          empty anomaly list in state dumps. The analyzer doesn't run at all. \
-                         Browsing, querying, the packet log and the hex pane are unchanged.",
+                         Browsing, querying, the packet log and the hex pane are unchanged. \
+                         In the TUI, F turns findings back on (and off again).",
                     ),
             )
             .args(anomalies::AnomalyKind::ALL.map(|kind| {
