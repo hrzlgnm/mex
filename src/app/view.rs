@@ -623,6 +623,44 @@ impl App {
         v4
     }
 
+    /// When the host `key` went gone (#531): no live SRV names it, none of
+    /// its own rows (addresses, host-owned records) is live, and every
+    /// service in its group is gone. The latest of those lapses; `None`
+    /// while the host is live, or when nothing about it was ever seen.
+    pub(super) fn host_gone_since(&self, key: &str) -> Option<Instant> {
+        let mut since: Option<Instant> = None;
+        let mut fold = |t: Instant| since = Some(since.map_or(t, |s: Instant| s.max(t)));
+        for s in &self.services {
+            let names_it = self
+                .service_live_host_names(s)
+                .iter()
+                .any(|h| Self::host_key(h) == key);
+            if names_it {
+                return None;
+            }
+            if Self::host_key(&s.hostname) == key {
+                fold(s.gone_since?);
+            }
+        }
+        let rows = self.records.host_rows(key);
+        if rows
+            .iter()
+            .any(|r| record_liveness(r) == RecordLiveness::Live)
+        {
+            return None;
+        }
+        if let Some(t) = cache::gone_since(rows) {
+            fold(t);
+        }
+        since
+    }
+
+    /// Whether the host `key` is gone (#531): kept and listed, but nothing
+    /// about it is live (`App::host_gone_since`).
+    pub fn host_is_gone(&self, key: &str) -> bool {
+        self.host_gone_since(key).is_some()
+    }
+
     pub fn host_service_count(&self, key: &str) -> usize {
         if key == ENUM_HOST {
             return self.enum_entries.len();

@@ -146,6 +146,17 @@ impl App {
                 .owners(kind)
                 .map(|(owner, rows)| dump::DumpOwner {
                     owner: owner.to_string(),
+                    state: (kind == cache::Store::Hosts).then(|| {
+                        match self.host_gone_since(owner) {
+                            Some(_) => "gone",
+                            None => "live",
+                        }
+                        .to_string()
+                    }),
+                    gone_for_secs: (kind == cache::Store::Hosts)
+                        .then(|| self.host_gone_since(owner))
+                        .flatten()
+                        .map(|t| Instant::now().saturating_duration_since(t).as_secs()),
                     answers: rows
                         .iter()
                         .map(|r| Self::dump_answer_row(r, book))

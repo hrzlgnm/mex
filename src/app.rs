@@ -1675,7 +1675,11 @@ impl App {
             } else {
                 !own.iter().any(|r| is_live(r))
             };
-            if gone && svc.go(now) {
+            // Gone since its last row lapsed (#531), so the gone time
+            // reads the same as the host's and an unresolved instance's.
+            let rows = if ptrs.is_empty() { own } else { ptrs };
+            let at = cache::gone_since(rows).unwrap_or(now);
+            if gone && svc.go(at) {
                 went += 1;
             }
         }

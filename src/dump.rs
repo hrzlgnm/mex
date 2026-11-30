@@ -253,6 +253,12 @@ pub struct DumpRecords {
 #[derive(serde::Serialize)]
 pub struct DumpOwner {
     pub owner: String,
+    /// `live` or `gone` (#531), for a host; absent in the other stores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// How long a gone host has been gone (#531).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_for_secs: Option<u64>,
     pub answers: Vec<DumpAnswer>,
 }
 

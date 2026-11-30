@@ -172,3 +172,83 @@ fn an_unresolved_instance_whose_ptr_lapsed_is_gone_and_asks_nothing() {
     assert_eq!(dump.unresolved[0].state.as_deref(), Some("live"));
     assert_eq!(dump.unresolved[0].gone_for_secs, None);
 }
+
+/// The test service on `test.local`, with the host's A record; every
+/// row TTL 120.
+fn service_with_host() -> App {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    ingest(
+        &mut app,
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.20", 120),
+    );
+    app
+}
+
+fn age_host_rows(app: &mut App, secs: u64) {
+    let past = Instant::now() - Duration::from_secs(secs);
+    for rec in app.records.host_rows_mut("test.local") {
+        rec.received_at = past;
+    }
+}
+
+/// The dump's host owner `test.local`: its state and gone time.
+fn dumped_host(app: &App) -> (Option<String>, Option<u64>) {
+    let v = serde_json::to_value(app.state_dump()).unwrap();
+    let host = v["records"]["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["owner"] == "test.local")
+        .expect("test.local dumped")
+        .clone();
+    (
+        host["state"].as_str().map(str::to_string),
+        host["gone_for_secs"].as_u64(),
+    )
+}
+
+#[test]
+fn a_host_whose_records_and_services_lapsed_is_gone() {
+    let mut app = service_with_host();
+    assert!(!app.host_is_gone("test.local"));
+    assert_eq!(dumped_host(&app), (Some("live".to_string()), None));
+    age_service_rows(&mut app, 420);
+    age_host_rows(&mut app, 420);
+    app.evict_expired();
+    assert!(app.host_is_gone("test.local"), "gone, and still listed");
+    assert_eq!(app.host_service_count("test.local"), 1);
+    let (state, gone_for) = dumped_host(&app);
+    assert_eq!(state.as_deref(), Some("gone"));
+    let gone_for = gone_for.expect("gone_for_secs");
+    assert!((299..=301).contains(&gone_for), "gone for {gone_for} s");
+}
+
+#[test]
+fn a_host_still_announcing_its_address_is_live_though_its_service_is_gone() {
+    let mut app = service_with_host();
+    age_service_rows(&mut app, 420);
+    app.evict_expired();
+    assert!(!app.services()[0].is_active, "the service is gone");
+    assert!(
+        !app.host_is_gone("test.local"),
+        "its live A keeps the host live"
+    );
+}
+
+#[test]
+fn a_gone_host_comes_back_with_its_address() {
+    let mut app = service_with_host();
+    age_service_rows(&mut app, 420);
+    age_host_rows(&mut app, 420);
+    app.evict_expired();
+    assert!(app.host_is_gone("test.local"));
+    ingest(
+        &mut app,
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.20", 120),
+    );
+    app.evict_expired();
+    assert!(!app.host_is_gone("test.local"));
+    assert_eq!(dumped_host(&app), (Some("live".to_string()), None));
+}
