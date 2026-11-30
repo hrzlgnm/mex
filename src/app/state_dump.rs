@@ -427,6 +427,8 @@ impl App {
                 .iter()
                 .map(|e| dump::RawGroup {
                     name: e.name.clone(),
+                    state: None,
+                    gone_for_secs: None,
                     // First-seen order, as the copies' arrival order was
                     // (#462); the dump's consumers sort their own view.
                     answers: self
@@ -449,6 +451,20 @@ impl App {
                 .iter()
                 .map(|p| dump::RawGroup {
                     name: crate::browse::instance_name(&p.instance, &p.service_type),
+                    state: Some(
+                        match self
+                            .records
+                            .instance_gone_since(&p.instance, &p.service_type)
+                        {
+                            Some(_) => "gone",
+                            None => "live",
+                        }
+                        .to_string(),
+                    ),
+                    gone_for_secs: self
+                        .records
+                        .instance_gone_since(&p.instance, &p.service_type)
+                        .map(|t| Instant::now().saturating_duration_since(t).as_secs()),
                     answers: self
                         .unresolved_answers(p)
                         .into_iter()

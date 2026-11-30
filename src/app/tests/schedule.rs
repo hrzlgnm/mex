@@ -1368,34 +1368,23 @@ fn a_lone_ptr_keeps_its_unresolved_instance_and_maintenance_past_the_grace() {
 }
 
 #[test]
-fn an_unresolved_instance_goes_once_its_ptr_has_lapsed_past_the_grace() {
-    // 300 s TTL plus the 120 s grace, and then some.
-    let mut app = lone_ptr_aged(450);
-    app.evict_expired();
-    assert!(app.unresolved_instances.is_empty());
-}
-
-#[test]
-fn a_goodbye_leaves_the_unresolved_instance_only_the_grace() {
+fn a_goodbye_makes_the_unresolved_instance_gone() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &ptr_record(4500));
-    let mut bye = ptr_record(0);
-    bye.received_at = Instant::now() - Duration::from_secs(200);
-    ingest(&mut app, &bye);
-    for p in &mut app.unresolved_instances {
-        p.last_seen = Instant::now() - Duration::from_secs(200);
-    }
+    ingest(&mut app, &ptr_record(300));
+    ingest(&mut app, &ptr_record(0));
     app.evict_expired();
-    assert!(
-        app.unresolved_instances.is_empty(),
-        "a goodbye 200 s ago ends it"
-    );
+    // Kept for the session (#531), but gone.
+    assert_eq!(app.unresolved_instances.len(), 1);
+    assert!(app
+        .records
+        .instance_gone_since("Test", "_http._tcp.local")
+        .is_some());
 }
 
 #[test]
-fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance() {
+fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance_live() {
     // Two instances under one type share its PTR entry; only the lapsed
-    // one's rows decide its fate, not the entry its sibling keeps alive.
+    // one's rows decide its state, not the entry its sibling keeps live.
     let mut app = lone_ptr_aged(450);
     let other = raw_record(
         "_http._tcp.local.",
@@ -1405,12 +1394,13 @@ fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance() {
         300,
     );
     ingest(&mut app, &other);
-    assert_eq!(app.unresolved_instances.len(), 2);
     app.evict_expired();
-    let left: Vec<&str> = app
-        .unresolved_instances
-        .iter()
-        .map(|p| p.instance.as_str())
-        .collect();
-    assert_eq!(left, ["Other"]);
+    assert_eq!(app.unresolved_instances.len(), 2, "both kept (#531)");
+    let gone = |instance: &str| {
+        app.records
+            .instance_gone_since(instance, "_http._tcp.local")
+            .is_some()
+    };
+    assert!(gone("Test"));
+    assert!(!gone("Other"));
 }

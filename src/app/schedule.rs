@@ -1294,12 +1294,25 @@ impl App {
         }
         for p in &self.unresolved_instances {
             want(p.service_type.clone(), rtype::PTR);
+            // A gone unresolved instance asks nothing of its own (#531).
+            if self
+                .records
+                .instance_gone_since(&p.instance, &p.service_type)
+                .is_some()
+            {
+                continue;
+            }
             let full = crate::browse::instance_name(&p.instance, &p.service_type);
             want(full.clone(), rtype::SRV);
             want(full, rtype::TXT);
         }
         for svc in &self.services {
             want(svc.service_type.clone(), rtype::PTR);
+            // A gone service asks nothing of its own (#531): browsing its
+            // type above is how a returning device is heard.
+            if !svc.is_active {
+                continue;
+            }
             let full = crate::browse::instance_name(&svc.instance, &svc.service_type);
             want(full.clone(), rtype::SRV);
             want(full, rtype::TXT);

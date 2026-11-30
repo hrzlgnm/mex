@@ -1692,14 +1692,10 @@ impl App {
         if went > 0 {
             self.touch();
         }
-        // An unresolved instance lives as long as the cache holds one of
-        // its rows, as a service lives while its PTR does (#527): its PTR,
-        // or one of its own rows (a TXT or NSEC ahead of its SRV). So its PTR's cache maintenance and its
-        // SRV/TXT questions go on with no traffic, and it goes with its
-        // last row (a goodbye or a lapse, past the cache's entry grace).
-        let records = &self.records;
-        self.unresolved_instances
-            .retain(|p| records.holds_instance(&p.instance, &p.service_type));
+        // Unresolved instances are kept for the session too (#531): one
+        // is gone once its last row (its PTR, or a TXT or NSEC ahead of
+        // its SRV) lapsed (`RecordCache::instance_gone_since`), live again
+        // when one returns.
         // Denials live for their NSEC's TTL and only while their service
         // (or unresolved instance) does: pruned after both were pruned, so a
         // returning instance never inherits a stale denial.

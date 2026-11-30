@@ -99,6 +99,13 @@ pub struct DumpDenial {
 #[derive(serde::Serialize)]
 pub struct RawGroup {
     pub name: String,
+    /// `live` or `gone` (#531), for an unresolved instance; absent on an
+    /// enumeration group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// How long a gone unresolved instance has been gone (#531).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_for_secs: Option<u64>,
     pub answers: Vec<DumpAnswer>,
     pub questions: Vec<DumpQuestion>,
     pub questions_truncated: bool,
