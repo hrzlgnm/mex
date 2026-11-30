@@ -219,3 +219,78 @@ fn a_returning_interface_starts_enumeration_and_browsing_over_with_qu() {
         assert_eq!(now_due, Some(due), "{key:?}'s continuous query moved");
     }
 }
+
+#[test]
+fn an_answer_on_the_returning_interface_revives_the_gone_service_and_asks_its_srv_there() {
+    let mut app = heard_on(&[("wlan0", 3)]);
+    app.send_queries();
+    lose_wlan0(&mut app);
+    app.send_queries();
+    assert!(!app.services()[0].is_active, "gone with wlan0");
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
+    app.send_queries();
+    // The browse on wlan0 is answered: its PTR comes back there.
+    ingest(&mut app, &on_iface(ptr_record(4500), "wlan0", 3));
+    app.evict_expired();
+    assert_eq!(app.services().len(), 1, "the same entry");
+    assert!(app.services()[0].is_active, "live again");
+    // Its SRV, lapsed with wlan0, is asked there again.
+    let rx = capture(&mut app);
+    app.send_queries();
+    startups_due(&mut app);
+    for q in app.scheduler.continuous_mut().values_mut() {
+        q.next_due = Instant::now() - Duration::from_millis(1);
+    }
+    app.send_queries();
+    let srv = "test._http._tcp.local".to_string();
+    assert!(
+        sent(&rx).iter().any(|(n, t, _, ifaces)| *n == srv
+            && *t == rtype::SRV
+            && (ifaces.is_empty() || ifaces.contains(&"wlan0".to_string()))),
+        "SRV not asked on wlan0"
+    );
+}
+
+#[test]
+fn losing_the_last_interface_lapses_every_interface_s_records() {
+    let mut app = heard_on(&[("eth0", 2), ("wlan0", 3)]);
+    pin_ifaces(&mut app, &[]);
+    app.evict_expired();
+    assert!(!app.services()[0].is_active);
+    assert!(app
+        .service_answers(&app.services()[0])
+        .iter()
+        .all(|r| record_liveness(r) == RecordLiveness::Expired));
+}
+
+#[test]
+fn an_interface_outside_the_selection_changes_nothing() {
+    let mut app = App::new().unwrap();
+    app.interfaces = Some(["eth0".to_string()].into_iter().collect());
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
+    ingest(&mut app, &on_iface(ptr_record(4500), "wlan0", 3));
+    ingest(&mut app, &on_iface(srv_record(4500), "wlan0", 3));
+    app.evict_expired();
+    lose_wlan0(&mut app);
+    assert!(
+        app.services()[0].is_active,
+        "wlan0 was never one of mex's interfaces"
+    );
+}
+
+#[test]
+fn the_dump_shows_a_lost_interface_s_records_with_no_ttl_left() {
+    let mut app = heard_on(&[("wlan0", 3)]);
+    lose_wlan0(&mut app);
+    let v = serde_json::to_value(app.state_dump()).unwrap();
+    let svc = &v["services"][0];
+    assert_eq!(svc["state"], "gone");
+    assert!(
+        svc["gone_for_secs"].as_u64().is_some_and(|s| s <= 1),
+        "{svc}"
+    );
+    for answer in svc["answers"].as_array().unwrap() {
+        assert_eq!(answer["ttl"], 4500, "{answer}");
+        assert_eq!(answer["ttl_remaining"], 0, "{answer}");
+    }
+}
