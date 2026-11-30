@@ -805,10 +805,8 @@ impl App {
                 ifaces,
             });
         } else {
-            log::debug!(
-                "mex: suppressed cache maintenance query for {} (duplicate question)",
-                key.0
-            );
+            let name = &key.0;
+            log::debug!("mex: suppressed cache maintenance query for {name} (duplicate question)");
             self.diagnostics.suppressed_maintenance += 1;
             self.diagnostics.suppressed_times.push_back(now);
             self.note_query(&key.0, key.1, OwnQuery::Suppressed, now);
@@ -1423,10 +1421,8 @@ impl App {
                 self.duplicate_scope(&key, &ka, &ifaces)
             };
             let Some(scope) = scope else {
-                log::debug!(
-                    "mex: suppressed continuous query for {} (duplicate question)",
-                    key.0
-                );
+                let name = &key.0;
+                log::debug!("mex: suppressed continuous query for {name} (duplicate question)");
                 let now = Instant::now();
                 self.diagnostics.suppressed_continuous += 1;
                 self.diagnostics.suppressed_times.push_back(now);
@@ -1586,10 +1582,8 @@ impl App {
         }
         match on {
             Some(on) if asked.len() > 1 => {
-                log::debug!(
-                    "mex: duplicate question for {} on {on}; asking the other interfaces",
-                    key.0
-                );
+                let name = &key.0;
+                log::debug!("mex: duplicate of {name} on {on}; asking the other interfaces");
                 Some(asked.into_iter().filter(|l| *l != on).collect())
             }
             _ => None,
@@ -1631,10 +1625,8 @@ impl App {
         if new_ifaces.is_empty() {
             return;
         }
-        log::info!(
-            "mex: {} became usable; starting discovery there",
-            new_ifaces.join(", ")
-        );
+        let names = new_ifaces.join(", ");
+        log::info!("mex: {names} became usable; starting discovery there");
         let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
         // Only where the question may be asked (#511): every query's
         // question is a desired one, so it has candidates.

@@ -671,3 +671,21 @@ fn diagnostics_overlay_pans_long_values_and_resets() {
         "0 resets the pan"
     );
 }
+
+#[test]
+fn diagnostics_list_skipped_and_inactive_interfaces() {
+    let mut app = App::new().unwrap();
+    app.ifaces_pinned = true;
+    app.iface_stats = browse::InterfaceStats {
+        skipped: vec!["docker0".into()],
+        inactive: vec!["wlan0".into(), "eth1".into()],
+        ..Default::default()
+    };
+    let rows = app.diagnostics_rows();
+    let value = rows
+        .iter()
+        .find(|(k, _)| k == "skipped / inactive")
+        .map(|(_, v)| v.as_str())
+        .expect("skipped / inactive row");
+    assert_eq!(value, "docker0/wlan0, eth1");
+}
