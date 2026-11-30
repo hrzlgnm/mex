@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.1.0](https://github.com/hrzlgnm/mex/compare/v2.0.0...v2.1.0) (2026-11-30)
+
+
+### Features
+
+* add --no-findings and an F toggle to turn every finding off ([#538](https://github.com/hrzlgnm/mex/issues/538)) ([4fd5f76](https://github.com/hrzlgnm/mex/commit/4fd5f769bedb6542fddebf51f510cda3bffdb09c))
+
+
+### Dependencies
+
+* lock file maintenance ([#540](https://github.com/hrzlgnm/mex/issues/540)) ([84f3f3c](https://github.com/hrzlgnm/mex/commit/84f3f3cfac32d42aed295adf50c3859ed598d791))
+
 ## [2.0.0](https://github.com/hrzlgnm/mex/compare/v1.1.0...v2.0.0) (2026-11-30)
 
 
