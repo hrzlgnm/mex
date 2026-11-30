@@ -23,6 +23,9 @@ No codegen, no external commands. Multicast sockets need no root.
 Headless run (no TTY) logs to stderr.
 Every finding kind is reported by default; `--no-<kind>` (generated from
 `AnomalyKind::ALL`) and `App::set_disabled_findings` turn kinds off.
+`--no-findings` (`App::set_findings_enabled`, #537) turns them all off:
+`App::anomalies()` returns nothing before building its snapshot, so the
+analyzer doesn't run; nothing else changes.
 
 ## Layout
 

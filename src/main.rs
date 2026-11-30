@@ -130,9 +130,13 @@ struct Args {
 #[derive(Debug, Default)]
 struct FindingFlags {
     disabled: HashSet<anomalies::AnomalyKind>,
+    /// `--no-findings` (#537): every finding off, the analyzer skipped.
+    none: bool,
 }
 
 impl FindingFlags {
+    const NO_FINDINGS: &'static str = "no-findings";
+
     fn flag_id(kind: anomalies::AnomalyKind) -> String {
         format!("no-{kind}")
     }
@@ -146,6 +150,7 @@ impl clap::FromArgMatches for FindingFlags {
     }
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        self.none = matches.get_flag(Self::NO_FINDINGS);
         for kind in anomalies::AnomalyKind::ALL {
             if matches.get_flag(&Self::flag_id(kind)) {
                 self.disabled.insert(kind);
@@ -158,6 +163,18 @@ impl clap::FromArgMatches for FindingFlags {
 impl clap::Args for FindingFlags {
     fn augment_args(cmd: clap::Command) -> clap::Command {
         cmd.next_help_heading("Findings")
+            .arg(
+                clap::Arg::new(Self::NO_FINDINGS)
+                    .long(Self::NO_FINDINGS)
+                    .action(clap::ArgAction::SetTrue)
+                    .help("Don't report any finding")
+                    .long_help(
+                        "Don't report any finding: no badges, no finding rows in the Answers or \
+                         Questions panes, no anomaly counts in the diagnostics overlay, and an \
+                         empty anomaly list in state dumps. The analyzer doesn't run at all. \
+                         Browsing, querying, the packet log and the hex pane are unchanged.",
+                    ),
+            )
             .args(anomalies::AnomalyKind::ALL.map(|kind| {
                 clap::Arg::new(Self::flag_id(kind))
                     .long(Self::flag_id(kind))
@@ -173,6 +190,10 @@ impl clap::Args for FindingFlags {
 
 /// Apply the flags that choose which findings are reported.
 fn apply_finding_flags(app: &mut app::App, args: &Args) {
+    if args.findings.none {
+        log::info!("mex: all findings disabled (--no-findings); the analyzer won't run");
+        app.set_findings_enabled(false);
+    }
     let disabled = &args.findings.disabled;
     if !disabled.is_empty() {
         let mut names: Vec<&str> = disabled.iter().map(|k| k.as_str()).collect();
@@ -357,6 +378,23 @@ mod tests {
             let flag = format!("--no-{kind}");
             assert_eq!(disabled(&["mex", &flag]), [kind], "{flag}");
         }
+    }
+
+    fn findings_on(argv: &[&str]) -> bool {
+        let mut app = app::App::new().unwrap();
+        apply_finding_flags(&mut app, &Args::try_parse_from(argv).unwrap());
+        app.findings_enabled()
+    }
+
+    #[test]
+    fn findings_are_on_by_default_and_no_findings_turns_them_all_off() {
+        assert!(findings_on(&["mex"]));
+        assert!(!findings_on(&["mex", "--no-findings"]));
+    }
+
+    #[test]
+    fn no_findings_combines_with_no_kind_flags() {
+        assert!(!findings_on(&["mex", "--no-findings", "--no-ttl-low"]));
     }
 
     #[test]

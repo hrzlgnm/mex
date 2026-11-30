@@ -888,6 +888,9 @@ pub struct App {
     /// Finding kinds not reported (`--no-<kind>`, #506): dropped from
     /// every view and dump. Empty by default: every kind is reported.
     disabled_findings: HashSet<anomalies::AnomalyKind>,
+    /// Whether the analyzer runs at all (`--no-findings`, #537): off, no
+    /// finding of any kind is reported and the analyzer is skipped.
+    findings_enabled: bool,
     /// Explicit interface selection (`-i/--interfaces`): `None` asks on
     /// all usable interfaces; `Some` restricts joins, queries, and ingress to
     /// the named interfaces. Local-address detection stays global.
@@ -1246,6 +1249,20 @@ impl App {
         self.touch();
     }
 
+    /// Turn every finding off (`--no-findings`, #537), or back on: off,
+    /// the analyzer doesn't run, so no view, overlay or dump shows any.
+    /// Browsing, querying and the raw evidence are unaffected.
+    pub fn set_findings_enabled(&mut self, enabled: bool) {
+        self.findings_enabled = enabled;
+        self.touch();
+    }
+
+    /// Whether findings are reported at all (`--no-findings` off).
+    #[cfg(test)]
+    pub fn findings_enabled(&self) -> bool {
+        self.findings_enabled
+    }
+
     /// `passive` listens only: no QU batch, no continuous query, no
     /// cache maintenance. Everything else (ingest, expiry, display) runs
     /// as usual, so the view shows recently heard traffic decaying by
@@ -1319,6 +1336,7 @@ impl App {
             layout: Layout::default(),
             passive,
             disabled_findings: HashSet::new(),
+            findings_enabled: true,
             interfaces,
             services: Vec::new(),
             packet_count: 0,

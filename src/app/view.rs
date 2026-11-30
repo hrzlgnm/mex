@@ -527,7 +527,8 @@ impl App {
     pub(super) fn has_unattributed(&self) -> bool {
         let now = Instant::now();
         self.unattributed_findings.get()
-            || (self.disabled_findings.is_empty()
+            || (self.findings_enabled
+                && self.disabled_findings.is_empty()
                 && self
                     .sightings
                     .iter()
