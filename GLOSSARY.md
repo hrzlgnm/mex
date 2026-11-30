@@ -82,9 +82,11 @@ RFC 6762 §5.4).
 _Elsewhere_: mDNSResponder's `DNSQuestion`.
 
 **Duplicate question**:
-Another querier's query on an interface that asks a question of ours
-with no known answers we would add. It stands in for our next send of
-that question there (RFC 6762 §7.3 "Duplicate Question Suppression").
+Another querier's QM query on an interface that asks a question of
+ours and lists no known answer we wouldn't list ourselves (an empty
+list qualifies). It stands in for our next send of that question there
+(RFC 6762 §7.3 "Duplicate Question Suppression"); a QU query never
+does.
 _Avoid_: overheard query
 _Elsewhere_: duplicate question suppression in both.
 
