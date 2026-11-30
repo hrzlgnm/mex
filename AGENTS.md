@@ -125,7 +125,9 @@ Every finding kind is reported by default; `--no-<kind>` (generated from
   instance (#461), and PTR/subtype PTR per type (#462). Services,
   unresolved instances and enumeration rows are views over the cache, not
   owners of copies; an unresolved instance is a cache entry without an SRV
-  yet and promotion moves no records. Reverse-mapping PTRs (#480) file in
+  yet and promotion moves no records; it lives while the cache holds one
+  of its rows (`RecordCache::holds_instance`: a PTR, or one of its own rows,
+  a TXT or NSEC ahead of its SRV), so a lone PTR keeps its cache maintenance (#527). Reverse-mapping PTRs (#480) file in
   the host store under their reverse name, next to its NSEC, and never
   seed services, enumeration rows or queries (#130). `App::service_answers`
   composes the instance's PTR and instance rows plus its hosts' rows and

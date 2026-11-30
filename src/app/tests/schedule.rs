@@ -1319,3 +1319,97 @@ fn local_addresses_are_refreshed_every_ten_seconds() {
     app.send_queries();
     assert!(app.last_ip_refresh.elapsed() < LOCAL_IPS_REFRESH);
 }
+
+// --- #527: an unresolved instance lives as long as its live PTR ---
+
+/// A lone PTR (TTL 300, no SRV ever) filed `age` seconds ago, its
+/// unresolved instance last touched then too, as with no traffic since.
+fn lone_ptr_aged(age: u64) -> App {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(300));
+    assert!(app.services.is_empty());
+    assert_eq!(app.unresolved_instances.len(), 1);
+    let past = Instant::now() - Duration::from_secs(age);
+    for p in &mut app.unresolved_instances {
+        p.last_seen = past;
+    }
+    for rec in app.records.ptrs_of_type_mut("_http._tcp.local") {
+        rec.received_at = past;
+    }
+    app
+}
+
+#[test]
+fn a_lone_ptr_keeps_its_unresolved_instance_and_maintenance_past_the_grace() {
+    // 250 s of 300 (83%), past the 120 s grace: the PTR is live and
+    // inside its maintenance window.
+    let mut app = lone_ptr_aged(250);
+    app.evict_expired();
+    assert_eq!(app.unresolved_instances.len(), 1, "the live PTR keeps it");
+    app.maintain_expiring();
+    assert!(
+        app.scheduler
+            .maintenance()
+            .contains_key(&("_http._tcp.local".to_string(), rtype::PTR)),
+        "the PTR gets its cache maintenance"
+    );
+    // Its SRV is still wanted, so the continuous query keeps asking.
+    app.poll_continuous();
+    assert!(
+        app.scheduler
+            .continuous()
+            .contains_key(&Scheduler::continuous_key(
+                "Test._http._tcp.local",
+                rtype::SRV
+            )),
+        "the SRV is still asked"
+    );
+}
+
+#[test]
+fn an_unresolved_instance_goes_once_its_ptr_has_lapsed_past_the_grace() {
+    // 300 s TTL plus the 120 s grace, and then some.
+    let mut app = lone_ptr_aged(450);
+    app.evict_expired();
+    assert!(app.unresolved_instances.is_empty());
+}
+
+#[test]
+fn a_goodbye_leaves_the_unresolved_instance_only_the_grace() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    let mut bye = ptr_record(0);
+    bye.received_at = Instant::now() - Duration::from_secs(200);
+    ingest(&mut app, &bye);
+    for p in &mut app.unresolved_instances {
+        p.last_seen = Instant::now() - Duration::from_secs(200);
+    }
+    app.evict_expired();
+    assert!(
+        app.unresolved_instances.is_empty(),
+        "a goodbye 200 s ago ends it"
+    );
+}
+
+#[test]
+fn a_sibling_ptr_does_not_keep_a_lapsed_unresolved_instance() {
+    // Two instances under one type share its PTR entry; only the lapsed
+    // one's rows decide its fate, not the entry its sibling keeps alive.
+    let mut app = lone_ptr_aged(450);
+    let other = raw_record(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "Other._http._tcp.local.",
+        300,
+    );
+    ingest(&mut app, &other);
+    assert_eq!(app.unresolved_instances.len(), 2);
+    app.evict_expired();
+    let left: Vec<&str> = app
+        .unresolved_instances
+        .iter()
+        .map(|p| p.instance.as_str())
+        .collect();
+    assert_eq!(left, ["Other"]);
+}
