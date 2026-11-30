@@ -220,7 +220,10 @@ impl App {
             "suppressed_continuous".to_string(),
             diag.suppressed_continuous,
         );
-        diagnostics.insert("suppressed_refresh".to_string(), diag.suppressed_maintenance);
+        diagnostics.insert(
+            "suppressed_refresh".to_string(),
+            diag.suppressed_maintenance,
+        );
         diagnostics.insert("services_current".to_string(), self.services.len() as u64);
         diagnostics.insert(
             "services_active".to_string(),

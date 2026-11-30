@@ -485,7 +485,7 @@ fn new_sibling_backfills_an_address_only_held_as_withheld() {
 
 #[test]
 fn nsec_rows_survive_promotion_and_srv_order() {
-    // Legacy NSEC for a pending instance: row and finding kept.
+    // Legacy NSEC for an unresolved instance: row and finding kept.
     let mut app = App::new().unwrap();
     ingest(
         &mut app,

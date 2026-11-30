@@ -339,7 +339,7 @@ fn diagnostics_suppression_row_shows_recency() {
 #[test]
 fn diagnostics_has_no_flickering_duplicate_question_rows() {
     let mut app = App::new().unwrap();
-    // A live duplicate_questions QM question must not sprout short-lived rows:
+    // A live duplicate QM question must not sprout short-lived rows:
     // suppression context lives in the counter row (total + last
     // 60s), not in a feed of 2s-lifetime entries.
     let ev = query_event(

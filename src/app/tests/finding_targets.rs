@@ -37,8 +37,8 @@ fn record_findings_sit_under_every_announcing_source() {
 
 #[test]
 fn record_findings_stay_per_iface_for_one_address() {
-    // One address heard on two links: two rows, two findings, each
-    // under its own link's row.
+    // One address heard on two interfaces: two rows, two findings, each
+    // under its own interface's row.
     assert_enum_subtype_per_copy(&[
         ("192.168.178.104:5353", "eth0", 2),
         ("192.168.178.104:5353", "wlan0", 3),

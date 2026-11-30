@@ -328,7 +328,7 @@ fn unnamed_ifaces_stay_apart_by_index() {
     ingest(&mut app, &a);
     ingest(&mut app, &b);
     assert!(conflicts(&app).is_empty(), "no names, different links");
-    // Same unnamed link: a conflict, named by its index.
+    // Same unnamed interface: a conflict, named by its index.
     let mut c = aaaa("fritz.box.", REP_GUA, REPEATER);
     c.ifindex = 7;
     ingest(&mut app, &c);

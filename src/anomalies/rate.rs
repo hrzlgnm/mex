@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Rate checks over the retained packets: one source sending the same
-//! thing on one link again within a second (questions: RFC 6762 §5.2,
+//! thing on one interface again within a second (questions: RFC 6762 §5.2,
 //! #408; records: §6, #407).
 
 use crate::browse::rtype;
@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use super::*;
 use crate::browse::{Event, OwnSend};
 
-/// The RFC floor between two sends of the same thing on one link.
+/// The RFC floor between two sends of the same thing on one interface.
 pub(crate) const MIN_GAP: Duration = Duration::from_secs(1);
 
 /// The reply delay RFC 6762 §6 lets a responder add (a random 20–120 ms),
@@ -95,10 +95,10 @@ pub(super) fn fmt_duration(d: Duration) -> String {
 
 /// Identity of one question as a Questions row knows it: the name folded
 /// ASCII-only (RFC 6762 §16), the type, and the querier address. Rows
-/// carry no ingress link, so links are told apart below it.
+/// carry no ingress interface, so interfaces are told apart below it.
 type AskingKey = (String, u16, SocketAddr);
 
-/// An ingress link: interface name and index, so two unnamed links stay
+/// An ingress interface: interface name and index, so two unnamed interfaces stay
 /// two.
 type Iface = (String, u32);
 
@@ -107,10 +107,10 @@ fn asking_key(name: &str, rtype: u16, source: SocketAddr) -> AskingKey {
 }
 
 /// A tally per question over the retained queries, for the findings that
-/// count a querier's queries (#423, #424): per querier over every link,
-/// and per querier and link label. Questions rows carry no ingress link,
-/// so they read the first; a sighting row labelled with its link
-/// (`address@iface`) reads only its own link (an IPv6 zone already sits
+/// count a querier's queries (#423, #424): per querier over every interface,
+/// and per querier and interface label. Questions rows carry no ingress interface,
+/// so they read the first; a sighting row labelled with its interface
+/// (`address@iface`) reads only its own interface (an IPv6 zone already sits
 /// in the address).
 pub(super) struct QuestionTally<T> {
     all: HashMap<AskingKey, T>,
@@ -133,7 +133,10 @@ impl<T: Default> QuestionTally<T> {
             let key = asking_key(&q.name, q.rtype, q.source);
             if in_packet.insert(key.clone()) {
                 add(self.all.entry(key.clone()).or_default(), q);
-                add(self.per_iface.entry((key, q.source_label())).or_default(), q);
+                add(
+                    self.per_iface.entry((key, q.source_label())).or_default(),
+                    q,
+                );
             }
         }
     }
@@ -158,7 +161,7 @@ fn is_continuous_querier(source: &SocketAddr) -> bool {
 }
 
 /// `query-rate-limit` (#408): a continuous querier asking one question
-/// on one link again within a second breaks RFC 6762 §5.2 (the first two
+/// on one interface again within a second breaks RFC 6762 §5.2 (the first two
 /// queries MUST be at least one second apart). Only the one-second
 /// floor is checked; the doubling half needs a longer history than the
 /// retained packets hold. Probes (§8.1, 250 ms apart) are exempt. Each
@@ -172,8 +175,8 @@ pub(super) fn check_query_rate(
     if questions.is_empty() {
         return;
     }
-    // Each question's askings, per link: one querier asking once on each
-    // of two links is not a repeat.
+    // Each question's askings, per interface: one querier asking once on each
+    // of two interfaces is not a repeat.
     let mut times: HashMap<AskingKey, HashMap<Iface, Vec<Instant>>> = HashMap::new();
     for ev in events.iter().filter(|ev| !ev.is_probe()) {
         let mut in_packet = HashSet::new();
@@ -201,8 +204,8 @@ pub(super) fn check_query_rate(
     {
         let key = asking_key(q.name, q.rtype, q.source);
         let iface = q.iface.map(|(iface, index)| (iface.to_string(), index));
-        // A sighting is one asking on its own link, judged on that link. A
-        // row stands for every link the querier asked on: its worst link
+        // A sighting is one asking on its own interface, judged on that interface. A
+        // row stands for every interface the querier asked on: its worst interface
         // (the shortest gap) decides.
         let verdict = verdicts
             .entry((key.clone(), iface.clone()))
@@ -240,7 +243,7 @@ pub(super) fn check_query_rate(
 
 /// Identity of one record transmission: the owner name folded ASCII-only
 /// (RFC 6762 §16), the type, the content, the responder address, and its
-/// link (interface name and index, so two unnamed links stay two).
+/// interface (interface name and index, so two unnamed interfaces stay two).
 type SendKey = (String, u16, String, SocketAddr, Iface);
 
 /// A record's content as an identity: one record sent twice, or listed
@@ -301,7 +304,7 @@ fn send_key(r: &RawRecord) -> SendKey {
     )
 }
 
-/// A probe query seen on a link (RFC 6762 §8.1): the owner names it asks
+/// A probe query seen on an interface (RFC 6762 §8.1): the owner names it asks
 /// about or proposes records for, folded ASCII-only.
 struct Probe<'a> {
     at: Instant,
@@ -315,14 +318,14 @@ struct Probe<'a> {
     ifindex: u32,
 }
 
-/// One device asking one question on one link: the device identity
+/// One device asking one question on one interface: the device identity
 /// (`DeviceLabel::id`), the question name folded ASCII-only, its type,
-/// and the link.
+/// and the interface.
 type DeviceAskingKey = (String, String, u16, Iface);
 
 /// Multicast record sends in the retained packets, indexed once per
 /// analysis so every row is checked against them cheaply (#407).
-/// A question's name (`name_key`) and the link it was asked on.
+/// A question's name (`name_key`) and the interface it was asked on.
 type AskedKey = (String, String, u32);
 
 /// One question asked by another querier: when, in which packet, by whom.
@@ -367,7 +370,7 @@ pub(super) struct MulticastIndex<'a> {
     /// packet (a record in two sections of one response is one send).
     sends: HashMap<SendKey, Vec<(Instant, usize)>>,
     probes: Vec<Probe<'a>>,
-    /// Every non-probe question by name (`name_key`) and link, in arrival
+    /// Every non-probe question by name (`name_key`) and interface, in arrival
     /// order: finds a copy's trigger with a binary search, not a walk
     /// back through the retained packets for every copy.
     asked: HashMap<AskedKey, Vec<Asked>>,
@@ -384,7 +387,7 @@ pub(super) struct MulticastIndex<'a> {
     /// beats an inferred (`~`) one, so the name doesn't depend on which
     /// address asked last.
     device_display: HashMap<&'a str, &'a str>,
-    /// Each known device's querier labels per question and link, sorted:
+    /// Each known device's querier labels per question and interface, sorted:
     /// one device asking over IPv4 and IPv6 names both addresses.
     device_askers: HashMap<DeviceAskingKey, BTreeSet<String>>,
 }
@@ -419,7 +422,7 @@ impl<'a> MulticastIndex<'a> {
         let mut device_askers: HashMap<DeviceAskingKey, BTreeSet<String>> = HashMap::new();
         for (i, ev) in events.iter().enumerate() {
             if ev.is_probe() {
-                // Every record of a packet shares its ingress link.
+                // Every record of a packet shares its ingress interface.
                 let first = &ev.query_authority[0];
                 probes.push(Probe {
                     at: ev.received_at,
@@ -524,7 +527,7 @@ impl<'a> MulticastIndex<'a> {
     }
 
     /// Whether the copy at `at` answers a *conflicting* probe: one for
-    /// `rec`'s owner name arrived on its link in the second before, and
+    /// `rec`'s owner name arrived on its interface in the second before, and
     /// after the previous copy (`since`), which would otherwise have
     /// answered it, and its proposed records for that name conflict with
     /// the responder's own data. Answering a probe is conflict defense,
@@ -545,7 +548,7 @@ impl<'a> MulticastIndex<'a> {
     }
 
     /// Whether `probe` conflicts with `rec`'s responder data for `rec`'s
-    /// owner name on its link: it proposes at least one record for that
+    /// owner name on its interface: it proposes at least one record for that
     /// name whose type and content the responder has not itself multicast
     /// there. A probe proposing nothing for the name conflicts (today's
     /// behaviour). Only conflicting probes exempt a copy from the
@@ -585,7 +588,7 @@ impl<'a> MulticastIndex<'a> {
 
     /// The question a copy most likely answered (mDNS responses carry no
     /// question section, so timing is all there is): a query from
-    /// another source on the copy's link, up to a second before it,
+    /// another source on the copy's interface, up to a second before it,
     /// asking a name present in that response packet. `querier asking
     /// name TYPE`.
     ///
@@ -593,7 +596,7 @@ impl<'a> MulticastIndex<'a> {
     /// millisecond, in either order, so "the latest" alternates between
     /// its two addresses. To keep the text stable: a querier that
     /// resolves to a device is named as that device, with every address
-    /// it asked this question from on the link; otherwise the latest
+    /// it asked this question from on the interface; otherwise the latest
     /// query of the copy's own address family wins, then the latest of
     /// any family.
     ///
@@ -655,7 +658,7 @@ impl<'a> MulticastIndex<'a> {
     fn trigger_at(&self, rec: &RawRecord, at: Instant, packet: usize) -> Option<Instant> {
         let names = self.packet_names(packet);
         // The latest question for any of the packet's names, asked on the
-        // copy's link by another source in the second before it.
+        // copy's interface by another source in the second before it.
         let foreign = names
             .iter()
             .filter_map(|name| {
@@ -848,7 +851,7 @@ impl<'a> MulticastIndex<'a> {
     }
 
     /// Other queriers' questions a copy at `at` may answer, latest first:
-    /// asked on the copy's link in the second before it, naming one of its
+    /// asked on the copy's interface in the second before it, naming one of its
     /// packet's `names`. Packets arrive in order, so only the second
     /// before the copy is walked, not the whole retained buffer.
     fn foreign_askings(
@@ -886,7 +889,7 @@ impl<'a> MulticastIndex<'a> {
     }
 
     /// Our own sends a copy at `at` may answer, latest first: sent on
-    /// the copy's link (interface name and index, as for other queriers;
+    /// the copy's interface (interface name and index, as for other queriers;
     /// both families count) in the second before it,
     /// asking one of its packet's `names`. Each with the question asked.
     fn own_askings<'s>(
@@ -910,7 +913,7 @@ impl<'a> MulticastIndex<'a> {
     }
 
     /// `multicast-rate-limit` (#407): a responder multicasting one record
-    /// on one link again within a second breaks RFC 6762 §6 (MUST NOT,
+    /// on one interface again within a second breaks RFC 6762 §6 (MUST NOT,
     /// except answering a probe). Each repeat renews the cached row, so
     /// its TTL never counts down and its refresh never fires. The finding
     /// takes `rec`'s full identity, so it sits on that Answers row of
@@ -918,7 +921,7 @@ impl<'a> MulticastIndex<'a> {
     /// `known-answer-ignored` (#443): RFC 6762 §7.1 says a responder MUST
     /// NOT answer a query whose Answer section already lists that answer
     /// with at least half its TTL. A multicast copy is such an answer when
-    /// queries asked its name and type (or ANY) on its link in the second
+    /// queries asked its name and type (or ANY) on its interface in the second
     /// before, and every one of them listed it: other queriers' known
     /// answers and our own (`OwnSend::known_answers`) alike. A query that
     /// didn't list it excuses the copy. Probe answers are left out;
@@ -1001,7 +1004,7 @@ impl<'a> MulticastIndex<'a> {
         // overflows u32).
         let enough = |ttl: u32| u64::from(ttl) * 2 >= u64::from(rec.ttl);
         let mut asked = false;
-        // Queries in the second before the copy, on its link, the
+        // Queries in the second before the copy, on its interface, the
         // responder's own included: its stack asks from the same address,
         // and those queries are answered too. Found through the `asked`
         // index, as the trigger lookup does, not by walking the retained

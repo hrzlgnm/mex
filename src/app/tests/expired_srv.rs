@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! #453: a host no live SRV names any more. The pane keeps the last known
-//! host; address queries and refreshes stop for it.
+//! host; address queries and cache maintenance stop for it.
 
 use super::*;
 
@@ -48,7 +48,7 @@ fn a_dot_target_names_no_host() {
     assert!(app.service_live_host_names(&app.services[0]).is_empty());
 }
 
-/// An A record for test.local at 83% of its 120 s TTL: refresh due.
+/// An A record for test.local at 83% of its 120 s TTL: maintenance due.
 fn address_due() -> browse::RawRecord {
     let mut a = raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120);
     a.flush_bit = true;

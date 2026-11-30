@@ -22,7 +22,7 @@ fn known_answers_are_scoped_to_egress_interface() {
     assert_eq!(got, vec![("a.", 100), ("b.", 100)]);
     let got = known_answers_for_iface(&kas, "enx");
     assert_eq!(got, vec![("b.", 100)]);
-    // Unknown egress link: keep everything rather than go silent.
+    // Unknown egress interface: keep everything rather than go silent.
     let got = known_answers_for_iface(&kas, "");
     assert_eq!(got, vec![("a.", 100), ("b.", 100)]);
 }
@@ -48,7 +48,7 @@ fn instance_names_with_spaces_and_punctuation_reach_the_wire() {
 #[test]
 fn utf8_instance_names_survive_the_wire_round_trip() {
     // A name read off the wire must re-encode to the same bytes, or
-    // the refresh query asks for a name the responder does not own.
+    // the maintenance query asks for a name the responder does not own.
     let name = "Küche._http._tcp.local";
     let ev = roundtrip_query(&QueryRequest {
         name: name.to_string(),
@@ -234,7 +234,7 @@ fn only_successfully_sent_copies_are_remembered() {
 
 #[test]
 fn each_copy_is_pinned_right_before_it_is_sent() {
-    // The egress pin is socket-wide: pinning every link first would
+    // The egress pin is socket-wide: pinning every interface first would
     // send all copies out of the last one.
     let socket = FakeSocket::default();
     let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
@@ -432,7 +432,7 @@ fn send_failures_log_once_per_kind_until_recovery() {
         failures.record_failure(Family::V6, "eth0", Pin, NetworkUnreachable),
         failed
     );
-    // Same link name, other family: its own state.
+    // Same interface name, other family: its own state.
     assert_eq!(
         failures.record_failure(Family::V4, "eth0", Send, PermissionDenied),
         failed
@@ -472,7 +472,7 @@ fn send_failures_forget_pruned_ifaces() {
         failures.record_failure(Family::V6, "eth0", Send, NetworkUnreachable),
         None
     );
-    // A pruned link that comes back and succeeds logs no recovery.
+    // A pruned interface that comes back and succeeds logs no recovery.
     failures.retain_ifaces(Family::V4, ["wlan0"]);
     assert_eq!(failures.record_success(Family::V4, "eth0"), None);
 }
@@ -780,7 +780,7 @@ fn failed_or_unencodable_copies_are_not_reported() {
             &mut SentCopies::default(),
         )
     };
-    // A failed pin skips that link's copy only.
+    // A failed pin skips that interface's copy only.
     let socket = FakeSocket {
         failing_pin: Some(Egress::V4(eth0)),
         ..FakeSocket::default()
@@ -993,7 +993,7 @@ fn a_codec_failure_ends_the_batch_without_a_panic() {
 
 #[test]
 fn every_packet_of_a_batch_leaves_on_every_iface() {
-    // Two packets (the batch splits) on two links: each pinned once,
+    // Two packets (the batch splits) on two interfaces: each pinned once,
     // every copy remembered and reported with its own questions.
     let socket = FakeSocket::default();
     let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
@@ -1026,7 +1026,7 @@ fn every_packet_of_a_batch_leaves_on_every_iface() {
     assert_eq!(eth0_questions, 6, "every question reported once per link");
 }
 
-// --- #441: a question limited to some links goes out only there ---
+// --- #441: a question limited to some interfaces goes out only there ---
 
 #[test]
 fn a_question_for_one_iface_leaves_only_on_that_iface() {

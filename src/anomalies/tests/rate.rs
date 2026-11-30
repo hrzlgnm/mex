@@ -77,7 +77,7 @@ fn askings(source: SocketAddr, iface: &str, offsets: &[u64]) -> Vec<Event> {
 }
 
 /// The snapshot's Questions row for `q` under `service`, as the app
-/// builds it: rows carry no ingress link, so the label is the address.
+/// builds it: rows carry no ingress interface, so the label is the address.
 fn row<'a>(service: &str, q: &'a RawRecord) -> QuestionView<'a> {
     QuestionView {
         service: service.to_string(),
@@ -160,13 +160,13 @@ fn different_queriers_asking_close_together_stay_quiet() {
 
 #[test]
 fn one_querier_on_two_ifaces_stays_quiet() {
-    // One Questions row (rows carry no link), asked once on each link.
+    // One Questions row (rows carry no interface), asked once on each interface.
     let q = question(NAME, rtype::SRV, "SRV", querier(), "eth0");
     let mut events = askings(querier(), "eth0", &[0]);
     events.extend(askings(querier(), "wlan0", &[250]));
     let found = analyze_questions(vec![row(SERVICE, &q)], &events);
     assert!(rate_findings(&found).is_empty(), "{found:#?}");
-    // Two unnamed links stay apart too, by interface index.
+    // Two unnamed interfaces stay apart too, by interface index.
     let mut first = askings(querier(), "", &[0]);
     let mut second = askings(querier(), "", &[250]);
     first[0].questions[0].ifindex = 3;
@@ -178,7 +178,7 @@ fn one_querier_on_two_ifaces_stays_quiet() {
 
 #[test]
 fn querier_repeating_on_a_named_iface_is_flagged_on_its_row() {
-    // Packets know their link; the Questions row doesn't. The repeats on
+    // Packets know their interface; the Questions row doesn't. The repeats on
     // eth0 still land on the querier's row.
     let q = question(NAME, rtype::SRV, "SRV", querier(), "eth0");
     let events = askings(querier(), "eth0", &[0, 300]);
@@ -1090,7 +1090,7 @@ fn our_query_on_another_iface_or_for_another_name_is_ignored() {
     );
 }
 
-/// A link removed and re-created under the same name gets a new index:
+/// A interface removed and re-created under the same name gets a new index:
 /// a send on the old one never answers a copy on the new one.
 #[test]
 fn our_query_on_a_same_named_iface_with_another_index_is_ignored() {

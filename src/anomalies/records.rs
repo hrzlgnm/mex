@@ -52,7 +52,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
 
     // Non-UTF-8 names: mDNS names MUST be precomposed UTF-8
     // (RFC 6762 §16), so bytes outside UTF-8 come from a non-compliant
-    // sender. The display strings are lossy, and a refresh query built
+    // sender. The display strings are lossy, and a maintenance query built
     // from them asks for a name the responder does not own — flag the
     // row so that failure is explained instead of silent.
     if rec.invalid_utf8 {
@@ -90,7 +90,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     };
     // These findings stand in for the Answers rows out-of-scope records
     // no longer get, so they name the source like a row does
-    // (`address@iface`), one finding per source and link.
+    // (`address@iface`), one finding per source and interface.
     let response_finding = |kind, severity, message, rfc, requirement| Anomaly {
         host: None,
         kind,
@@ -310,7 +310,7 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     // they are unique with a 120s base, not the 4500s shared convention.
     // This is a SHOULD-level deviation (RFC 6762 §10), not a violation:
     // Info, since 60/120s values are common in real implementations and
-    // only increase cache-refresh traffic.
+    // only increase cache-maintenance traffic.
     if !ttl_is_remaining && rec.rtype == rtype::PTR && rec.ttl <= 120 && !is_reverse_ptr(&rec.name)
     {
         // Enumeration rows all share the owner name, so name the

@@ -266,10 +266,10 @@ fn malformed_packets_are_counted_with_source() {
     assert!(drops.last().is_none());
 }
 
-/// Ingress index of the one link `bare_listener` knows.
+/// Ingress index of the one interface `bare_listener` knows.
 const TEST_IFINDEX: u32 = 42;
 
-/// A listener with no sockets that knows one link (`eth-test`,
+/// A listener with no sockets that knows one interface (`eth-test`,
 /// 192.168.178.0/24, matching `test_source()`), for driving datagram
 /// handling without network traffic.
 fn bare_listener(
@@ -294,7 +294,9 @@ fn bare_listener(
         },
         selection,
     );
-    listener.ifnames.insert(TEST_IFINDEX, "eth-test".to_string());
+    listener
+        .ifnames
+        .insert(TEST_IFINDEX, "eth-test".to_string());
     listener.subnets.insert(
         TEST_IFINDEX,
         vec![(
@@ -378,11 +380,17 @@ fn recv_error_ends_the_drain_like_would_block() {
 #[test]
 fn off_link_unicast_is_refused_and_counted() {
     // RFC 6762 §11: a unicast-destination packet must come from a
-    // local subnet of its ingress link.
+    // local subnet of its ingress interface.
     let (mut listener, events, drops) = bare_listener(None);
     let unicast = IpAddr::V4(Ipv4Addr::new(192, 168, 178, 5));
     let spoofer: SocketAddr = "10.9.9.9:5353".parse().unwrap();
-    let step = deliver(&mut listener, &query_bytes(), spoofer, unicast, TEST_IFINDEX);
+    let step = deliver(
+        &mut listener,
+        &query_bytes(),
+        spoofer,
+        unicast,
+        TEST_IFINDEX,
+    );
     assert!(matches!(step, ReadStep::Handled));
     assert_eq!(drops.total(), 1);
     assert_eq!(drops.last().unwrap().0, spoofer);
@@ -403,7 +411,7 @@ fn off_link_unicast_is_refused_and_counted() {
 
 #[test]
 fn off_selection_ingress_is_dropped_silently() {
-    // An explicit `-i` selection drops ingress from other links,
+    // An explicit `-i` selection drops ingress from other interfaces,
     // without counting it as off-link or malformed.
     let selection = HashSet::from(["other".to_string()]);
     let (mut listener, events, drops) = bare_listener(Some(selection));
@@ -439,15 +447,15 @@ fn unknown_ingress_iface_is_backfilled_once_and_still_delivered() {
     let ev = events.try_recv().unwrap();
     assert_eq!(ev.questions[0].iface, "");
 
-    // A link the host does report but the cached maps miss: the scan
+    // A interface the host does report but the cached maps miss: the scan
     // fills its name in before the packet is filed. Hosts with no
-    // addressed link (isolated sandboxes) have nothing to backfill.
+    // addressed interface (isolated sandboxes) have nothing to backfill.
     let (host_ifaces, _) = iface_maps();
     let Some((&idx, name)) = host_ifaces.iter().next() else {
         eprintln!("skipping backfill hit: host reports no addressed link");
         return;
     };
-    // Force the miss even if the host link shares `TEST_IFINDEX`'s index.
+    // Force the miss even if the host interface shares `TEST_IFINDEX`'s index.
     listener.ifnames.remove(&idx);
     listener.subnets.remove(&idx);
     deliver(
@@ -572,7 +580,11 @@ fn an_ipv4_copy_s_iface_index_comes_from_the_name_map() {
     // copies are pinned by address, so their index is looked up by name.
     let ifnames = HashMap::from([(2, "eth0".to_string()), (3, "wlan0".to_string())]);
     assert_eq!(iface_index(&ifnames, "wlan0"), 3);
-    assert_eq!(iface_index(&ifnames, "gone0"), 0, "unknown: matches no copy");
+    assert_eq!(
+        iface_index(&ifnames, "gone0"),
+        0,
+        "unknown: matches no copy"
+    );
 }
 
 #[test]

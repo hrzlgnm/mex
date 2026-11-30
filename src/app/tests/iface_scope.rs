@@ -1,8 +1,8 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-//! #511: SRV/TXT/A/AAAA are asked only on the links where their
-//! interest was seen; PTR browsing asks every usable link.
+//! #511: SRV/TXT/A/AAAA are asked only on the interfaces where their
+//! interest was seen; PTR browsing asks every usable interface.
 
 use super::per_iface::pin_ifaces;
 use super::*;
@@ -17,7 +17,7 @@ fn app_on(ifaces: &[&str]) -> (App, mpsc::Receiver<browse::QueryBatch>) {
     (app, rx)
 }
 
-/// Make every stream and link stream due now, send, and return the
+/// Make every query and interface startup due now, send, and return the
 /// questions that went out.
 fn send_due(app: &mut App, rx: &mpsc::Receiver<browse::QueryBatch>) -> Vec<browse::QueryRequest> {
     rx.try_iter().count();
@@ -32,8 +32,8 @@ fn send_due(app: &mut App, rx: &mpsc::Receiver<browse::QueryBatch>) -> Vec<brows
     rx.try_iter().flatten().collect()
 }
 
-/// The links `name`/`rtype` went out on in `sent` (empty: every usable
-/// link), `None` when it didn't.
+/// The interfaces `name`/`rtype` went out on in `sent` (empty: every usable
+/// interface), `None` when it didn't.
 fn ifaces(sent: &[browse::QueryRequest], name: &str, rtype: u16) -> Option<Vec<String>> {
     let mut found: Option<Vec<String>> = None;
     for q in sent
@@ -93,7 +93,7 @@ fn the_ptr_arriving_on_another_iface_starts_an_interface_startup_there() {
     app.send_queries();
     assert!(interface_startup(&mut app, INSTANCE, rtype::SRV, "wlan0"));
     assert!(interface_startup(&mut app, INSTANCE, rtype::TXT, "wlan0"));
-    // The link stream asks wlan0 alone; the stream keeps asking eth0.
+    // The interface startup asks wlan0 alone; the query keeps asking eth0.
     let sent = send_due(&mut app, &rx);
     let mut srv = ifaces(&sent, INSTANCE, rtype::SRV).unwrap();
     srv.sort();
@@ -166,7 +166,7 @@ fn an_iface_whose_rows_expired_is_no_longer_asked() {
 
 #[test]
 fn an_iface_seen_right_after_the_query_started_gets_an_interface_startup() {
-    // The SRV stream starts dampened (eth0 answered, eth0 its only
+    // The SRV query starts at the steady state (eth0 answered, eth0 its only
     // candidate); a PTR on wlan0 before the next poll must still be
     // asked there, not wait for the hourly tick.
     let (mut app, _rx) = app_on(&["eth0", "wlan0"]);
@@ -198,8 +198,8 @@ fn expired_placing_rows_never_widen_to_every_iface() {
 
 #[test]
 fn an_iface_seen_during_the_transmit_hold_is_asked_by_the_restarted_query() {
-    // The resume restarts discovery on every candidate link, so the
-    // link seen meanwhile needs no link stream of its own.
+    // The resume restarts discovery on every candidate interface, so the
+    // interface seen meanwhile needs no interface startup of its own.
     let (mut app, rx) = app_on(&["eth0", "wlan0"]);
     ingest(&mut app, &on_iface(ptr_record(4500), "eth0", 2));
     app.send_queries();

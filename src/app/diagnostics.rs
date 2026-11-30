@@ -30,7 +30,7 @@ impl App {
             }
         }
         diag.kas_seen += ev.query_kas.len() as u64;
-        // Ingress link of the packet: first record/question/KA. A name
+        // Ingress interface of the packet: first record/question/KA. A name
         // that never resolved falls back to the kernel index (`if#7`)
         // so unmapped traffic stays identifiable instead of piling up
         // under one opaque bucket.
@@ -419,7 +419,7 @@ impl App {
             ),
         );
 
-        // Links.
+        // Interfaces.
         section(&mut rows, "Links");
         kv(&mut rows, "local addrs", self.local_ips.len().to_string());
         let v4names: Vec<String> = self.iface_stats.v4.iter().map(|(n, _)| n.clone()).collect();

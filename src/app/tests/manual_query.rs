@@ -1,13 +1,13 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-//! Manual refresh (#394): `r` on a `self` row in the Questions pane
+//! Manual query (#394): `r` on a `self` row in the Questions pane
 //! sends that question once, now.
 
 use super::*;
 use crossterm::event::KeyCode;
 
-/// A service whose PTR refresh already went out once, so the Questions
+/// A service whose PTR maintenance query already went out once, so the Questions
 /// pane carries a `self` PTR row; the Questions pane is focused.
 fn app_with_self_ptr_row() -> App {
     let mut app = due_query_setup();
@@ -193,7 +193,7 @@ fn r_right_after_a_scheduled_send_is_held_back() {
 fn r_postpones_a_due_continuous_query_and_keeps_the_maintenance_timer() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
-    // The discovery stream for the same question is due right now.
+    // The continuous query for the same question is due right now.
     app.scheduler.continuous_mut().insert(
         ("_http._tcp.local".to_string(), rtype::PTR),
         ContinuousQuery {
@@ -207,7 +207,7 @@ fn r_postpones_a_due_continuous_query_and_keeps_the_maintenance_timer() {
     let manual_at = app
         .interest_summary("_http._tcp.local", rtype::PTR)
         .last_manual_at;
-    // Other streams (enumeration, SRV, ...) may fire here on a slow
+    // Other queries (enumeration, SRV, ...) may fire here on a slow
     // runner; only this question's own sends matter.
     app.send_queries();
     assert_eq!(
@@ -223,8 +223,8 @@ fn r_postpones_a_due_continuous_query_and_keeps_the_maintenance_timer() {
         1,
         "the manual send used no refresh attempt"
     );
-    // The browse was due first (it owned DUE, #509); postponed past the
-    // pending refresh, the refresh owns DUE again.
+    // The continuous query was due first (it owned DUE, #509); postponed past the
+    // pending maintenance query, cache maintenance owns DUE again.
     assert_eq!(maintenance_after.timer, TimerKind::Maintenance);
 }
 
@@ -306,7 +306,7 @@ fn r_on_the_enumeration_self_row_sends_the_enumeration_query() {
         &mut app,
         &enum_row("_http._tcp.local.", 4500, "192.168.1.3:5353", 0),
     );
-    // The enumeration stream is due: its send files the self row.
+    // The enumeration query is due: its send files the self row.
     app.scheduler.continuous_mut().insert(
         ("_services._dns-sd._udp.local".to_string(), rtype::PTR),
         ContinuousQuery {
@@ -412,7 +412,7 @@ fn ctrl_r_and_alt_r_send_nothing() {
 fn a_due_maintenance_waits_out_the_spacing_after_r() {
     let mut app = app_with_self_ptr_row();
     cursor_to_self_ptr(&mut app);
-    // The PTR row's next refresh attempt is due right now.
+    // The PTR row's next maintenance attempt is due right now.
     for state in app.scheduler.maintenance_rows_mut().values_mut() {
         state.next_due = Instant::now() - Duration::from_millis(1);
     }
@@ -424,7 +424,7 @@ fn a_due_maintenance_waits_out_the_spacing_after_r() {
         app.diagnostics.q_sent_maintenance, maintenance_sent,
         "no refresh right on top of the manual query"
     );
-    // Once the second has passed, the refresh goes out and keeps its
+    // Once the second has passed, cache maintenance goes out and keeps its
     // attempt.
     let state = app
         .scheduler
@@ -450,7 +450,7 @@ fn r_consumes_a_duplicate_question_so_the_next_send_is_not_suppressed() {
     ));
     cursor_to_self_ptr(&mut app);
     press(&mut app, KeyCode::Char('r'));
-    // The discovery stream comes due while the duplicate_questions question is
+    // The continuous query comes due while the duplicate question is
     // still inside its window.
     let key = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(

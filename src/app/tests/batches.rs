@@ -17,7 +17,7 @@ fn batches(rx: &mpsc::Receiver<browse::QueryBatch>) -> Vec<Vec<(String, u16)>> {
         .collect()
 }
 
-/// Make every stream due now, as time passing would.
+/// Make every query due now, as time passing would.
 fn all_due(app: &mut App) {
     let now = Instant::now() - Duration::from_millis(1);
     for entry in app.scheduler.continuous_mut().values_mut() {

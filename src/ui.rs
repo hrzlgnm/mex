@@ -73,7 +73,7 @@ fn suspend_target() -> nix::unistd::Pid {
 /// (our group is the session leader's own group) means the interactive
 /// shell shares it: stopping the group would freeze the shell with nobody
 /// left to `fg`, so stop just ourselves instead (as does an unknown
-/// session, where safety wins over wrapper coverage).
+/// session, where safety wins over wrapper answers).
 #[cfg(unix)]
 fn suspend_pid(group: nix::unistd::Pid, session: Option<nix::unistd::Pid>) -> nix::unistd::Pid {
     use nix::unistd::Pid;
@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn ttl_cell_color_marks_expiry_fraction() {
         // Aligned to the §5.2 requery schedule: yellow inside the
-        // 80-95% refresh window, red past the final ~95% refresh.
+        // 80-95% maintenance window, red past the final ~95% refresh.
         // Expired without a goodbye stays red: the responder went silent.
         assert_eq!(ttl_cell_color(0, 120), Some(Color::Red));
         // A goodbye (TTL 0) is a clean withdrawal, dimmed rather than red.

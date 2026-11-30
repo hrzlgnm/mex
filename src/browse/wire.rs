@@ -15,7 +15,7 @@ pub(super) fn name_has_invalid_utf8(name: &simple_dns::Name<'_>) -> bool {
 /// Whether name-valued rdata holds non-UTF-8 bytes: the same set of
 /// variants `rdata_label` renders as names. TXT values and HINFO strings
 /// are excluded on purpose (opaque binary is legitimate there, and they
-/// never become refresh query names). Only in-scope answer types are
+/// never become maintenance query names). Only in-scope answer types are
 /// decoded at all (`anomalies::is_mdns_answer_type`).
 pub(super) fn rdata_has_invalid_utf8(rdata: &RData) -> bool {
     // Each name-wrapper is its own type, so the arms cannot share one
@@ -182,8 +182,8 @@ pub(crate) fn parse_packet_at(
     // Only responses carry authoritative answers. Queries may carry the
     // same answers as known answers (RFC 6762 §7.1 suppression), which
     // are beliefs, not facts: the querier (e.g. another browser on the
-    // link; our own looped-back copies are dropped on receive) is not their
-    // source. Filing them would conjure phantom sightings on links the
+    // interface; our own looped-back copies are dropped on receive) is not their
+    // source. Filing them would conjure phantom sightings on interfaces the
     // device never touched.
     if is_response {
         for (section, records, walked) in [
@@ -414,7 +414,7 @@ pub(super) fn record_wire_into(mut sink: &mut dyn WireSink, rec: &ResourceRecord
 /// Where the encoders write: an in-memory buffer in the app, a failing
 /// one in tests (the codec only fails on writer errors). Taken as a
 /// trait object, so each encoder is compiled once and its success and
-/// error arms count as one function's coverage.
+/// error arms count as one function's answers.
 pub(super) trait WireSink: std::io::Write + std::io::Seek {
     /// The bytes written so far, leaving the sink empty and ready for
     /// the next packet.

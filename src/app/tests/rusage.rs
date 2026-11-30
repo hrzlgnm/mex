@@ -122,7 +122,7 @@ fn cpu_row_renders_sub_second_milliseconds() {
     );
 }
 
-/// Both unit paths stay compiled so the bytes path is answered_ifaces on
+/// Both unit paths stay compiled so the bytes path is answered on
 /// Linux CI, not only on macOS.
 #[cfg(unix)]
 #[test]

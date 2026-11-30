@@ -9,7 +9,7 @@ fn known_answers_carry_their_ingress_interface() {
     let mut a = ptr_record(120);
     a.iface = "br0".to_string();
     ingest(&mut app, &a);
-    // Same instance seen on another link: distinct source, distinct row.
+    // Same instance seen on another interface: distinct source, distinct row.
     let mut b = ptr_record(120);
     b.iface = "enx".to_string();
     b.source = "192.168.178.61:5353".parse().unwrap();
@@ -113,8 +113,8 @@ fn cached_unique_txt_of_an_unresolved_instance_skips_initial_query() {
 
 #[test]
 fn unresolved_instance_rows_get_the_80_percent_maintenance() {
-    // Dampening a pending instance's TXT stream relies on the 80%-TTL
-    // refresh taking over (§5.2); it must cover pending rows too, or a
+    // Settling an unresolved instance's TXT query relies on the 80%-TTL
+    // cache maintenance taking over (§5.2); it must cover pending rows too, or a
     // short-TTL TXT expires unrefreshed while the instance waits for SRV.
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
@@ -126,7 +126,10 @@ fn unresolved_instance_rows_get_the_80_percent_maintenance() {
         "no SRV: the instance is still pending"
     );
     let key = Scheduler::provenance_key("Test._http._tcp.local", rtype::TXT);
-    assert!(app.next_maintenance_due(&key).is_some(), "refresh is projected");
+    assert!(
+        app.next_maintenance_due(&key).is_some(),
+        "refresh is projected"
+    );
     // Age the TXT (TTL 120) past 80% of its lifetime.
     for rec in app
         .records
@@ -165,7 +168,7 @@ fn settled_address_interest_stays_visible() {
         );
     }
     // Nothing was sent: no transmitted or suppressed event, and the
-    // refresh owns DUE.
+    // cache maintenance owns DUE.
     let s = app.interest_summary("test.local", rtype::A);
     assert!(s.last_transmitted_at.is_none());
     assert!(s.last_suppressed_at.is_none());
@@ -311,7 +314,7 @@ fn continuous_backoff_is_1s_then_doubling() {
 
 #[test]
 fn huge_ttl_does_not_overflow_maintenance_window() {
-    // TTLs come unbounded from the wire; caching and refreshing a
+    // TTLs come unbounded from the wire; caching and maintaining a
     // record with TTL >= 2^30 s must not overflow (debug panic).
     assert!(!in_maintenance_window(0, u32::MAX));
     assert!(in_maintenance_window(u32::MAX, u32::MAX));
@@ -389,7 +392,7 @@ fn new_answer_rearms_a_spent_row() {
     }
     assert_eq!(app.diagnostics.q_sent_maintenance, 4);
     // The responder re-announces late, then that row ages into its
-    // window again: it is a new row and gets its own refresh cycle.
+    // window again: it is a new row and gets its own maintenance cycle.
     let row = app
         .records
         .ptrs_of_type_mut("_services._dns-sd._udp.local.")
@@ -491,7 +494,7 @@ fn spent_rows_are_not_projected_as_due() {
     assert_eq!(app.diagnostics.q_sent_maintenance, 4);
     let key = ("_services._dns-sd._udp.local".to_string(), rtype::PTR);
     assert!(!app.scheduler.maintenance().contains_key(&key));
-    // Only the fresh TTL 60 row is left to refresh, at 80% (48s).
+    // Only the fresh TTL 60 row is left to maintain, at 80% (48s).
     let due = app.next_maintenance_due(&key).expect("fresh row projected");
     assert!(due >= Instant::now() + Duration::from_secs(40));
 }
@@ -501,11 +504,11 @@ fn query_provenance_records_transmit_suppress_observe() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    // Age the SRV into the refresh window so a refresh is due.
+    // Age the SRV into the maintenance window so a maintenance query is due.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.maintain_expiring();
     app.flush_outbox();
-    // No duplicate_questions query: the SRV refresh is transmitted.
+    // No duplicate question: the SRV maintenance query is transmitted.
     let srv_key = ("test._http._tcp.local".to_string(), rtype::SRV);
     let prov = app
         .scheduler
@@ -519,7 +522,7 @@ fn query_provenance_records_transmit_suppress_observe() {
     ));
 
     // A remote QM question for the same key suppresses the next
-    // refresh (§7.3): the KA set is empty on both sides.
+    // cache maintenance (§7.3): the KA set is empty on both sides.
     let ev = query_event(
         "Test._http._tcp.local.",
         rtype::SRV,
@@ -535,7 +538,7 @@ fn query_provenance_records_transmit_suppress_observe() {
         .get(&srv_key)
         .expect("observed recorded");
     assert!(prov.observed.is_some());
-    // Make the refresh due again: the schedule spaces attempts ~5%
+    // Make cache maintenance due again: the schedule spaces attempts ~5%
     // of TTL apart, so without backdating the second run skips it.
     make_maintenance_due(&mut app, "Test._http._tcp.local", rtype::SRV);
     app.maintain_expiring();
@@ -614,7 +617,7 @@ fn interest_view_reports_timer_and_status() {
 
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    // Continuous stream exists after a poll; no refresh due yet.
+    // Continuous query exists after a poll; no maintenance query due yet.
     app.poll_continuous();
     app.flush_outbox();
     let view = app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR));
@@ -623,8 +626,8 @@ fn interest_view_reports_timer_and_status() {
     // Live answers, nothing pending: answered.
     assert_eq!(view.status, InterestStatus::Answered);
 
-    // Age the SRV into the refresh window: the refresh timer wins
-    // over the continuous stream and the send is recorded.
+    // Age the SRV into the maintenance window: the maintenance timer wins
+    // over the continuous query and the send is recorded.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.maintain_expiring();
     app.flush_outbox();
@@ -638,8 +641,8 @@ fn interest_view_reports_timer_and_status() {
 #[test]
 fn pihole_cycle_expires_after_four_misses_then_rescues() {
     // Regression fixture for the observed Pi-hole sequence: repeated
-    // 120s SRV records expiring after unanswered refreshes, then
-    // renewed when another browse elicits the SRV as additional data.
+    // 120s SRV records expiring after unanswered maintenance queries, then
+    // renewed when another querier's browse elicits the SRV as additional data.
     let mut app = App::new().unwrap();
     super::per_iface::pin_ifaces(&mut app, &["eth0"]);
     ingest(&mut app, &ptr_record(120));
@@ -648,7 +651,7 @@ fn pihole_cycle_expires_after_four_misses_then_rescues() {
         age_srv_rows(app, "Test._http._tcp.local", secs);
     };
     age_srv(&mut app, 100);
-    // Four unanswered refreshes: attempts 1-3 stay pending, the
+    // Four unanswered maintenance queries: attempts 1-3 stay pending, the
     // fourth expires the schedule.
     for expected in 1u8..=4u8 {
         make_maintenance_due(&mut app, "Test._http._tcp.local", rtype::SRV);
@@ -666,9 +669,9 @@ fn pihole_cycle_expires_after_four_misses_then_rescues() {
         .keys()
         .any(|(n, t)| n == "Test._http._tcp.local" && *t == rtype::SRV));
     assert_eq!(app.diagnostics.q_sent_maintenance, 4);
-    // Row past TTL with no pending refresh: abandoned. The SRV (on an
-    // unknown link) answered_ifaces every link, and expiry doesn't lift that
-    // cover, so the hourly browse tick sends nothing and shows no DUE
+    // Row past TTL with no pending maintenance query: abandoned. The SRV (on an
+    // unknown interface) answered every interface, and expiry doesn't lift that
+    // cover, so the hourly continuous-query tick sends nothing and shows no DUE
     // (#509).
     age_srv(&mut app, 130);
     let key = ("test._http._tcp.local".to_string(), rtype::SRV);
@@ -723,8 +726,8 @@ fn projected_maintenance_beats_backed_off_continuous_query() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     app.poll_continuous();
-    // Back the continuous stream off to hourly: the projected
-    // refresh at receipt + 80% TTL must own DUE instead.
+    // Back the continuous query off to hourly: the projected
+    // cache maintenance at receipt + 80% TTL must own DUE instead.
     let key = ("test._http._tcp.local".to_string(), rtype::SRV);
     app.scheduler
         .continuous_mut()
@@ -747,7 +750,7 @@ fn passive_browser_projects_no_maintenance() {
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     // Live answers, but a passive browser transmits nothing: no
-    // schedule, no projection, no false refresh countdown.
+    // schedule, no projection, no false maintenance countdown.
     let view = app.interest_view(&("test._http._tcp.local".to_string(), rtype::SRV));
     assert_eq!(view.timer, TimerKind::Expired);
     assert_eq!(view.status, InterestStatus::Answered);
@@ -759,13 +762,13 @@ fn maintenance_postpones_continuous_for_same_key() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
-    // Age PTR into the 80-100% window so a refresh is due.
+    // Age PTR into the 80-100% window so a maintenance query is due.
     for rec in app.records.ptrs_of_type_mut("_http._tcp.local.") {
         if rec.rtype == rtype::PTR {
             rec.received_at = Instant::now() - Duration::from_secs(100);
         }
     }
-    // Continuous stream is due right now.
+    // Continuous query is due right now.
     let ckey = ("_http._tcp.local".to_string(), rtype::PTR);
     app.scheduler.continuous_mut().insert(
         ckey.clone(),
@@ -781,7 +784,7 @@ fn maintenance_postpones_continuous_for_same_key() {
         .continuous()
         .get(&ckey)
         .expect("still scheduled");
-    // Refresh sent now, so the exponential stream must wait at
+    // A maintenance query sent now, so the exponential query must wait at
     // least its interval instead of firing on the same tick.
     assert!(entry.next_due > Instant::now() + Duration::from_millis(500));
 }
@@ -858,7 +861,7 @@ fn duplicate_qm_with_extra_ka_does_not_suppress() {
         .expect("still scheduled");
     assert_eq!(entry.interval, Duration::from_secs(4));
     // Not suppressed: next_due is now+2s from the real send, but the
-    // duplicate_questions entry remains since it wasn't consumed.
+    // duplicate-question entry remains since it wasn't consumed.
     assert!(app
         .scheduler
         .duplicate_questions()
@@ -910,7 +913,7 @@ fn active_mode_sends_due_queries() {
     let mut app = due_query_setup();
     app.send_queries();
     assert_eq!(app.diagnostics.q_sent_maintenance, 1);
-    // The refresh postpones the continuous twin for the same key
+    // Cache maintenance postpones the continuous twin for the same key
     // instead of emitting back-to-back duplicates.
     assert_eq!(app.diagnostics.q_sent_continuous, 0);
     let entry = app
@@ -991,9 +994,9 @@ fn ingest_srv_with_addresses(app: &mut App, addr_flush: bool) {
 
 #[test]
 fn maintenance_of_a_non_ascii_name_postpones_its_continuous_query() {
-    // A due SRV refresh for `Éclair` must push back the discovery
-    // stream of the same question, or both RFC 6762 §5.2 timers fire
-    // back to back. Refresh keys keep wire case, streams are keyed by
+    // A due SRV maintenance query for `Éclair` must push back the discovery
+    // query of the same question, or both RFC 6762 §5.2 timers fire
+    // back to back. Maintenance keys keep wire case, queries are keyed by
     // `continuous_key`: both must agree on what one name is.
     let Some(old) = Instant::now().checked_sub(Duration::from_secs(100)) else {
         return; // host clock too young to backdate
@@ -1016,7 +1019,7 @@ fn maintenance_of_a_non_ascii_name_postpones_its_continuous_query() {
         "0 0 80 e.local.",
         120,
     );
-    srv.received_at = old; // 83%: refresh due
+    srv.received_at = old; // 83%: maintenance due
     ingest(&mut app, &srv);
     let stream = Scheduler::continuous_key("Éclair._http._tcp.local", rtype::SRV);
     let now = Instant::now();
@@ -1045,7 +1048,7 @@ fn maintenance_of_a_non_ascii_name_postpones_its_continuous_query() {
 #[test]
 fn known_ptrs_cover_the_type_once_per_iface_and_its_unresolved_instances() {
     let mut app = App::new().unwrap();
-    // A confirmed _http instance, announced by two sources on one link.
+    // A confirmed _http instance, announced by two sources on one interface.
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
     let mut again = ptr_record(120);
@@ -1082,7 +1085,7 @@ fn known_ptrs_cover_the_type_once_per_iface_and_its_unresolved_instances() {
             120,
         ),
     );
-    // A pending instance of another type is no _http answer either.
+    // An unresolved instance of another type is no _http answer either.
     ingest(
         &mut app,
         &raw_record(
@@ -1095,7 +1098,9 @@ fn known_ptrs_cover_the_type_once_per_iface_and_its_unresolved_instances() {
     );
     for pending in ["Later", "Printer"] {
         assert!(
-            app.unresolved_instances.iter().any(|p| p.instance == pending),
+            app.unresolved_instances
+                .iter()
+                .any(|p| p.instance == pending),
             "{pending} is pending"
         );
     }
@@ -1136,8 +1141,8 @@ fn goodbyes_and_unmaintainable_types_get_no_maintenance() {
         return; // host clock too young to backdate
     };
     let mut app = test_service_app();
-    // Inside the 80% window (9 of 10 s), but HINFO is not refreshed,
-    // and a goodbye (TTL 0) is never refreshed.
+    // Inside the 80% window (9 of 10 s), but HINFO gets no cache maintenance,
+    // and a goodbye (TTL 0) never gets any.
     let mut hinfo = raw_record("Test._http._tcp.local.", rtype::HINFO, "HINFO", "x y", 10);
     hinfo.received_at = old;
     let goodbye = raw_record(
@@ -1160,7 +1165,7 @@ fn goodbyes_and_unmaintainable_types_get_no_maintenance() {
         .maintenance_rows()
         .keys()
         .any(|r| r.0 == "_services._dns-sd._udp.local"));
-    // A goodbye promises no refresh either.
+    // A goodbye promises no maintenance query either.
     let key = Scheduler::provenance_key("_services._dns-sd._udp.local", rtype::PTR);
     *app.records
         .ptrs_of_type_mut("_services._dns-sd._udp.local.") = vec![goodbye];
@@ -1224,7 +1229,7 @@ fn due_non_ptr_interest_goes_out_without_known_answers() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120)); // pending: SRV/TXT wanted
     let srv = ("test._http._tcp.local".to_string(), rtype::SRV);
-    app.poll_continuous(); // creates the streams
+    app.poll_continuous(); // creates the queries
     app.flush_outbox();
     app.scheduler
         .continuous_mut()
@@ -1255,7 +1260,7 @@ fn due_non_ptr_interest_goes_out_without_known_answers() {
 fn queries_the_listener_never_got_are_not_recorded_as_sent() {
     let mut app = due_query_setup();
     app.query_tx = browse::QueryTx::disconnected();
-    // Both a continuous query and a refresh are due for _http.
+    // Both a continuous query and a maintenance query are due for _http.
     app.send_queries();
     let state = app
         .scheduler
@@ -1263,10 +1268,10 @@ fn queries_the_listener_never_got_are_not_recorded_as_sent() {
     assert!(state.is_none_or(|s| s.transmitted.is_none()));
     assert!(app.running, "a closed listener is logged, not fatal");
 
-    // A continuous query alone (no refresh due) is not recorded either.
+    // A continuous query alone (no maintenance query due) is not recorded either.
     let mut app = App::new().unwrap();
     app.query_tx = browse::QueryTx::disconnected();
-    app.poll_continuous(); // creates the enumeration stream
+    app.poll_continuous(); // creates the enumeration query
     for entry in app.scheduler.continuous_mut().values_mut() {
         entry.next_due = Instant::now() - Duration::from_millis(1);
     }
@@ -1309,7 +1314,7 @@ fn local_addresses_are_refreshed_every_ten_seconds() {
         return; // host clock too young to backdate
     };
     let mut app = App::new().unwrap();
-    app.passive = true; // the refresh runs in passive mode too
+    app.passive = true; // cache maintenance runs in passive mode too
     app.last_ip_refresh = old;
     app.send_queries();
     assert!(app.last_ip_refresh.elapsed() < LOCAL_IPS_REFRESH);

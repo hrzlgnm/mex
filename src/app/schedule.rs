@@ -6,34 +6,34 @@ use crate::browse::rtype;
 
 /// Query scheduling state (RFC 6762 §5.2, §5.4, §7.1, §7.3).
 ///
-/// Owns the continuous-browsing backoff, the per-row cache refresh, the
+/// Owns the continuous-query backoff, the per-row cache maintenance, the
 /// learned service types and enumeration known answers, query provenance,
-/// duplicate_questions questions for duplicate suppression, and the transmit hold.
+/// duplicate questions for Duplicate Question Suppression, and the transmit hold.
 /// Outside `app::schedule` it changes only through these methods; the
 /// timing rules themselves still run on `App` here.
 #[derive(Default)]
 pub(super) struct Scheduler {
-    /// Continuous browse schedule per (name, rtype): RFC 6762 §5.2
+    /// Continuous query schedule per (name, rtype): RFC 6762 §5.2
     /// exponential backoff (1s, 2s, 4s, … capped at 1h). Replaces the old
-    /// fixed 60s re-poll. TTL-driven cache refresh lives in `maintenance`.
+    /// fixed 60s re-poll. TTL-driven cache maintenance lives in `maintenance`.
     continuous: HashMap<(String, u16), ContinuousQuery>,
-    /// Per continuous stream, the links (interface names) a fresh unique
-    /// answer arrived on (#441): the stream asks only the other links,
-    /// and is dampened once every usable link is answered_ifaces. Pruned with
+    /// Per continuous query, the interfaces (interface names) a fresh unique
+    /// answer arrived on (#441): the query asks only the other interfaces,
+    /// and reaches the steady state once every usable interface is answered. Pruned with
     /// `continuous`.
     answered_ifaces: HashMap<(String, u16), BTreeSet<String>>,
-    /// The usable links at the last `poll_continuous`: a link not among
+    /// The usable interfaces at the last `poll_continuous`: an interface not among
     /// them is new (just up, newly selected, or back after going away),
     /// and restarts discovery there (#441).
     last_usable: BTreeSet<String>,
-    /// A link that became usable runs its own startup stream for each
-    /// question (#441), by (question, link): it asks that link alone, so
-    /// a reconnecting Wi-Fi never restarts discovery on the other links.
-    /// It ends when the link is answered_ifaces, or joins the question's stream
+    /// A interface that became usable runs its own startup query for each
+    /// question (#441), by (question, interface): it asks that interface alone, so
+    /// a reconnecting Wi-Fi never restarts discovery on the other interfaces.
+    /// It ends when the interface is answered, or joins the question's query
     /// once its interval has caught up.
     interface_startups: HashMap<((String, u16), String), InterfaceStartup>,
-    /// Per continuous stream, its candidate links at the last poll
-    /// (#511): a link that joins them gets a link stream. Pruned with
+    /// Per continuous query, its candidate interfaces at the last poll
+    /// (#511): an interface that joins them gets an interface startup. Pruned with
     /// `continuous`.
     candidates: HashMap<(String, u16), BTreeSet<String>>,
     /// Every service type ever learned (enumeration answers, PTR owners,
@@ -41,15 +41,15 @@ pub(super) struct Scheduler {
     /// and as the desired continuous-query set. Never cleared on a timer.
     known_types: HashSet<String>,
     /// Per-interest summary of `maintenance_rows` for the UI and dumps:
-    /// (earliest next refresh due, highest unanswered count) over the
-    /// rows of a (name, type) still being refreshed. Rebuilt by every
+    /// (earliest next maintenance due, highest unanswered count) over the
+    /// rows of a (name, type) still under cache maintenance. Rebuilt by every
     /// `maintain_expiring` pass; answers clear it early via push_record.
     maintenance: HashMap<(String, u16), (Instant, u8)>,
-    /// Refresh schedule per cached row (RFC 6762 §5.2): a querier SHOULD
+    /// Maintenance schedule per cached row (RFC 6762 §5.2): a querier SHOULD
     /// re-ask at 80% of the row's TTL, then 85/90/95% if no answer
     /// arrives, with ~2% random variation; after four misses the row
-    /// expires at 100% (no hourly refresh — hourly is only the cap for
-    /// *unanswered* continuous browsing). Rows sharing a question are
+    /// expires at 100% (no hourly maintenance — hourly is only the cap for
+    /// *unanswered* continuous querying). Rows sharing a question are
     /// tracked separately so each gets its own four attempts on its own
     /// TTL. A re-announcement replaces the row and starts it afresh.
     /// Pruned to live rows in `maintain_expiring`.
@@ -60,17 +60,17 @@ pub(super) struct Scheduler {
     query_history: HashMap<(String, u16), InterestQueryState>,
     /// Enumeration answers learned from `_services._dns-sd._udp.local`
     /// PTR answers: service type -> (original TTL, received_at, ingress
-    /// interface). Used as known answers on enumeration maintenance
-    /// (RFC 6762 §7.1, shared), scoped to the link they came from.
+    /// interface). Used as known answers on enumeration cache maintenance
+    /// (RFC 6762 §7.1, shared), scoped to the interface they came from.
     enum_known: HashMap<String, (u32, Instant, String)>,
     /// Whether the startup QU batch was already sent (RFC 6762 §5.4:
     /// QU only on wake/interface-activation batch, QM afterwards).
     startup_qu_sent: bool,
     /// Queries are on hold because no family can transmit (no usable
-    /// link on either, or `-i` naming only down links): nothing is
+    /// interface on either, or `-i` naming only down interfaces): nothing is
     /// counted as sent and no schedule advances until one resumes.
     transmit_held: bool,
-    /// Recently duplicate_questions QM questions from other queriers (RFC 6762 §7.3):
+    /// Recent duplicate QM questions from other queriers (RFC 6762 §7.3):
     /// key (lowercased name, type) -> (seen_at, remote KA targets lowercased
     /// and dot-trimmed, ingress iface). Consumed to suppress our own
     /// duplicate once; pruned after DUPLICATE_WINDOW. Own loopback and QU
@@ -97,30 +97,31 @@ impl Scheduler {
         self.known_types.iter().chain(self.enum_known.keys())
     }
 
-    /// An answer refreshed this interest: its refresh summary is done.
+    /// An answer refreshed this interest: its maintenance summary is done.
     pub(super) fn maintenance_answered(&mut self, key: &(String, u16)) {
         self.maintenance.remove(key);
     }
 
     /// RFC 6762 §5.2: a unique answer ends discovery for this interest;
-    /// the 80%-TTL refresh takes over.
-    /// Note that a fresh unique answer for `key` arrived on `link`
-    /// (#441). Returns whether every link the stream asks (`candidates`,
-    /// #511) is answered_ifaces now (or none is known), so the stream can be
-    /// dampened everywhere.
+    /// the 80%-TTL cache maintenance takes over.
+    /// Note that a fresh unique answer for `key` arrived on `interface`
+    /// (#441). Returns whether every interface the query asks (`candidates`,
+    /// #511) is answered now (or none is known), so the query can
+    /// reach the steady state everywhere.
     pub(super) fn mark_answered(
         &mut self,
         key: &(String, u16),
         iface: String,
         candidates: &BTreeSet<String>,
     ) -> bool {
-        self.interface_startups.remove(&(key.clone(), iface.clone()));
+        self.interface_startups
+            .remove(&(key.clone(), iface.clone()));
         let answered = self.answered_ifaces.entry(key.clone()).or_default();
         answered.insert(iface);
         candidates.is_empty() || candidates.is_subset(answered)
     }
 
-    /// Start `key`'s link stream on `link` (#441): the startup schedule
+    /// Start `key`'s interface startup on `iface` (#441): the startup schedule
     /// there alone, first due at `at`.
     fn start_interface_startup(&mut self, key: (String, u16), iface: String, at: Instant) {
         self.interface_startups.insert(
@@ -132,11 +133,11 @@ impl Scheduler {
         );
     }
 
-    /// The links the next browse tick of `key`'s stream asks (#509): its
-    /// candidate links (`App::candidate_ifaces`, #511) among the usable
+    /// The interfaces the next continuous-query tick of `key`'s query asks (#509): its
+    /// candidate interfaces (`App::candidate_ifaces`, #511) among the usable
     /// ones, minus those a fresh unique answer covers (#441) and those
-    /// still on their own link stream. `Some(empty)` asks every usable
-    /// link (all candidates, nothing excluded); `None` sends nothing. The
+    /// still on their own interface startup. `Some(empty)` asks every usable
+    /// interface (all candidates, nothing excluded); `None` sends nothing. The
     /// continuous poll sends on it and the interest view shows it, so
     /// DUE can't drift from what goes out.
     pub(super) fn continuous_ifaces(
@@ -168,7 +169,7 @@ impl Scheduler {
         (!ifaces.is_empty()).then_some(ifaces)
     }
 
-    pub(super) fn to_steady_state(&mut self, key: &(String, u16)) {
+    pub(super) fn enter_steady_state(&mut self, key: &(String, u16)) {
         if let Some(entry) = self.continuous.get_mut(key) {
             entry.interval = MAX_CONTINUOUS_INTERVAL;
             entry.next_due = Instant::now() + MAX_CONTINUOUS_INTERVAL;
@@ -218,7 +219,7 @@ impl Scheduler {
     }
 
     /// Record an observed remote question with its packet timestamp,
-    /// querier, and ingress interface, so dumps can identify which link
+    /// querier, and ingress interface, so dumps can identify which interface
     /// and browser asked (RFC 6762 §5.4/§11 context).
     pub(super) fn note_observed(&mut self, q: &browse::RawRecord, from: std::net::SocketAddr) {
         let entry = self
@@ -240,7 +241,7 @@ impl Scheduler {
     /// latest timestamp per interest, which is why this runs at ingest.
     /// Questions asked at the same instant (one packet asking a name's A
     /// and AAAA) tie: the one of the record's own type wins, then the
-    /// lowest type code, then ours over an duplicate_questions one, so the choice
+    /// lowest type code, then ours over a duplicate one, so the choice
     /// never depends on map order.
     pub(super) fn response_trigger(&self, rec: &browse::RawRecord) -> Option<browse::QueryTrigger> {
         let name = Self::provenance_key(&rec.name, rec.rtype).0;
@@ -271,9 +272,9 @@ impl Scheduler {
             })
     }
 
-    /// The link an duplicate_questions copy of `key` arrived on, while it can still
+    /// The interface a duplicate copy of `key` arrived on, while it can still
     /// stand in for ours (`suppressed_by_duplicate`); `None` when there is
-    /// none or its link is unknown.
+    /// none or its interface is unknown.
     pub(super) fn duplicate_iface(&self, key: &(String, u16)) -> Option<String> {
         let lookup = (key.0.trim_end_matches('.').to_ascii_lowercase(), key.1);
         self.duplicate_questions
@@ -282,11 +283,11 @@ impl Scheduler {
             .map(|(_, _, iface)| iface.clone())
     }
 
-    /// RFC 6762 §7.3: if we duplicate_questions the same QM question recently and its
+    /// RFC 6762 §7.3: if another querier asked the same QM question recently and its
     /// Known-Answer section holds nothing we wouldn't send ourselves,
-    /// treat our query as sent. Consumes the entry so one duplicate_questions query
+    /// treat our query as sent. Consumes the entry so one duplicate question
     /// suppresses one transmission. `local_ka` is the KA list we computed
-    /// for the send; filtering is scoped to the link the duplicate_questions query
+    /// for the send; filtering is scoped to the interface the duplicate question
     /// arrived on.
     pub(super) fn suppressed_by_duplicate(
         &mut self,
@@ -322,11 +323,15 @@ impl Scheduler {
         }
     }
 
-    /// Postpone the exponential stream after a refresh (real or suppressed)
+    /// Postpone the continuous query after a maintenance query (real or suppressed)
     /// so the two §5.2 timers don't emit back-to-back duplicates.
-    pub(super) fn postpone_continuous_for_maintenance(&mut self, key: &(String, u16), now: Instant) {
-        // Refresh keys keep wire case; streams are keyed by
-        // `continuous_key`, so look the stream up by that key.
+    pub(super) fn postpone_continuous_for_maintenance(
+        &mut self,
+        key: &(String, u16),
+        now: Instant,
+    ) {
+        // Maintenance keys keep wire case; queries are keyed by
+        // `continuous_key`, so look the query up by that key.
         use std::collections::hash_map::Entry;
         match self.continuous.entry(Self::continuous_key(&key.0, key.1)) {
             Entry::Occupied(mut e) => {
@@ -346,8 +351,8 @@ impl Scheduler {
         }
     }
 
-    /// Postpone an existing exponential stream after a manual query
-    /// (#394), like a refresh does, but never start one: a manual query
+    /// Postpone an existing continuous query after a manual query
+    /// (#394), like a maintenance query does, but never start one: a manual query
     /// creates no schedule.
     pub(super) fn postpone_continuous_for_manual(&mut self, key: &(String, u16), now: Instant) {
         let key = Self::continuous_key(&key.0, key.1);
@@ -357,7 +362,7 @@ impl Scheduler {
                 entry.next_due = floor;
             }
         }
-        // Its link streams (#441) keep their backoff but wait out the
+        // Its interface startups (#441) keep their backoff but wait out the
         // same one-second spacing (RFC 6762 §5.2).
         let floor = now + MANUAL_QUERY_SPACING;
         for ((k, _), stream) in self.interface_startups.iter_mut() {
@@ -368,7 +373,7 @@ impl Scheduler {
     }
 
     /// Record our own transmit or suppression for an interest, with the
-    /// links a transmit went out on.
+    /// interfaces a transmit went out on.
     pub(super) fn note_query(
         &mut self,
         name: &str,
@@ -386,7 +391,7 @@ impl Scheduler {
                 entry.transmitted = Some(at);
                 entry.transmitted_interfaces = interfaces;
             }
-            // A manual send is a transmit too (spacing, demand, links).
+            // A manual send is a transmit too (spacing, demand, interfaces).
             OwnQuery::Manual => {
                 entry.transmitted = Some(at);
                 entry.transmitted_interfaces = interfaces;
@@ -452,10 +457,11 @@ impl Scheduler {
         self.known_types.retain(|t| live_types.contains(t));
     }
 
-    /// Drop the duplicate_questions copy of a question our own manual query just
+    /// Drop the duplicate copy of a question our own manual query just
     /// asked (#394): it must not stand in for a later scheduled send.
     pub(super) fn forget_duplicate(&mut self, name: &str, rtype: u16) {
-        self.duplicate_questions.remove(&Self::provenance_key(name, rtype));
+        self.duplicate_questions
+            .remove(&Self::provenance_key(name, rtype));
     }
 }
 
@@ -466,7 +472,9 @@ impl Scheduler {
         &self.maintenance_rows
     }
 
-    pub(super) fn duplicate_questions(&self) -> &HashMap<(String, u16), (Instant, HashSet<String>, String)> {
+    pub(super) fn duplicate_questions(
+        &self,
+    ) -> &HashMap<(String, u16), (Instant, HashSet<String>, String)> {
         &self.duplicate_questions
     }
 
@@ -477,7 +485,9 @@ impl Scheduler {
     }
 
     #[cfg(test)]
-    pub(super) fn interface_startups_mut(&mut self) -> &mut HashMap<((String, u16), String), InterfaceStartup> {
+    pub(super) fn interface_startups_mut(
+        &mut self,
+    ) -> &mut HashMap<((String, u16), String), InterfaceStartup> {
         &mut self.interface_startups
     }
 
@@ -540,10 +550,10 @@ impl App {
     /// Unique types (SRV/TXT/A/AAAA) are intentionally omitted: §7.1 notes
     /// known-answer suppression is for shared answers. Each answer carries
     /// the interface it was observed on; the transport only sends it back
-    /// out that same link, where it can actually suppress something.
+    /// out that same interface, where it can actually suppress something.
     /// The rows come from the cache's PTR stores (#462): the rows the
-    /// services and pending instances of the type hold — the same
-    /// records, per link, as when each held its copies.
+    /// services and unresolved instances of the type hold — the same
+    /// records, per interface, as when each held its copies.
     pub(super) fn known_ptrs(&self, owner: &str) -> Vec<browse::KnownAnswer> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -606,8 +616,8 @@ impl App {
         self.update_maintenance(true);
     }
 
-    /// Track live rows' refresh state and rebuild the per-question
-    /// summaries; with `send`, also fire due refresh queries. Without
+    /// Track live rows' maintenance state and rebuild the per-question
+    /// summaries; with `send`, also fire due maintenance queries. Without
     /// it (transmission on hold) nothing is sent and no attempt is used:
     /// expired or replaced rows just drop out.
     pub(super) fn update_maintenance(&mut self, send: bool) {
@@ -617,7 +627,7 @@ impl App {
         // Several rows (sources, rdata) share one question; each keeps
         // its own TTL and count, so one row can neither set another's
         // pace nor use up its attempts. Expired rows (elapsed > TTL) are
-        // not refreshed: RFC 6762 §5.2 deletes the record at 100% after
+        // not maintained: RFC 6762 §5.2 deletes the record at 100% after
         // four unanswered queries.
         let mut pending: HashMap<(String, u16), Vec<PendingRow>> = HashMap::new();
         let mut live_rows: HashSet<MaintenanceRow> = HashSet::new();
@@ -654,7 +664,7 @@ impl App {
             // per-type store's (#462); its SRV, TXT and instance NSEC
             // rows the per-instance store's (#461): the same rows the
             // per-service copies held, one observation per source and
-            // link.
+            // interface.
             for rec in self
                 .records
                 .instance_ptrs(&svc.instance, &svc.service_type)
@@ -672,8 +682,8 @@ impl App {
                 scan(rec);
             }
         }
-        // Pending instances (PTR seen, SRV not yet) keep their rows fresh
-        // too: their unique answers to_steady_state discovery, so this refresh is
+        // Unresolved instances (PTR seen, SRV not yet) keep their rows fresh
+        // too: their unique answers settle the continuous query, so this maintenance query is
         // what maintains them. Their rows are the cache's (#462).
         for p in &self.unresolved_instances {
             for rec in self.unresolved_answers(p) {
@@ -699,7 +709,7 @@ impl App {
                 .iter()
                 .filter(|(_, rows)| rows.iter().any(|(_, _, due)| *due))
                 // A manual query (#394) under a second old already asked
-                // this: hold the refresh (attempt kept, still due) until
+                // this: hold cache maintenance (attempt kept, still due) until
                 // the RFC 6762 §5.2 spacing has passed.
                 .filter(|(key, _)| {
                     !self
@@ -725,8 +735,8 @@ impl App {
             }
             // 0-2% random variation so queriers do not stay in lockstep
             // (RFC 6762 §5.2: 80-82%, 85-87%, 90-92%, 95-97%). No 1s floor
-            // here: the >=1s rule applies to the continuous stream, while
-            // refresh spacing is 5% of the TTL (floors would push small
+            // here: the >=1s rule applies to the continuous query, while
+            // maintenance spacing is 5% of the TTL (floors would push small
             // TTLs past 100%). Only rows whose own attempt was due count
             // this query; the others keep their pace.
             let jitter_pct = rand_u32() % 201;
@@ -766,8 +776,8 @@ impl App {
         }
     }
 
-    /// Transmit one refresh query for `key`, or count it as sent when an
-    /// duplicate_questions query already asked it (RFC 6762 §7.3). Returns whether
+    /// Transmit one maintenance query for `key`, or count it as sent when an
+    /// duplicate question already asked it (RFC 6762 §7.3). Returns whether
     /// the attempt counts (false only for an unsupported record type).
     pub(super) fn send_maintenance(&mut self, key: &(String, u16), now: Instant) -> bool {
         let Some(rt) = browse::record_type_from_u16(key.1) else {
@@ -782,8 +792,8 @@ impl App {
         } else {
             Vec::new()
         };
-        // §7.3 per link (#441): duplicate_questions on one of several links, the
-        // refresh still goes out on the others.
+        // §7.3 per interface (#441): a duplicate question on one of several interfaces, the
+        // cache maintenance still goes out on the others.
         if let Some(ifaces) = self.duplicate_scope(key, &ka, &[]) {
             self.diagnostics.q_sent_maintenance += 1;
             self.diagnostics.ka_sent += ka.len() as u64;
@@ -795,14 +805,17 @@ impl App {
                 ifaces,
             });
         } else {
-            log::debug!("mex: suppressed cache maintenance query for {} (duplicate question)", key.0);
+            log::debug!(
+                "mex: suppressed cache maintenance query for {} (duplicate question)",
+                key.0
+            );
             self.diagnostics.suppressed_maintenance += 1;
             self.diagnostics.suppressed_times.push_back(now);
             self.note_query(&key.0, key.1, OwnQuery::Suppressed, now);
         }
         self.route_own_question(&key.0, key.1, false);
-        // A refresh query also elicits new answers, so postpone the
-        // exponential stream for the same question: otherwise the two
+        // A maintenance query also elicits new answers, so postpone the
+        // exponential query for the same question: otherwise the two
         // timers can fire on the same tick and emit back-to-back
         // duplicates (RFC 6762 §5.2 spacing).
         self.scheduler.postpone_continuous_for_maintenance(key, now);
@@ -810,7 +823,7 @@ impl App {
     }
 
     /// Send the `self` question under the Questions cursor once, now
-    /// (#394). A one-off nudge: it uses no refresh attempt and moves no
+    /// (#394). A one-off nudge: it uses no maintenance attempts and moves no
     /// backoff. No popup: a send shows as `manual` in the row's LAST;
     /// a press that sends nothing is only logged.
     pub(super) fn manual_query_selected(&mut self) {
@@ -861,7 +874,7 @@ impl App {
         }
         let now = Instant::now();
         // RFC 6762 §5.2 spacing: never the same question twice within a
-        // second, so key repeat cannot flood the link and a press cannot
+        // second, so key repeat cannot flood the interface and a press cannot
         // land on top of a scheduled send.
         let last = self
             .scheduler
@@ -895,7 +908,7 @@ impl App {
         self.diagnostics.q_sent_manual += 1;
         self.diagnostics.ka_sent += ka_count;
         self.note_query(&name, rtype, OwnQuery::Manual, now);
-        // Our query answers whatever an duplicate_questions identical question
+        // Our query answers whatever a duplicate identical question
         // asked: it must not later stand in for a scheduled send (§7.3).
         self.scheduler.forget_duplicate(&name, rtype);
         self.route_own_question(&name, rtype, false);
@@ -905,7 +918,7 @@ impl App {
     }
 
     /// Add a due question to this tick's batch (#430). One asked twice in
-    /// a tick (stream and refresh) goes in once: names fold ASCII-only
+    /// a tick (continuous query and cache maintenance) goes in once: names fold ASCII-only
     /// (RFC 6762 §16), the known answers are the union and the QU bit
     /// sticks.
     pub(super) fn queue_question(&mut self, req: browse::QueryRequest) {
@@ -920,7 +933,7 @@ impl App {
             return;
         };
         queued.qu |= req.qu;
-        // Every link (empty) wins; otherwise ask the union of both.
+        // Every interface (empty) wins; otherwise ask the union of both.
         if queued.ifaces.is_empty() || req.ifaces.is_empty() {
             queued.ifaces.clear();
         } else {
@@ -973,8 +986,8 @@ impl App {
         self.note_query_on(name, rtype, origin, at, &[]);
     }
 
-    /// `note_query` for a query sent only on `links` (#441), recorded as
-    /// its interfaces; empty for every usable link.
+    /// `note_query` for a query sent only on `ifaces` (#441), recorded as
+    /// its interfaces; empty for every usable interface.
     pub(super) fn note_query_on(
         &mut self,
         name: &str,
@@ -1043,13 +1056,13 @@ impl App {
             })
     }
 
-    /// Earliest point at which the refresh scan will trigger for an
+    /// Earliest point at which the maintenance scan will trigger for an
     /// interest: 80% of TTL past each live row's receipt, minimum
     /// across rows. Matches the scan's coverage exactly (services,
-    /// enumeration answers, pending instances, and the hosts' claimed
+    /// enumeration answers, unresolved instances, and the hosts' claimed
     /// rows, browsable types only) so the projection never predicts a
-    /// refresh the scheduler would not send. `None` in passive mode: a
-    /// passive browser transmits nothing, so no refresh is ever due.
+    /// cache maintenance the scheduler would not send. `None` in passive mode: a
+    /// passive browser transmits nothing, so no maintenance query is ever due.
     pub(super) fn next_maintenance_due(&self, key: &(String, u16)) -> Option<Instant> {
         if self.passive {
             return None;
@@ -1121,7 +1134,7 @@ impl App {
     }
 
     /// Authoritative per-interest snapshot for dumps and the TUI.
-    /// Refresh state wins over the continuous stream (urgent TTL
+    /// Cache maintenance state wins over the continuous query (urgent TTL
     /// maintenance outranks hourly rediscovery); with no schedule the
     /// interest is terminal. Status distinguishes a pending send from
     /// suppression, and a quiet interest with live answers (answered)
@@ -1139,10 +1152,10 @@ impl App {
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
             .map(|(_, (due, count))| (*count, Some(*due)))
             .unwrap_or((0, None));
-        // A browse owns DUE only when its next tick sends on some link
-        // (#509): the question's stream, when `continuous_ifaces` leaves it a
-        // link (a stream every usable link covers only advances), or one
-        // of its link streams, each asking its own link (#441). Nothing
+        // A continuous query owns DUE only when its next tick sends on some interface
+        // (#509): the question's query, when `continuous_ifaces` leaves it a
+        // interface (a query every usable interface covers only advances), or one
+        // of its interface startups, each asking its own interface (#441). Nothing
         // sends in passive mode or while transmission is on hold.
         let usable = self.query_ifaces();
         let sends = !self.passive && self.query_tx.transmit().any();
@@ -1153,8 +1166,8 @@ impl App {
             .filter(|_| sends)
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
             .and_then(|(k, e)| {
-                // Every tick that sends, with its links (empty: every
-                // usable link): the stream's, and each link stream's.
+                // Every tick that sends, with its interfaces (empty: every
+                // usable interface): the query's, and each interface startup's.
                 let candidates = self.candidate_ifaces(k, &usable);
                 let stream = self
                     .scheduler
@@ -1171,8 +1184,8 @@ impl App {
                     )
                     .collect();
                 let due = ticks.iter().map(|(at, _)| *at).min()?;
-                // The links the earliest tick asks, across the ticks due
-                // then (link streams share their first delay).
+                // The interfaces the earliest tick asks, across the ticks due
+                // then (interface startups share their first delay).
                 let mut ifaces = BTreeSet::new();
                 for (_, tick) in ticks.iter().filter(|(at, _)| *at == due) {
                     if tick.is_empty() {
@@ -1183,8 +1196,8 @@ impl App {
                 }
                 Some((due, ifaces))
             });
-        // The links a partial browse asks (#510): named only when they
-        // are fewer than every usable link.
+        // The interfaces a partial continuous query asks (#510): named only when they
+        // are fewer than every usable interface.
         let (continuous_due, mut continuous_ifaces) = match browse {
             Some((due, ifaces)) if ifaces.len() < usable.len() => {
                 (Some(due), ifaces.into_iter().collect())
@@ -1193,12 +1206,12 @@ impl App {
             None => (None, Vec::new()),
         };
         let (timer, next_due) = match (maintenance_due, continuous_due) {
-            // A browse due before the pending refresh (a link stream,
+            // A continuous query due before the pending maintenance query (an interface startup,
             // say) is the next send: it owns DUE (#509).
             (Some(due), Some(browse)) if browse < due => (TimerKind::Continuous, Some(browse)),
             (Some(due), _) => (TimerKind::Maintenance, Some(due)),
             (None, Some(due)) => match self.next_maintenance_due(&key) {
-                // Projected refresh beats the browse stream: the
+                // Projected cache maintenance beats the continuous query: the
                 // earlier maintenance owns DUE.
                 Some(proj) if proj < due => (TimerKind::Maintenance, Some(proj)),
                 _ => (TimerKind::Continuous, Some(due)),
@@ -1223,7 +1236,7 @@ impl App {
         });
         // Requery entries are only inserted alongside a send or a
         // suppression decision (never speculatively), so a pending
-        // refresh always has a last own action; the Transmitted arm
+        // cache maintenance always has a last own action; the Transmitted arm
         // below is the defensive fallback, not a reachable default.
         let status = match (maintenance_due.is_some(), last_own) {
             (true, Some(QueryOrigin::Suppressed)) => InterestStatus::Suppressed,
@@ -1267,7 +1280,7 @@ impl App {
             .filter(|head| !browse::escapes_next(head))
     }
 
-    /// Desired continuous-browse queries: enumeration plus every live PTR /
+    /// Desired continuous query queries: enumeration plus every live PTR /
     /// SRV / TXT / A / AAAA interest, as key -> wire-case name. Derived
     /// from live state each tick so dead services stop costing queries
     /// (RFC 6762 §5.2: no maintenance without active interest).
@@ -1320,12 +1333,12 @@ impl App {
             .retain(|k, _| continuous.contains_key(k));
         let usable = self.query_ifaces();
         // Where each question may be asked (#511): SRV/TXT/A/AAAA where
-        // their interest was seen, the rest on every usable link.
+        // their interest was seen, the rest on every usable interface.
         let candidates: HashMap<(String, u16), BTreeSet<String>> = desired
             .keys()
             .map(|k| (k.clone(), self.candidate_ifaces(k, &usable)))
             .collect();
-        // Streams first seen in this pass share one first-query delay, so
+        // Queries first seen in this pass share one first-query delay, so
         // questions learned together (a host's addresses with its SRV/TXT)
         // stay due on one tick and keep sharing packets as they double.
         let mut first_delay: Option<Duration> = None;
@@ -1340,19 +1353,20 @@ impl App {
                     // A unique answer cached before the interest appeared
                     // (e.g. A/AAAA shipped as additionals with the SRV)
                     // means no other answers are forthcoming: start
-                    // dampened, as the flush-bit path would, and let the
-                    // 80%-TTL refresh maintain it. The interest is still
+                    // at the steady state, as the flush-bit path would, and let the
+                    // 80%-TTL cache maintenance maintain it. The interest is still
                     // demand: file its self row now so the Questions pane
-                    // shows it pending (LAST "—", DUE the refresh) instead
-                    // of hiding it until the first refresh fires.
+                    // shows it pending (LAST "—", DUE cache maintenance) instead
+                    // of hiding it until the first cache maintenance fires.
                     let (unknown_iface, mut answered) = self.fresh_unique_ifaces(&key);
-                    // An answer on an unknown link covers every link usable
-                    // now, so a link appearing later is still noticed.
+                    // An answer on an unknown interface marks every interface usable
+                    // now answered, so an interface appearing later is still noticed.
                     if unknown_iface {
                         answered.extend(usable.iter().cloned());
                     }
                     let all_answered = unknown_iface
-                        || (!answered.is_empty() && (cands.is_empty() || cands.is_subset(&answered)));
+                        || (!answered.is_empty()
+                            && (cands.is_empty() || cands.is_subset(&answered)));
                     if !answered.is_empty() {
                         self.scheduler.answered_ifaces.insert(key.clone(), answered);
                     }
@@ -1392,24 +1406,27 @@ impl App {
                     .continuous
                     .get(&key)
                     .is_some_and(|e| e.interval == Duration::from_secs(1));
-            // Only the links no fresh unique answer covers yet and not on
-            // their own link stream (#441); none excluded, every link.
+            // Only the interfaces no fresh unique answer covers yet and not on
+            // their own interface startup (#441); none excluded, every interface.
             let Some(mut ifaces) = self.scheduler.continuous_ifaces(&key, &usable, cands) else {
-                // Nothing left to ask on this stream's links this round.
+                // Nothing left to ask on this query's interfaces this round.
                 self.scheduler.advance_continuous(&key, now);
                 continue;
             };
             // RFC 6762 §7.3: another querier just asked the same QM
             // question with no KA we wouldn't send — treat ours as sent.
             // QU elicits unicast and is never suppressed. Overheard on one
-            // of several links we'd ask, it stands in for ours there only.
+            // of several interfaces we'd ask, it stands in for ours there only.
             let scope = if qu {
                 Some(ifaces.clone())
             } else {
                 self.duplicate_scope(&key, &ka, &ifaces)
             };
             let Some(scope) = scope else {
-                log::debug!("mex: suppressed continuous query for {} (duplicate question)", key.0);
+                log::debug!(
+                    "mex: suppressed continuous query for {} (duplicate question)",
+                    key.0
+                );
                 let now = Instant::now();
                 self.diagnostics.suppressed_continuous += 1;
                 self.diagnostics.suppressed_times.push_back(now);
@@ -1445,7 +1462,7 @@ impl App {
             // RFC 6762 §5.2: at least 1s between the first two, then at
             // least doubling, capped at one query per hour. Send using the
             // current interval, then double for the following gap, so the
-            // stream is 1s, 2s, 4s, ... (doubling before use would skip
+            // query is 1s, 2s, 4s, ... (doubling before use would skip
             // the 1s gap and start at 2s).
             self.scheduler.advance_continuous(&key, now);
         }
@@ -1454,7 +1471,7 @@ impl App {
 
     pub(super) fn send_queries(&mut self) {
         // Passive mode transmits nothing: no QU batch, no continuous
-        // stream, no TTL refreshes. Filing received data and the link
+        // query, no cache maintenance. Filing received data and the interface
         // refresh below still run.
         if !self.passive {
             // Learn service types before scheduling so new PTR owners are
@@ -1477,18 +1494,18 @@ impl App {
             // While no family can transmit, queries would be queued and
             // dropped by the listener: hold both schedules instead, so
             // nothing is counted as sent, discovery doesn't back off, and
-            // refresh attempts aren't used up (records still expire at
+            // maintenance attempts aren't used up (records still expire at
             // 100% TTL). When a family resumes, restart discovery with the
             // RFC 6762 §5.2 startup schedule, as for an interface coming
-            // up: clearing the streams re-creates them through the normal
-            // first-query path (20–120 ms jitter, dampening, startup QU).
+            // up: clearing the queries re-creates them through the normal
+            // first-query path (20–120 ms jitter, steady state, startup QU).
             let can_transmit = self.query_tx.transmit().any();
             if !can_transmit {
                 if !self.scheduler.transmit_held {
                     log::info!("mex: no family can transmit; queries on hold");
                 }
                 self.scheduler.transmit_held = true;
-                // Keep the refresh bookkeeping honest without sending:
+                // Keep the maintenance bookkeeping honest without sending:
                 // expired or replaced rows drop out, live rows keep their
                 // attempts and next due time.
                 self.update_maintenance(false);
@@ -1498,7 +1515,7 @@ impl App {
                     self.scheduler.continuous.clear();
                     self.scheduler.answered_ifaces.clear();
                     self.scheduler.transmit_held = false;
-                    // Links just came back: take a fresh interface
+                    // Interfaces just came back: take a fresh interface
                     // snapshot first, so resumed queries record the
                     // interfaces they really went out on.
                     self.refresh_iface_snapshot();
@@ -1516,7 +1533,7 @@ impl App {
         }
     }
 
-    /// Record an duplicate_questions QM question for duplicate question suppression
+    /// Record a duplicate QM question for duplicate question suppression
     /// (RFC 6762 §7.3). Own loopback and QU questions are never stored.
     /// The remote Known-Answer set is stored dot-trimmed and lowercased;
     /// the subset check runs at send time against the KA we would send.
@@ -1543,12 +1560,12 @@ impl App {
     }
 
     /// Where our query for `key` still goes after RFC 6762 §7.3 (#441):
-    /// `links` are the links we'd ask (empty for every usable link). An
-    /// duplicate_questions copy stands in for ours only on the link it came in on.
-    /// On a link we don't ask it stands in for nothing: `links` unchanged,
-    /// and the duplicate_questions entry is kept. On one of several links we ask,
-    /// the others remain. On the only link we ask, or on an unknown link,
-    /// it stands in everywhere: `None`, as before per-link suppression.
+    /// `ifaces` are the interfaces we'd ask (empty for every usable interface). An
+    /// duplicate copy stands in for ours only on the interface it came in on.
+    /// On an interface we don't ask it stands in for nothing: `ifaces` unchanged,
+    /// and the duplicate-question entry is kept. On one of several interfaces we ask,
+    /// the others remain. On the only interface we ask, or on an unknown interface,
+    /// it stands in everywhere: `None`, as before per-interface suppression.
     pub(super) fn duplicate_scope(
         &mut self,
         key: &(String, u16),
@@ -1579,12 +1596,12 @@ impl App {
         }
     }
 
-    /// Follow the usable links since the last poll (#441). A link that
-    /// went away is dropped from every stream's answered_ifaces links, so it counts
-    /// as new when it comes back. A new link (just up, newly selected, or
-    /// back) starts a link stream for every question: the startup
-    /// schedule on that link alone, so the other links keep theirs. The
-    /// first poll only learns the links.
+    /// Follow the usable interfaces since the last poll (#441). A interface that
+    /// went away is dropped from every query's answered interfaces, so it counts
+    /// as new when it comes back. A new interface (just up, newly selected, or
+    /// back) starts an interface startup for every question: the startup
+    /// schedule on that interface alone, so the other interfaces keep theirs. The
+    /// first poll only learns the interfaces.
     fn follow_interface_changes(
         &mut self,
         usable: &BTreeSet<String>,
@@ -1596,9 +1613,10 @@ impl App {
             answered.retain(|iface| usable.contains(iface));
         }
         let previous = std::mem::replace(&mut self.scheduler.last_usable, usable.clone());
-        // Link streams end with their question, link or coverage, or once
-        // the link is no candidate of the question (#511).
-        let (continuous, answered_ifaces) = (&self.scheduler.continuous, &self.scheduler.answered_ifaces);
+        // Interface startups end with their question, interface or answer, or once
+        // the interface is no candidate of the question (#511).
+        let (continuous, answered_ifaces) =
+            (&self.scheduler.continuous, &self.scheduler.answered_ifaces);
         self.scheduler.interface_startups.retain(|(key, iface), _| {
             continuous.contains_key(key)
                 && usable.contains(iface)
@@ -1618,7 +1636,7 @@ impl App {
             new_ifaces.join(", ")
         );
         let delay = *first_delay.get_or_insert_with(|| rand_range(20, 120));
-        // Only where the question may be asked (#511): every stream's
+        // Only where the question may be asked (#511): every query's
         // question is a desired one, so it has candidates.
         let starts: Vec<((String, u16), String)> = candidates
             .iter()
@@ -1631,16 +1649,17 @@ impl App {
             })
             .collect();
         for (key, iface) in starts {
-            self.scheduler.start_interface_startup(key, iface, now + delay);
+            self.scheduler
+                .start_interface_startup(key, iface, now + delay);
         }
     }
 
-    /// Follow each stream's candidate links since the last poll (#511):
-    /// a usable link the question's interest has just been seen on gets
-    /// a link stream, the startup schedule there alone, as a link that
+    /// Follow each query's candidate interfaces since the last poll (#511):
+    /// a usable interface the question's interest has just been seen on gets
+    /// an interface startup, the startup schedule there alone, as an interface that
     /// became usable does (#441). A question seen for the first time
-    /// only learns its candidates, recorded before its stream exists so
-    /// the next poll still sees a link it joins in between.
+    /// only learns its candidates, recorded before its query exists so
+    /// the next poll still sees an interface it joins in between.
     fn follow_candidate_changes(
         &mut self,
         usable: &BTreeSet<String>,
@@ -1678,14 +1697,14 @@ impl App {
         }
     }
 
-    /// The links `key`'s stream may ask (#511), among `usable`. An
-    /// instance's SRV/TXT: the links its PTR rows and its own SRV/TXT
-    /// rows arrived on. A host's A/AAAA: the links the SRV rows naming
+    /// The interfaces `key`'s query may ask (#511), among `usable`. An
+    /// instance's SRV/TXT: the interfaces its PTR rows and its own SRV/TXT
+    /// rows arrived on. A host's A/AAAA: the interfaces the SRV rows naming
     /// it and its own address rows arrived on. Only live rows place it:
     /// a goodbye or an expired row doesn't, and a question no live row
-    /// places is asked nowhere. Every usable link for any other
-    /// question, and when a placing row's link is unknown (as an unknown
-    /// link covers every link, #441).
+    /// places is asked nowhere. Every usable interface for any other
+    /// question, and when a placing row's interface is unknown (as an unknown
+    /// interface marks every interface answered, #441).
     pub(super) fn candidate_ifaces(
         &self,
         key: &(String, u16),
@@ -1751,10 +1770,10 @@ impl App {
         rows
     }
 
-    /// Ask the questions whose link streams are due (#441): each on its
-    /// own link alone, §7.3-suppressed only by a query duplicate_questions there,
+    /// Ask the questions whose interface startups are due (#441): each on its
+    /// own interface alone, §7.3-suppressed only by a duplicate question there,
     /// then doubling; once its interval has caught up with the question's
-    /// stream, the link joins that stream.
+    /// query, the interface joins that query.
     fn poll_interface_startups(&mut self, now: Instant) {
         type Due = ((String, u16), String, String, Duration, Duration);
         let due: Vec<Due> = self
@@ -1804,7 +1823,7 @@ impl App {
             }
             self.route_own_question(&qname, key.1, false);
             // Send using the current interval, then double (RFC 6762 §5.2);
-            // caught up with the question's stream, the link joins it.
+            // caught up with the question's query, the interface joins it.
             let next = (step * 2).min(MAX_CONTINUOUS_INTERVAL);
             if next >= joins_at {
                 self.scheduler.interface_startups.remove(&(key, iface));
@@ -1820,7 +1839,7 @@ impl App {
         }
     }
 
-    /// The usable links queries go out on: interface names of both
+    /// The usable interfaces queries go out on: interface names of both
     /// families, within the `-i` selection.
     pub(super) fn query_ifaces(&self) -> BTreeSet<String> {
         self.iface_stats
@@ -1836,8 +1855,8 @@ impl App {
             .collect()
     }
 
-    /// The link (interface name) `rec` arrived on, as `query_ifaces` names
-    /// it: its resolved name, else the IPv6 link with its index. `None`
+    /// The interface (interface name) `rec` arrived on, as `query_ifaces` names
+    /// it: its resolved name, else the IPv6 interface with its index. `None`
     /// when neither is known.
     pub(super) fn answer_iface(&self, rec: &browse::RawRecord) -> Option<String> {
         if !rec.iface.is_empty() {
@@ -1850,9 +1869,9 @@ impl App {
             .map(|(name, _)| name.clone())
     }
 
-    /// The links fresh unique answers for `key` arrived on (#441), and
-    /// whether one came on an unknown link (which then covers them all,
-    /// as before per-link dampening).
+    /// The interfaces fresh unique answers for `key` arrived on (#441), and
+    /// whether one came on an unknown interface (which then marks them all answered,
+    /// as before answers were per interface).
     pub(super) fn fresh_unique_ifaces(&self, key: &(String, u16)) -> (bool, BTreeSet<String>) {
         let mut unknown = false;
         let mut answered = BTreeSet::new();
@@ -1868,8 +1887,8 @@ impl App {
     }
 
     /// Whether a live unique answer (`is_unique_answer`) for `key` is
-    /// cached and still before its 80%-TTL refresh window. Scheduling reads
-    /// the links of those answers (`fresh_unique_answers`); this is the
+    /// cached and still before its 80%-TTL cache maintenance window. Scheduling reads
+    /// the interfaces of those answers (`fresh_unique_answers`); this is the
     /// tests' yes/no view.
     #[cfg(test)]
     pub(super) fn has_fresh_unique_answer(&self, key: &(String, u16)) -> bool {
@@ -1877,7 +1896,7 @@ impl App {
     }
 
     /// The live unique answers for `key` still before their 80%-TTL
-    /// refresh window. The instance's SRV/TXT rows count as the views
+    /// maintenance window. The instance's SRV/TXT rows count as the views
     /// show them (#461), the service's PTR rows and the hosts' rows as
     /// the views show them (#460, #462): one denied everywhere never
     /// did, one parked with no service to claim it waits for its SRV.
@@ -1885,7 +1904,7 @@ impl App {
         &'s self,
         key: &'s (String, u16),
     ) -> impl Iterator<Item = &'s browse::RawRecord> + 's {
-        // Pending instances count too: they already drive SRV/TXT
+        // Unresolved instances count too: they already drive SRV/TXT
         // interest (`desired_continuous`) before their SRV arrives.
         let mut own: Vec<&'s browse::RawRecord> = self
             .services

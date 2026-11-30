@@ -1,7 +1,7 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-//! #509: the interest view shows a browse DUE only when the next browse
+//! #509: the interest view shows a continuous DUE only when the next continuous-query
 //! tick really sends.
 
 use super::per_iface::pin_ifaces;
@@ -15,8 +15,8 @@ fn srv_view(app: &App) -> InterestView {
 
 #[test]
 fn an_answered_srv_with_a_long_ttl_shows_its_maintenance() {
-    // TTL 7200: the 80% refresh (5760 s) falls after the hourly tick,
-    // which would send nothing on the one answered_ifaces link.
+    // TTL 7200: the 80% maintenance query (5760 s) falls after the hourly tick,
+    // which would send nothing on the one answered interface.
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["eth0"]);
     ingest(&mut app, &on_iface(ptr_record(7200), "eth0", 2));
@@ -33,8 +33,8 @@ fn an_answered_srv_with_a_long_ttl_shows_its_maintenance() {
     assert_eq!(view.status, InterestStatus::Answered);
 }
 
-/// A pending instance on `links`, its PTR seen on an unknown link (so
-/// every link asks its SRV, #511) and its SRV on `eth0`, the streams
+/// An unresolved instance on `ifaces`, its PTR seen on an unknown interface (so
+/// every interface asks its SRV, #511) and its SRV on `eth0`, the queries
 /// started, and its queries captured.
 fn srv_on_eth0(ifaces: &[&str], ttl: u32) -> (App, mpsc::Receiver<browse::QueryBatch>) {
     let mut app = App::new().unwrap();
@@ -83,7 +83,7 @@ fn a_passive_browser_shows_no_continuous_due() {
     let mut app = App::new_with(true, None).unwrap();
     pin_ifaces(&mut app, &["eth0"]);
     ingest(&mut app, &ptr_record(120));
-    // The streams exist (as after a switch to passive), yet nothing is sent.
+    // The queries exist (as after a switch to passive), yet nothing is sent.
     app.poll_continuous();
     let ptr = app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR));
     assert!(!app.scheduler.continuous().is_empty());
@@ -91,7 +91,7 @@ fn a_passive_browser_shows_no_continuous_due() {
     assert_ne!(srv_view(&app).timer, TimerKind::Continuous);
 }
 
-/// Make every stream, dampened or not, due now.
+/// Make every continuous query, at the steady state or not, due now.
 fn every_stream_due(app: &mut App) {
     let now = Instant::now() - Duration::from_millis(1);
     for entry in app.scheduler.continuous_mut().values_mut() {
@@ -107,7 +107,7 @@ fn sent(rx: &mpsc::Receiver<browse::QueryBatch>, rtype: u16) -> bool {
 
 #[test]
 fn the_view_shows_a_continuous_query_exactly_when_the_due_query_sends() {
-    // One link answered_ifaces of two: browse shown, and sent. Both answered_ifaces:
+    // One interface answered of two: the continuous query shown, and sent. Both answered:
     // neither.
     for (ifaces, sends) in [(&["eth0", "wlan0"][..], true), (&["eth0"][..], false)] {
         let (mut app, rx) = srv_on_eth0(ifaces, 7200);
@@ -122,8 +122,8 @@ fn the_view_shows_a_continuous_query_exactly_when_the_due_query_sends() {
 
 #[test]
 fn an_interface_startup_about_to_send_owns_the_due() {
-    // eth0 answered and dampened the SRV; wlan0 comes up and starts its
-    // own startup stream, due within the 20–120 ms first delay.
+    // eth0 answered the SRV, now at the steady state; wlan0 comes up and starts its
+    // own startup query, due within the 20–120 ms first delay.
     let (mut app, _rx) = srv_on_eth0(&["eth0"], 7200);
     pin_ifaces(&mut app, &["eth0", "wlan0"]);
     app.send_queries();
@@ -143,7 +143,7 @@ fn no_continuous_due_while_transmission_is_on_hold() {
     assert_ne!(srv_view(&app).timer, TimerKind::Continuous);
 }
 
-// --- #510: a partial browse names its links ---
+// --- #510: a partial continuous query names its interfaces ---
 
 fn ptr_view(app: &App) -> InterestView {
     app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR))
@@ -162,7 +162,11 @@ fn a_continuous_query_on_every_iface_names_none() {
     let (app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
     let view = ptr_view(&app);
     assert_eq!(view.timer, TimerKind::Continuous);
-    assert!(view.continuous_ifaces.is_empty(), "{:?}", view.continuous_ifaces);
+    assert!(
+        view.continuous_ifaces.is_empty(),
+        "{:?}",
+        view.continuous_ifaces
+    );
 }
 
 #[test]

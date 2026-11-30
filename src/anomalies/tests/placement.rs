@@ -294,7 +294,7 @@ fn an_enumeration_question_is_flagged_there() {
     assert_eq!(found[0].service, ENUMERATION_SERVICE);
 }
 
-/// A sighting row names its link: it counts that link's queries only.
+/// A sighting row names its interface: it counts that interface's queries only.
 #[test]
 fn an_iface_labelled_row_counts_its_own_iface() {
     let q = question(NAME, rtype::SRV, "SRV", querier());

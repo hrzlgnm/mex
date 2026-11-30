@@ -33,7 +33,7 @@ fn insert_replaces_by_identity_newest_wins() {
         "Test._http._tcp.local.",
         4500,
     ));
-    // Same owner (ASCII case varied), rdata, source and link: one row,
+    // Same owner (ASCII case varied), rdata, source and interface: one row,
     // refreshed in place.
     cache.insert(&ptr_for("_HTTP._tcp.local.", "Test._http._tcp.local.", 120));
     let rows = cache.ptrs_of_type("_http._tcp.local.");

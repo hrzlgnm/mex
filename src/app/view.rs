@@ -32,7 +32,7 @@ impl ReverseOwners {
 }
 
 /// Row order for the Answers pane: by type string, then source, then
-/// owner name, rdata and link index — a total order over distinct rows,
+/// owner name, rdata and interface index — a total order over distinct rows,
 /// matching `ordered_answers` before the cache refactor.
 fn cmp_record_rows(a: &browse::RawRecord, b: &browse::RawRecord) -> Ordering {
     (&a.rtype_str, a.source, &a.name, &a.rdata, a.ifindex).cmp(&(
@@ -229,8 +229,8 @@ impl App {
         let key = service_key(&svc.instance, &svc.service_type);
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        // One row per link too (#264): the same record from one source
-        // on two links is two observations — each store already keeps
+        // One row per interface too (#264): the same record from one source
+        // on two interfaces is two observations — each store already keeps
         // them apart, so this only guards the merge across stores.
         let mut file = |rec: &'a browse::RawRecord, out: &mut Vec<&'a browse::RawRecord>| {
             if seen.insert(record_view_key(rec)) {
@@ -276,12 +276,12 @@ impl App {
         rows
     }
 
-    /// A pending instance's rows, all held by the cache (#462): the
+    /// An unresolved instance's rows, all held by the cache (#462): the
     /// PTR and subtype PTR rows that name it, plus its instance's own
     /// rows (TXT, instance NSEC — an SRV would have promoted it). A
-    /// pending instance is a cache entry without an SRV yet, so
+    /// unresolved instance is a cache entry without an SRV yet, so
     /// promotion moves no records; the dump, the analyzer and the
-    /// refresh scan read this view.
+    /// maintenance scan read this view.
     pub(super) fn unresolved_answers(&self, p: &UnresolvedInstance) -> Vec<&browse::RawRecord> {
         let mut rows = self
             .records

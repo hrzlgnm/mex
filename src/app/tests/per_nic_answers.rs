@@ -1,7 +1,7 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-// --- #271: one host answering per NIC on one link ---
+// --- #271: one host answering per NIC on one interface ---
 
 use super::*;
 

@@ -89,7 +89,7 @@ fn enumeration_questions_age_out_too() {
 #[test]
 fn promotion_keeps_parked_rows_and_carries_cap_drops() {
     let mut app = App::new().unwrap();
-    // PTR without SRV: a pending instance. Only our own sends file
+    // PTR without SRV: an unresolved instance. Only our own sends file
     // question rows there.
     ingest(&mut app, &ptr_record(4500));
     app.route_own_question("Test._http._tcp.local.", rtype::TXT, false);
@@ -164,7 +164,11 @@ fn age_questions(app: &mut App, source: SocketAddr, secs: u64) {
         .services
         .iter_mut()
         .map(|s| &mut s.questions)
-        .chain(app.unresolved_instances.iter_mut().map(|p| &mut p.questions))
+        .chain(
+            app.unresolved_instances
+                .iter_mut()
+                .map(|p| &mut p.questions),
+        )
         .chain(app.enum_entries.iter_mut().map(|e| &mut e.questions))
     {
         for q in rows.iter_mut().filter(|q| q.2 == source) {

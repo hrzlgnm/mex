@@ -6,9 +6,9 @@ use super::*;
 /// A transmit-state change worth one log line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PauseLog {
-    /// The family's link list became empty: its queries stop.
+    /// The family's interface list became empty: its queries stop.
     Paused,
-    /// The family has a usable link again: its queries resume.
+    /// The family has a usable interface again: its queries resume.
     Resumed,
 }
 
@@ -219,7 +219,7 @@ pub(super) fn drain_queries<T>(
     (sent, QueueState::More)
 }
 
-/// The kernel index of the link named `name`, as received packets carry
+/// The kernel index of the interface named `name`, as received packets carry
 /// it (`ifnames` is the same map that names them), or 0 when unknown.
 pub(super) fn iface_index(ifnames: &HashMap<u32, String>, name: &str) -> u32 {
     ifnames
@@ -240,7 +240,7 @@ pub(super) struct SharedWithApp {
 }
 
 /// The single listener: one thread, one poll loop over both family
-/// sockets and the query waker. Per-link state (interface lists, name
+/// sockets and the query waker. Per-interface state (interface lists, name
 /// and subnet maps) is shared by both families and refreshed once per
 /// `IFACE_REFRESH`, which also bounds the poll timeout: an idle network
 /// wakes the thread once per refresh.
@@ -361,8 +361,8 @@ impl Listener {
         }
     }
 
-    /// Recompute both families' interface lists and the shared link
-    /// maps, and (re)join the mDNS group on every listed link. Joins run
+    /// Recompute both families' interface lists and the shared interface
+    /// maps, and (re)join the mDNS group on every listed interface. Joins run
     /// unconditionally every pass: they are idempotent, and a rejoin is
     /// required after an interface went away and came back (same name,
     /// new incarnation).
@@ -392,7 +392,7 @@ impl Listener {
                 }
             }
         }
-        // Links gone from the lists forget their send-failure state.
+        // Interfaces gone from the lists forget their send-failure state.
         self.send_failures.retain_ifaces(
             Family::V4,
             self.ifaces_v4.iter().map(|(name, _)| name.as_str()),
@@ -401,7 +401,7 @@ impl Listener {
             Family::V6,
             self.ifaces_v6.iter().map(|(name, _)| name.as_str()),
         );
-        // A family with an open socket but no usable link sends nothing;
+        // A family with an open socket but no usable interface sends nothing;
         // publish both families in one step and log each pause and
         // resume once.
         let v4 = self.v4.as_ref().map(|_| !self.ifaces_v4.is_empty());

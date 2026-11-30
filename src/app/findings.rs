@@ -36,7 +36,7 @@ impl App {
                     rtype,
                     rtype_str,
                     source: *source,
-                    // Questions rows carry no ingress link.
+                    // Questions rows carry no ingress interface.
                     source_label: source.to_string(),
                     iface: None,
                 });
@@ -69,7 +69,7 @@ impl App {
                     .denied_types(&service_key(&s.instance, &s.service_type)),
             })
             .collect();
-        // Pending instances hold rows that arrived before their SRV
+        // Unresolved instances hold rows that arrived before their SRV
         // (PTR, subtype PTR, TXT, instance NSEC): they deserve the same
         // checks, read from the cache (#462). Dedup in the analyzer keeps
         // rows already represented on a confirmed service to one finding;

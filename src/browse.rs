@@ -62,7 +62,7 @@ const MDNS_PORT: u16 = 5353;
 /// trailing root dot.
 pub(crate) const ENUM_SERVICE: &str = "_services._dns-sd._udp.local";
 /// How often the listener re-enumerates interfaces: picks up
-/// bridges and other links that appear at runtime, drops dead ones from
+/// bridges and other interfaces that appear at runtime, drops dead ones from
 /// the transmit set, and re-joins flapped ones (replug or down/up with
 /// the same name would otherwise stay deaf: the kernel join does not
 /// survive the interface going away).
@@ -324,15 +324,15 @@ pub struct QueryRequest {
     /// startup batch (RFC 6762 §5.4); retransmissions and later questions
     /// are QM.
     pub qu: bool,
-    /// The links (interface names) the question goes out on, empty for
-    /// every usable link (#441): a question already answered with a unique
-    /// record on one link is asked only where it still isn't.
+    /// The interfaces (interface names) the question goes out on, empty for
+    /// every usable interface (#441): a question already answered with a unique
+    /// record on one interface is asked only where it still isn't.
     pub ifaces: Vec<String>,
 }
 
 /// One query copy mex sent (#431), reported by the listener when the
 /// copy left without error: the multicast-rate check needs to know when,
-/// and on which link, mex itself asked, since our looped-back copies are
+/// and on which interface, mex itself asked, since our looped-back copies are
 /// dropped on receive. Stamped on the listener thread, the clock of
 /// `Event::received_at`. Never a received packet: it travels on its own
 /// channel and reaches no view, counter or other check.
@@ -340,7 +340,7 @@ pub struct QueryRequest {
 pub struct OwnSend {
     /// The questions the copy asked: the name as sent, and the type.
     pub questions: Vec<(String, u16)>,
-    /// The egress link the copy was pinned to: interface name and kernel
+    /// The egress interface the copy was pinned to: interface name and kernel
     /// index, as received records carry them.
     pub iface: String,
     pub ifindex: u32,
@@ -348,7 +348,7 @@ pub struct OwnSend {
     pub v6: bool,
     pub sent_at: Instant,
     /// The known answers the copy listed (#443): owner name, PTR target
-    /// and TTL, as scoped to its link. A packet over 9000 bytes sheds some
+    /// and TTL, as scoped to its interface. A packet over 9000 bytes sheds some
     /// on the wire, which this list doesn't follow; that's rare enough
     /// not to matter for the `known-answer-ignored` finding.
     pub known_answers: Vec<(String, String, u32)>,
@@ -361,7 +361,7 @@ pub type QueryBatch = Vec<QueryRequest>;
 
 /// Query sender for the listener thread. Each request is queued once
 /// and the poll loop is woken, so it leaves immediately on every usable
-/// link of both families (solicited queries reach v6-only responders
+/// interface of both families (solicited queries reach v6-only responders
 /// too).
 pub struct QueryTx {
     /// `None` only while dropping: closing it stops the listener.
@@ -371,11 +371,11 @@ pub struct QueryTx {
 }
 
 /// Whether each family can transmit right now: its socket is open and
-/// it has at least one usable link. The single source of truth: the
+/// it has at least one usable interface. The single source of truth: the
 /// listener writes it through `update` on every interface refresh
 /// (the first one runs in `spawn`, before the app's first tick), and
 /// the app only reads it. Starts from socket availability, so starting
-/// with no usable link reports one pause. Both families live in one
+/// with no usable interface reports one pause. Both families live in one
 /// atomic, written and read in one step, so a v4-to-v6 handoff in one
 /// refresh never shows "no family" in between.
 #[derive(Debug)]
@@ -427,7 +427,7 @@ impl TransmitState {
         self.bits.store(transmit_bits(v4, v6), Ordering::Relaxed);
     }
 
-    /// Record, after a refresh, whether each family has usable links
+    /// Record, after a refresh, whether each family has usable interfaces
     /// (`None`: its socket never opened, keep it as is), stored in one
     /// step. Returns the transition to log once per family, in
     /// (v4, v6) order; pausing and resuming are never logged per
@@ -613,7 +613,7 @@ pub fn spawn(selection: Option<HashSet<String>>) -> Result<Spawned> {
     };
     let mut listener = Listener::new(poll, v4, v6, tx, query_rx, shared, selection);
     // First interface refresh before returning: the transmit flags then
-    // reflect usable links by the app's first tick, so no startup query
+    // reflect usable interfaces by the app's first tick, so no startup query
     // is counted as sent while nothing can transmit.
     listener.refresh();
     listener.next_maintenance = Instant::now() + IFACE_REFRESH;

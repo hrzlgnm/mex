@@ -230,7 +230,7 @@ fn on_iface(q: &RawRecord, iface: &str, ifindex: u32) -> RawRecord {
     q
 }
 
-/// A sighting row for `q`, labelled with its link.
+/// A sighting row for `q`, labelled with its interface.
 fn sighting(q: &RawRecord) -> QuestionView<'_> {
     QuestionView {
         source_label: q.source_label(),
@@ -239,8 +239,8 @@ fn sighting(q: &RawRecord) -> QuestionView<'_> {
     }
 }
 
-/// A sighting row names its link: it counts that link's queries only,
-/// while a Questions row (no link) counts every link's.
+/// A sighting row names its interface: it counts that interface's queries only,
+/// while a Questions row (no interface) counts every interface's.
 #[test]
 fn an_iface_labelled_row_counts_its_own_iface() {
     let q = question(NAME, rtype::SRV, "SRV", querier());

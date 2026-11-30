@@ -1,7 +1,7 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-// --- #264: one source heard on two links keeps a copy per link ---
+// --- #264: one source heard on two interfaces keeps a copy per interface ---
 
 use super::*;
 
@@ -26,7 +26,7 @@ fn one_source_on_two_ifaces_keeps_a_row_per_iface() {
 #[test]
 fn reannouncement_refreshes_only_its_iface() {
     let mut app = two_iface_service();
-    // Age both links' copies by re-announcing them backdated: the
+    // Age both interfaces' copies by re-announcing them backdated: the
     // newest observation of an identity wins, receipt time included.
     for ifindex in [2, 3] {
         let iface = if ifindex == 2 { "eth0" } else { "wlan0" };
@@ -65,7 +65,7 @@ fn goodbye_on_one_iface_withdraws_only_that_row() {
 #[test]
 fn unclaimed_address_keeps_its_ifaces_until_claimed() {
     let mut app = App::new().unwrap();
-    // Addresses first, on two links, before any service points there.
+    // Addresses first, on two interfaces, before any service points there.
     ingest(
         &mut app,
         &a_on("test.local.", "192.168.1.10", "eth0", 2, 120),
@@ -110,7 +110,7 @@ fn withheld_address_survives_a_goodbye_on_the_other_iface() {
 #[test]
 fn conflict_on_a_second_iface_is_not_hidden_by_an_overwrite() {
     let mut app = fritz_mesh();
-    // The box announces the same address on both links, wlan0 first;
+    // The box announces the same address on both interfaces, wlan0 first;
     // the repeater disagrees on wlan0 only.
     let mut wlan = aaaa("fritz.box.", BOX_ULA, BOX_V4);
     wlan.iface = "wlan0".into();

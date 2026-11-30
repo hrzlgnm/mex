@@ -209,7 +209,7 @@ impl App {
 
         if is_enum_name(st) {
             // Track enumeration answers for known-answer suppression and
-            // for the continuous browse set; polling itself runs through
+            // for the continuous query set; polling itself runs through
             // the §5.2 backoff in poll_continuous. Keys are lowercased so
             // `_HTTP` and `_http` announcements coalesce (RFC 6763 §7).
             // The answer itself files in the cache's PTR store under the
@@ -505,7 +505,7 @@ impl App {
         // PTR and subtype PTR rows per type (#462), so a service promoted
         // after they arrived reads them like every sibling.
 
-        // Merge the matching pending instance's non-record state:
+        // Merge the matching unresolved instance's non-record state:
         // subtypes and parked questions move, and the pending's rows —
         // the cache's already — only run their filing effects on the
         // service, live PTRs reactivating a returned one (and goodbye
@@ -592,47 +592,48 @@ impl App {
             return;
         }
         self.ensure_unresolved(&instance, &service_type);
-        // The pending instance already drives the TXT stream: a TXT
+        // The unresolved instance already drives the TXT query: a TXT
         // arriving before its SRV answers it too (#438).
         self.mark_answered_if_unique(rec);
     }
 
     /// RFC 6762 §5.2: a unique answer (`is_unique_answer`: cache-flush
     /// bit, or a type unique by definition) means no other answers are
-    /// forthcoming, so to_steady_state its question's exponential discovery stream
-    /// and let the 80%-TTL refresh take over. Only a fresh answer does,
-    /// as at stream creation (`has_fresh_unique_answer`): a goodbye, or a
-    /// row that expired or reached its refresh window while it waited on a
-    /// pending instance, leaves the stream asking, since the refresh won't
+    /// forthcoming, so move its question's exponential continuous query
+    /// and let the 80%-TTL cache maintenance take over. Only a fresh answer does,
+    /// as at query creation (`has_fresh_unique_answer`): a goodbye, or a
+    /// row that expired or reached its maintenance window while it waited on a
+    /// unresolved instance, leaves the query asking, since cache maintenance won't
     /// maintain it.
     fn mark_answered_if_unique(&mut self, rec: &browse::RawRecord) {
         let elapsed = rec.received_at.elapsed().as_secs() as u32;
         let fresh = rec.ttl > 0 && elapsed < rec.ttl && !in_maintenance_window(elapsed, rec.ttl);
         if fresh && is_unique_answer(rec) {
             let ckey = Scheduler::continuous_key(rec.name.trim_end_matches('.'), rec.rtype);
-            // Per link (#441): the answer covers the link it came in on;
-            // the stream is dampened once every link it asks (its
-            // candidates, #511) is answered_ifaces, or at once when the answer's
-            // link is unknown.
+            // Per interface (#441): the answer marks the interface it came in on answered;
+            // the query reaches the steady state once every interface it asks (its
+            // candidates, #511) is answered, or at once when the answer's
+            // interface is unknown.
             let candidates = self.candidate_ifaces(&ckey, &self.query_ifaces());
             let Some(iface) = self.answer_iface(rec) else {
-                // An unknown link covers every link usable now (dampening
-                // at once, as before), so a link appearing later is still
+                // An unknown interface marks every interface usable now answered
+                // (steady state at once, as before), so an interface appearing later is still
                 // noticed and asked.
                 for iface in &candidates {
-                    self.scheduler.mark_answered(&ckey, iface.clone(), &candidates);
+                    self.scheduler
+                        .mark_answered(&ckey, iface.clone(), &candidates);
                 }
-                self.scheduler.to_steady_state(&ckey);
+                self.scheduler.enter_steady_state(&ckey);
                 return;
             };
             if self.scheduler.mark_answered(&ckey, iface, &candidates) {
-                self.scheduler.to_steady_state(&ckey);
+                self.scheduler.enter_steady_state(&ckey);
             }
         }
     }
 
     /// File an address with its host, once (#460): the cache holds the
-    /// observation per source and link, and every service on the host
+    /// observation per source and interface, and every service on the host
     /// shows it through the host rule — the selected hostname or any
     /// live SRV target, as the hit scan that decides which services the
     /// packet touched.
@@ -711,7 +712,7 @@ impl App {
                 self.note_filed_record(i, rec);
             }
             // An instance NSEC before the SRV: the row is the cache's
-            // per-instance already (#462); the pending instance only
+            // per-instance already (#462); the unresolved instance only
             // notes the packet.
             if rec.rtype == rtype::NSEC {
                 for p in &mut self.unresolved_instances {
@@ -797,7 +798,7 @@ impl App {
     /// the cache (PTRs and subtype PTRs per type since #462, the
     /// instance kinds per instance #461, host rows per host #460) and
     /// was inserted there before dispatch. Activity, reactivation on a
-    /// live PTR, the RFC 6762 §5.2 requery reset and §7.1 dampening
+    /// live PTR, the RFC 6762 §5.2 requery reset and §7.1 steady state
     /// are what remains of the old `push_record`; a goodbye (TTL 0)
     /// passes through with its packet noted and nothing reactivated.
     fn note_filed_record(&mut self, svc_idx: usize, rec: &browse::RawRecord) {
@@ -882,7 +883,7 @@ impl App {
             return;
         };
         // Another live copy of the withdrawn record (another source, or
-        // the same source on another link, #264) keeps the service up:
+        // the same source on another interface, #264) keeps the service up:
         // only this copy's row goes `bye`. The goodbye already replaced
         // its own observation in the cache, so every kind reads its
         // rows there (#461, #462).
@@ -921,7 +922,7 @@ impl App {
     }
 }
 
-/// Whether `r` is a live row of `key` still inside its 80%-TTL refresh
+/// Whether `r` is a live row of `key` still inside its 80%-TTL cache maintenance
 /// window — the sibling that keeps a fresh answer from resetting the
 /// question's requery schedule.
 fn row_in_maintenance_window(r: &browse::RawRecord, key: &(String, u16)) -> bool {

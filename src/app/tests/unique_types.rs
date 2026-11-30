@@ -21,7 +21,7 @@ fn stream_interval(app: &App, name: &str, rtype: u16) -> Duration {
         .interval
 }
 
-/// A pending instance (PTR seen) with its SRV/TXT streams started.
+/// An unresolved instance (PTR seen) with its SRV/TXT queries started.
 fn unresolved_app() -> App {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
@@ -53,7 +53,7 @@ fn srv_and_txt_without_the_flush_bit_settle_their_queries() {
 #[test]
 fn a_ptr_answer_keeps_its_continuous_query() {
     // PTR is shared (RFC 6762 §7.1): more instances may answer, so its
-    // stream keeps doubling and lists known answers instead.
+    // query keeps doubling and lists known answers instead.
     let app = unresolved_app();
     assert!(stream_interval(&app, "_http._tcp.local", rtype::PTR) < MAX_CONTINUOUS_INTERVAL);
 }
@@ -69,7 +69,7 @@ fn a_goodbye_never_settles() {
 
 #[test]
 fn a_txt_arriving_before_its_srv_settles_its_query() {
-    // The TXT waits on the pending instance for the SRV, but it already
+    // The TXT waits on the unresolved instance for the SRV, but it already
     // answers the TXT question that instance drives.
     let mut app = unresolved_app();
     let mut txt = txt_record("a=1");
@@ -93,7 +93,7 @@ fn srv_and_txt_cached_before_their_queries_start_settled() {
     let mut txt = txt_record("a=1");
     txt.flush_bit = false;
     ingest(&mut app, &txt);
-    app.send_queries(); // the streams are created now
+    app.send_queries(); // the queries are created now
     assert_eq!(
         stream_interval(&app, INSTANCE, rtype::SRV),
         MAX_CONTINUOUS_INTERVAL
@@ -111,7 +111,7 @@ fn a_settled_question_comes_back_only_through_maintenance() {
     let mut srv = srv_record(120);
     srv.flush_bit = false;
     ingest(&mut app, &srv);
-    // Every stream due: the dampened SRV is not among them.
+    // Every query due: the SRV at the steady state is not among them.
     let now = Instant::now() - Duration::from_millis(1);
     for entry in app.scheduler.continuous_mut().values_mut() {
         if entry.interval < MAX_CONTINUOUS_INTERVAL {
@@ -121,7 +121,7 @@ fn a_settled_question_comes_back_only_through_maintenance() {
     app.send_queries();
     let srv_key = (INSTANCE.to_string(), rtype::SRV);
     assert!(!asked(&rx).contains(&srv_key));
-    // Aged into its 80% window, the refresh asks it.
+    // Aged into its 80% window, cache maintenance asks it.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     app.send_queries();
     assert!(asked(&rx).contains(&srv_key));
@@ -130,8 +130,8 @@ fn a_settled_question_comes_back_only_through_maintenance() {
 #[test]
 fn a_txt_that_expired_while_unresolved_does_not_settle_on_promotion() {
     // A TTL-1 TXT that waited past its TTL for the SRV is no answer any
-    // more: dampening on promotion would leave the question unasked for
-    // an hour, since the refresh skips an expired row.
+    // more: steady state on promotion would leave the question unasked for
+    // an hour, since cache maintenance skips an expired row.
     let mut app = unresolved_app();
     let mut txt = txt_record("a=1");
     txt.flush_bit = false;
@@ -140,7 +140,7 @@ fn a_txt_that_expired_while_unresolved_does_not_settle_on_promotion() {
     ingest(&mut app, &txt);
     let mut srv = srv_record(120);
     srv.flush_bit = false;
-    ingest(&mut app, &srv); // promotes the pending instance
+    ingest(&mut app, &srv); // promotes the unresolved instance
     assert!(!app.services.is_empty(), "promoted");
     assert!(stream_interval(&app, INSTANCE, rtype::TXT) < MAX_CONTINUOUS_INTERVAL);
     assert_eq!(

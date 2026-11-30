@@ -147,7 +147,7 @@ fn iface_stats_lists_are_sorted_and_disjoint() {
     let mut sorted = v4.clone();
     sorted.sort();
     assert_eq!(v4, sorted);
-    // Usable links are never reported as skipped/inactive.
+    // Usable interfaces are never reported as skipped/inactive.
     for name in &v4 {
         assert!(!stats.skipped.contains(name));
         assert!(!stats.inactive.contains(name));
@@ -203,12 +203,12 @@ fn join_candidate_explicit_selection_overrides_skip_policy() {
     let lo = HashSet::from(["lo".to_string()]);
     // Explicitly selected loopback joins when usable ...
     assert!(join_candidate("lo", true, Some(&lo)));
-    // ... while unselected usable links do not.
+    // ... while unselected usable interfaces do not.
     assert!(!join_candidate("eth0", true, Some(&lo)));
     // Unfiltered behavior is unchanged.
     assert!(!join_candidate("lo", true, None));
     assert!(join_candidate("eth0", true, None));
-    // Down links never join: the periodic refresh picks them up when up.
+    // Down interfaces never join: the periodic refresh picks them up when up.
     let br0 = HashSet::from(["br0".to_string()]);
     assert!(!join_candidate("br0", false, Some(&br0)));
     assert!(!join_candidate("eth0", false, None));
@@ -274,7 +274,7 @@ fn p2p(mut iface: if_addrs::Interface) -> if_addrs::Interface {
     iface
 }
 
-/// A host with every kind of link the classification tells apart.
+/// A host with every kind of interface the classification tells apart.
 fn host_ifaces() -> Vec<if_addrs::Interface> {
     vec![
         // Two v4 and two link-local v6 addresses: joined once each.
@@ -283,7 +283,7 @@ fn host_ifaces() -> Vec<if_addrs::Interface> {
         iface("eth0", "fe80::1", 2, true),
         iface("eth0", "fe80::2", 2, true),
         iface("eth0", "2001:db8::1", 2, true),
-        // A link with only a global v6 address is not a v6 target.
+        // A interface with only a global v6 address is not a v6 target.
         iface("eth2", "2001:db8::2", 6, true),
         // Down, and point-to-point: no multicast to join.
         iface("eth1", "10.0.0.2", 3, false),
@@ -313,7 +313,7 @@ fn iface_stats_selection_overrides_policy_but_not_usability() {
     let stats = iface_stats_in(&host_ifaces(), Some(&sel));
     assert_eq!(stats.v4, [("lo".to_string(), Ipv4Addr::LOCALHOST)]);
     assert!(stats.v6.is_empty());
-    // Unselected usable links are skipped; the selected but down link
+    // Unselected usable interfaces are skipped; the selected but down interface
     // waits in inactive for the rejoin refresh.
     assert_eq!(stats.skipped, ["docker0", "eth0", "eth2"]);
     assert_eq!(stats.inactive, ["eth1", "wg0"]);
@@ -337,12 +337,12 @@ fn join_lists_take_one_address_per_usable_iface() {
 #[test]
 fn available_interfaces_name_every_iface_in_any_state() {
     // The selection universe: down, point-to-point and policy-skipped
-    // links validate too, each name once.
+    // interfaces validate too, each name once.
     let names: HashSet<String> = ["eth0", "eth1", "eth2", "wg0", "lo", "docker0"]
         .map(String::from)
         .into();
     assert_eq!(available_interfaces_in(&host_ifaces()), names);
-    // The host listing: a single enumeration, so no race with link
+    // The host listing: a single enumeration, so no race with interface
     // changes between two scans.
     assert!(available_interfaces().iter().all(|n| !n.is_empty()));
 }

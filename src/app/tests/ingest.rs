@@ -1752,7 +1752,7 @@ fn nonzero_opcode_response_is_ignored_but_logged_and_counted() {
 
 #[test]
 fn nonzero_opcode_query_files_no_question_and_moves_no_schedule() {
-    // RFC 6762 §18.3 (#427): no Questions row, and no duplicate_questions entry
+    // RFC 6762 §18.3 (#427): no Questions row, and no duplicate-question entry
     // for §7.3 duplicate suppression.
     let mut app = App::new().unwrap();
     let mut ev = query_event(
@@ -1828,9 +1828,9 @@ fn a_message_with_nonzero_opcode_and_rcode_is_still_counted() {
 
 #[test]
 fn a_nonzero_rcode_response_never_decides_the_evidence_iface() {
-    // #435: with the address query's links unknown, the unresolved-target
-    // evidence takes its link from the retained responses for the host. An
-    // RCODE 3 reply is ignored, so its link (eth9) never stands in.
+    // #435: with the address query's interfaces unknown, the unresolved-target
+    // evidence takes its interface from the retained responses for the host. An
+    // RCODE 3 reply is ignored, so its interface (eth9) never stands in.
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     ingest(&mut app, &srv_record(120));
@@ -2013,7 +2013,7 @@ fn stale_cached_ptr_does_not_reactivate_service_on_promotion() {
     assert!(!app.services[0].is_active);
 
     // A stale PTR (expired, still in grace) sitting in the cache for a
-    // pending instance of the same name. Promoting it must not replay it
+    // unresolved instance of the same name. Promoting it must not replay it
     // as a live announcement.
     let mut stale = ptr_record(10);
     stale.received_at = Instant::now() - Duration::from_secs(50);

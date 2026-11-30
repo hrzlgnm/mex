@@ -186,8 +186,8 @@ fn a_response_to_questions_asked_together_names_one_question_every_time() {
 
 #[test]
 fn maintenance_postpones_the_query_of_the_same_name_only() {
-    // RFC 6762 §16: A-Z fold, other bytes compare exactly. A refresh in
-    // another ASCII case postpones the stream of its name...
+    // RFC 6762 §16: A-Z fold, other bytes compare exactly. A maintenance query in
+    // another ASCII case postpones the query of its name...
     let now = Instant::now();
     let stream = Scheduler::continuous_key("\u{00C9}clair._http._tcp.local", rtype::SRV);
     let mut s = seeded(&stream.0, stream.1, Duration::from_secs(8), now);
@@ -202,10 +202,13 @@ fn maintenance_postpones_the_query_of_the_same_name_only() {
         1,
         "no second stream for the same name"
     );
-    // ...while `é` (U+00E9) is another name: its own stream starts,
-    // and the `É` stream keeps its time.
+    // ...while `é` (U+00E9) is another name: its own query starts,
+    // and the `É` query keeps its time.
     let later = now + Duration::from_secs(30);
-    s.postpone_continuous_for_maintenance(&key("\u{00E9}clair._http._tcp.local", rtype::SRV), later);
+    s.postpone_continuous_for_maintenance(
+        &key("\u{00E9}clair._http._tcp.local", rtype::SRV),
+        later,
+    );
     assert_eq!(s.continuous().len(), 2);
     assert_eq!(
         s.continuous()[&stream].next_due,
@@ -288,21 +291,21 @@ fn duplicate_question_known_answers_only_count_on_their_own_iface() {
     let k = key("_ipp._tcp.local", rtype::PTR);
     let mut s = Scheduler::default();
     s.note_duplicate(&q, std::slice::from_ref(&ka));
-    // The remote querier listed P; we know P only from another link,
+    // The remote querier listed P; we know P only from another interface,
     // so our query would not carry it there: not a duplicate.
     assert!(!s.suppressed_by_duplicate(&k, &local("wlan0")));
-    // Known on the same link: the duplicate_questions query stands in for ours.
+    // Known on the same interface: the duplicate question stands in for ours.
     assert!(s.suppressed_by_duplicate(&k, &local("eth0")));
 }
 
 #[test]
 fn advancing_or_postponing_keeps_existing_deadlines_honest() {
     let now = Instant::now();
-    // No stream for the key: advancing creates none.
+    // No query for the key: advancing creates none.
     let mut s = Scheduler::default();
     s.advance_continuous(&key("_ipp._tcp.local", rtype::PTR), now);
     assert!(s.continuous().is_empty());
-    // A stream already due later than the refresh floor keeps its time.
+    // A query already due later than the maintenance floor keeps its time.
     let k = key("_http._tcp.local", rtype::PTR);
     let mut s = seeded(&k.0, k.1, Duration::from_secs(8), now);
     let later = now + Duration::from_secs(3600);

@@ -77,7 +77,7 @@ fn maintenance_attempts_are_kept_while_held() {
 
 #[test]
 fn held_records_still_expire_at_ttl() {
-    // Holding keeps refresh attempts, not freshness: a record whose
+    // Holding keeps maintenance attempts, not freshness: a record whose
     // TTL runs out during the outage expires as usual.
     let mut app = app_with_stale_enum_row();
     app.query_tx.transmit().pin(false, false);

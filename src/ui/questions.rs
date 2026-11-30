@@ -93,18 +93,20 @@ pub(super) fn draw_questions_tab(
                 };
                 // DUE is schedule ownership: only our own inferred sends
                 // (self rows) own a timer. A foreign querier's row never
-                // claims our refresh/browse/expired schedule, even when
+                // claims our maintenance/continuous/expired schedule, even when
                 // the interest itself is one we maintain.
                 let due = if self_row {
                     use crate::app::TimerKind;
                     match (s.timer, s.next_due_in_secs) {
-                        // A partial browse names its links (#510).
-                        (TimerKind::Continuous, Some(d)) if !s.continuous_ifaces.is_empty() => format!(
-                            "{} {} {}",
-                            fmt_qage(d),
-                            s.timer.as_str(),
-                            s.continuous_ifaces.join(",")
-                        ),
+                        // A partial continuous query names its interfaces (#510).
+                        (TimerKind::Continuous, Some(d)) if !s.continuous_ifaces.is_empty() => {
+                            format!(
+                                "{} {} {}",
+                                fmt_qage(d),
+                                s.timer.as_str(),
+                                s.continuous_ifaces.join(",")
+                            )
+                        }
                         (TimerKind::Maintenance | TimerKind::Continuous, Some(d)) => {
                             format!("{} {}", fmt_qage(d), s.timer.as_str())
                         }
@@ -151,7 +153,7 @@ pub(super) fn draw_questions_tab(
         .max()
         .unwrap_or(4)
         .clamp(8, 20) as u16;
-    // DUE may name the links a partial browse asks (#510): room for a
+    // DUE may name the interfaces a partial continuous query asks (#510): room for a
     // couple of interface names before the cap.
     let due_w = body
         .iter()
