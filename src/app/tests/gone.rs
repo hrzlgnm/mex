@@ -152,8 +152,15 @@ fn lone_ptr_aged(age: u64) -> App {
 fn an_unresolved_instance_whose_ptr_lapsed_is_gone_and_asks_nothing() {
     // Lapsed 330 s ago, long past the old 120 s grace.
     let mut app = lone_ptr_aged(450);
+    // Another querier asks for it: the question parks on the instance.
+    ask(&mut app, "Test._http._tcp.local.", remote_source());
     app.evict_expired();
     let dump = app.state_dump();
+    assert_eq!(
+        dump.unresolved[0].questions.len(),
+        1,
+        "its question is dumped"
+    );
     let groups: Vec<(&str, Option<&str>)> = dump
         .unresolved
         .iter()
@@ -235,6 +242,7 @@ fn a_host_still_announcing_its_address_is_live_though_its_service_is_gone() {
         !app.host_is_gone("test.local"),
         "its live A keeps the host live"
     );
+    assert_eq!(dumped_host(&app), (Some("live".to_string()), None));
 }
 
 #[test]

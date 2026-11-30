@@ -650,10 +650,8 @@ impl App {
         {
             return None;
         }
-        if let Some(t) = cache::gone_since(rows) {
-            fold(t);
-        }
-        since
+        // The latest lapse: the services' and the host's own rows'.
+        since.into_iter().chain(cache::gone_since(rows)).max()
     }
 
     /// The host keys the Hosts pane groups services under, unknown left out.
