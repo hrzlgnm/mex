@@ -29,10 +29,10 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     let offset = clamp_scroll(app.layout().scheduler_scroll.get(), total, viewport);
     app.layout().scheduler_scroll.set(offset);
 
-    // ATTEMPT sized to its widest "n/4", IFACES to a couple of interface
-    // names before the cap (as DUE's cells were, #510). The question
-    // name takes the rest.
-    let attempt_w = 5u16;
+    // MISSED sized to its header (the clipped "ATTEM" of the first cut
+    // is why), IFACES to a couple of interface names before the cap (as
+    // DUE's cells were, #510). The question name takes the rest.
+    let attempt_w = "MISSED".chars().count() as u16;
     let ifaces_w = rows
         .iter()
         .map(|r| ifaces_text(r).chars().count())
@@ -132,7 +132,7 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         .header(if empty {
             Row::new(vec![Cell::from("")])
         } else {
-            Row::new(vec!["TYPE", "QUESTION", "DUE", "ATTEMPT", "IFACES"]).style(
+            Row::new(vec!["TYPE", "QUESTION", "DUE", "MISSED", "IFACES"]).style(
                 Style::default()
                     .add_modifier(Modifier::BOLD)
                     .fg(Color::Cyan),
@@ -164,11 +164,19 @@ fn due_text(r: &SchedulerRow) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-/// The IFACES cell: the interfaces the next send asks, with an
-/// interface startup's QU next send marked (RFC 6762 §5.4, #533).
+/// The IFACES cell: the interfaces the next send asks — named when
+/// fewer than every usable one (#510), `all` when it asks them all
+/// (said, not blank), `—` when nothing asks (a row without a due).
+/// An interface startup's QU next send is marked (RFC 6762 §5.4,
+/// #533).
 fn ifaces_text(r: &SchedulerRow) -> String {
+    if r.due_in_secs.is_none() {
+        return "—".to_string();
+    }
     let joined = r.ifaces.join(",");
-    if r.startup_qu {
+    if joined.is_empty() {
+        "all".to_string()
+    } else if r.startup_qu {
         format!("{joined} QU")
     } else {
         joined

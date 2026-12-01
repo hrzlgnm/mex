@@ -363,6 +363,29 @@ fn the_title_shows_where_the_viewport_sits_when_it_scrolls() {
 }
 
 #[test]
+fn the_overlay_reads_missed_and_all_in_plain_words() {
+    // "ATTEMPT 2/4" said nothing (and clipped to "ATTEM"); the columns
+    // now read as what they count, and a send on every interface says
+    // so instead of sitting blank.
+    let mut app = scheduler_app(&["eth0", "wlan0"], 120);
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    assert!(
+        text.lines().any(|l| l.contains("MISSED")),
+        "the misses column says what it counts:\n{text}"
+    );
+    assert!(!text.contains("ATTEM"), "no clipped header:\n{text}");
+    let ptr = text
+        .lines()
+        .find(|l| l.contains("PTR") && l.contains("_http._tcp.local") && !l.contains("Test"))
+        .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
+    assert!(
+        ptr.contains(" all "),
+        "a shared browse asks every usable interface:\n{ptr}"
+    );
+}
+
+#[test]
 fn the_questions_pane_keeps_four_columns_and_uses_the_freed_width() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
