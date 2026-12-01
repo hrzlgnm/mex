@@ -94,8 +94,11 @@ _Elsewhere_: a browse result not yet passed to a resolver
 **Active interest**:
 A name and record type mex currently wants answered: always Service
 Type Enumeration, and from what it has seen, a service type's PTR, a
-seen instance's SRV and TXT, a host's A and AAAA while a live SRV names
-it (RFC 6762 §5.2). Short form: interest.
+seen instance's SRV and TXT, and a host's A and AAAA while a live SRV
+names it — the last for cache maintenance only: addresses are never
+continuous questions (#550), they arrive with the SRV's additionals,
+announcements and overheard answers, and refresh as held rows
+(RFC 6762 §5.2). Short form: interest.
 _Avoid_: subscription, watch
 _Elsewhere_: an active browser or resolver: avahi's
 `AvahiServiceBrowser` / `AvahiServiceResolver` (or a running

@@ -15,7 +15,9 @@ Terminal UI to browse and debug mDNS/DNS-SD on the local link \(em live
 services, records, queries, raw packets, and anomaly detection. Listens
 passively on UDP port
 5353 (IPv4 + IPv6 multicast) and also sends the standard browse queries
-(service enumeration, PTR/SRV/TXT/A/AAAA). Suspicious records and
+(service enumeration, PTR/SRV/TXT); addresses are harvested from
+additionals, announcements and overheard answers, and refreshed as
+held rows. Suspicious records and
 questions are flagged as anomalies, shown under the record they concern
 and counted in the diagnostics overlay summary.
 

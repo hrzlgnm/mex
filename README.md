@@ -23,7 +23,8 @@ Built with Rust ([ratatui](https://ratatui.rs/), [crossterm](https://github.com/
 [simple-dns](https://github.com/balliegojr/simple-dns)). Listens
 passively on UDP port 5353 (IPv4 + IPv6 multicast) and also sends the
 standard DNS-SD queries (Service Type Enumeration, browsing,
-PTR/SRV/TXT/A/AAAA).
+SRV/TXT); addresses are harvested from additionals, announcements and
+overheard answers, and refreshed as held rows.
 
 ## Contents
 

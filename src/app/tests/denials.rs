@@ -140,23 +140,40 @@ fn expired_denial_stops_applying() {
 }
 
 #[test]
-fn denied_type_drives_no_interest_unless_a_sibling_wants_it() {
+fn denied_or_not_an_address_drives_no_continuous_interest() {
+    // #550 made the denial moot for asking: an address is never a
+    // continuous question, so neither a sibling's demand nor a denial
+    // changes what mex queries. The denials still scope what each
+    // service shows (the display tests above cover that).
     let mut app = knulp_app();
-    let denial = |inst: &str| {
-        let owner = inst.trim_end_matches('.');
-        raw_record(inst, rtype::NSEC, "NSEC", &format!("{owner}. AAAA"), 120)
+    let no_address_interest = |app: &App| {
+        [rtype::A, rtype::AAAA].iter().all(|t| {
+            !app.desired_continuous()
+                .contains_key(&("knulp.local".to_string(), *t))
+        })
     };
-    ingest(&mut app, &denial(DACP));
-    let wants_aaaa = |app: &App| {
-        app.desired_continuous()
-            .contains_key(&("knulp.local".to_string(), rtype::AAAA))
-    };
-    assert!(wants_aaaa(&app), "_smb still wants knulp AAAA");
-    ingest(&mut app, &denial(SMB));
-    assert!(!wants_aaaa(&app), "no service wants it any more");
-    assert!(app
-        .desired_continuous()
-        .contains_key(&("knulp.local".to_string(), rtype::A)));
+    assert!(no_address_interest(&app), "never wanted, denial or not");
+    // The legacy form: one service's instance NSEC denies its AAAA.
+    let owner = DACP.trim_end_matches('.');
+    ingest(
+        &mut app,
+        &raw_record(DACP, rtype::NSEC, "NSEC", &format!("{owner}. AAAA"), 120),
+    );
+    assert!(no_address_interest(&app));
+    // The RFC form: the host's own NSEC, with both services' SRVs.
+    app.ingest_event(&packet(vec![
+        srv_on_knulp(DACP),
+        srv_on_knulp(SMB),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
+    ]));
+    assert!(no_address_interest(&app));
+    // The services' own interests are untouched by all of this.
+    let desired = app.desired_continuous();
+    assert!(desired.contains_key(&("_smb._tcp.local".to_string(), rtype::PTR)));
+    assert!(
+        desired.contains_key(&(owner.to_ascii_lowercase(), rtype::SRV)),
+        "the instance's SRV is still wanted"
+    );
 }
 
 #[test]
@@ -366,20 +383,6 @@ fn denials_from_several_responders_collapse() {
         .find(|s| s.instance == "iTunes_Ctrl")
         .unwrap();
     assert_eq!(dacp.address_denials.len(), 1);
-}
-
-#[test]
-fn rfc_denial_is_host_scoped_in_query_interest() {
-    let mut app = knulp_app();
-    // Both services deny AAAA for knulp via the RFC form.
-    app.ingest_event(&packet(vec![
-        srv_on_knulp(DACP),
-        srv_on_knulp(SMB),
-        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
-    ]));
-    let desired = app.desired_continuous();
-    assert!(!desired.contains_key(&("knulp.local".to_string(), rtype::AAAA)));
-    assert!(desired.contains_key(&("knulp.local".to_string(), rtype::A)));
 }
 
 // Follow-ups from the #245 review (#255).
