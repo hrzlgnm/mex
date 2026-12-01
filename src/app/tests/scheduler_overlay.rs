@@ -360,8 +360,9 @@ fn the_title_shows_where_the_viewport_sits_when_it_scrolls() {
             .to_string()
     };
     let total = overlay_lines(&app);
+    let viewport = app.layout.scheduler_viewport.get();
     assert!(
-        title(&scrolled).contains(&format!("1-6 of {total}")),
+        title(&scrolled).contains(&format!("1-{viewport} of {total}")),
         "indicator at the top:\n{}",
         title(&scrolled)
     );
@@ -369,7 +370,7 @@ fn the_title_shows_where_the_viewport_sits_when_it_scrolls() {
     press(&mut app, KeyCode::End);
     let end = screen(&app, 160, 12).join("\n");
     assert!(
-        title(&end).contains(&format!("-{total} of {total}")),
+        title(&end).contains(&format!("{}-{total} of {total}", total - viewport + 1)),
         "indicator at the end:\n{}",
         title(&end)
     );
@@ -425,11 +426,13 @@ fn narrow_terminals_keep_the_fixed_columns_inside() {
     let mut app = scheduler_app(&["eth0", "wlan0"], 120);
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 60, 20).join("\n");
+    // The question column shrinks (its header may clip with it); the
+    // fixed columns and the border stay inside the popup.
     let header = text
         .lines()
-        .find(|l| l.contains("TYPE") && l.contains("QUESTION"))
+        .find(|l| l.contains("TYPE") && l.contains("MISSED"))
         .unwrap_or_else(|| panic!("no header line:\n{text}"));
-    assert!(header.contains("MISSED"), "{header}");
+    assert!(header.contains("DUE"), "{header}");
     assert!(header.contains("IFACES"), "{header}");
 }
 
@@ -454,11 +457,13 @@ fn wide_utf8_names_pan_to_their_end() {
     press(&mut app, KeyCode::Char('s'));
     app.layout.scheduler_hscroll.set(usize::MAX);
     let text = screen(&app, 160, 40).join("\n");
+    // At the limit the visible tail is the name's last characters and
+    // the head is gone; no other row matches, since the unpanned names
+    // keep their whole `local`.
     let row = text
         .lines()
-        .find(|l| l.contains("PTR") && l.contains("ocal"))
+        .find(|l| l.contains("PTR") && l.contains("al.") && !l.contains("local"))
         .unwrap_or_else(|| panic!("no panned wide-name row:\n{text}"));
-    assert!(row.contains("ocal"), "the name's end is reachable:\n{row}");
     assert!(!row.contains("日"), "the head has panned away:\n{row}");
 }
 
@@ -527,6 +532,58 @@ fn a_host_without_usable_interfaces_names_no_stage() {
         .find(|l| l.contains(" Scheduler: "))
         .unwrap_or_else(|| panic!("no title:\n{text}"));
     assert!(!title.contains(" on "), "no stage to name:\n{title}");
+}
+
+#[test]
+fn a_held_address_row_shows_under_cache_refresh() {
+    // #550 left held addresses out of every map the row union reads;
+    // their 80%-TTL projection is their first sign of life in the
+    // overlay.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    let mut a = raw_record("test.local.", rtype::A, "A", "192.168.1.10", 120);
+    a.flush_bit = true;
+    ingest(&mut app, &a);
+    let row = row(&app, "test.local", rtype::A);
+    assert_eq!(row.timer, "cache refresh");
+    let due = row.due_in_secs.expect("the 80% projection");
+    assert!(due <= 96, "due in {due}s");
+}
+
+#[test]
+fn a_denied_by_all_family_still_projects_its_refresh() {
+    // `update_maintenance` refreshes a family every service denies (it
+    // walks maintained hosts' rows with no denial filter); the
+    // projection must predict what the scan actually sends.
+    let mut app = knulp_app();
+    app.ingest_event(&packet(vec![
+        srv_on_knulp(DACP),
+        srv_on_knulp(SMB),
+        raw_record("knulp.local.", rtype::NSEC, "NSEC", "knulp.local. A", 120),
+    ]));
+    let aaaa = row(&app, "knulp.local", rtype::AAAA);
+    assert_eq!(aaaa.timer, "cache refresh");
+    assert!(aaaa.due_in_secs.is_some(), "the scan still refreshes it");
+}
+
+#[test]
+fn the_startup_enumeration_s_first_send_is_marked_qu() {
+    // The startup batch is the one QU base send (RFC 6762 §5.4): before
+    // it goes out, the enumeration's next tick says QU.
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &["eth0"]);
+    app.poll_continuous();
+    let enum_ = row(&app, ENUM_SERVICE, rtype::PTR);
+    assert_eq!(enum_.timer, "continuous");
+    assert!(enum_.startup_qu, "the startup batch asks QU");
+    // Once it has gone out, the next ask is QM.
+    every_stream_due(&mut app);
+    app.send_queries();
+    assert!(
+        !row(&app, ENUM_SERVICE, rtype::PTR).startup_qu,
+        "QM afterwards"
+    );
 }
 
 #[test]

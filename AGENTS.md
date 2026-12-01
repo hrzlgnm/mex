@@ -180,7 +180,9 @@ sighting no longer creates it.
   #548, over the same per-interest snapshot the dump reads — both
   through one pass index, `App::build_interest_index`, so a snapshot
   costs one walk of the maps and the cache, not one per interest;
-  the view reads the poll's own candidates map), `ingest`
+  the view reads the poll's own candidates map; the row set includes
+  projected cache refreshes so a held row missing from every map (an
+  address, since #550) still lists), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
   `questions` (question routing), `input` (keys, mouse, selection),
   `view` (read-only accessors for `ui`, the service views over the

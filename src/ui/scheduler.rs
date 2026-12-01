@@ -24,7 +24,8 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         }
         total += 1;
     }
-    let viewport = (area.height as usize).saturating_sub(4);
+    // Two border lines and the header leave `height - 3` body rows.
+    let viewport = (area.height as usize).saturating_sub(3);
     app.layout().scheduler_viewport.set(viewport);
     let offset = clamp_scroll(app.layout().scheduler_scroll.get(), total, viewport);
     app.layout().scheduler_scroll.set(offset);
@@ -59,7 +60,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         .layout()
         .scheduler_hscroll
         .get()
-        .min(longest.saturating_sub(name_w as usize).saturating_sub(1));
+        // No margin: at the limit the visible tail is exactly the
+        // column wide, so the name's last character stays in view.
+        .min(longest.saturating_sub(name_w as usize));
     app.layout().scheduler_hscroll.set(hscroll);
 
     let section_style = Style::default()

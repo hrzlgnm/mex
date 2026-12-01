@@ -580,9 +580,13 @@ impl App {
 
     /// Render-ready rows for the scheduler overlay (#548): every interest
     /// the session holds — the union the state dump's `interests` section
-    /// lists (the continuous schedule, the maintenance summary and the
-    /// query provenance) — with the schedule that asks it. An interest mex
-    /// never scheduled is left out: it says nothing about the plan (DUE's
+    /// lists (the continuous schedule, the maintenance summary, the
+    /// query provenance, and every projected cache refresh) — with the
+    /// schedule that asks it. The projections matter since #550: a held
+    /// address row is never in the continuous map, so its 80%-TTL
+    /// refresh is the first sign of life the overlay can show. An
+    /// interest mex never scheduled is left out: it says nothing about
+    /// the plan (DUE's
     /// #509 rule; observed-only questions stay in the sightings and the
     /// dump). Rows come out grouped by timer word for the overlay's
     /// sections (continuous, cache refresh, expired), soonest on top
@@ -609,6 +613,12 @@ impl App {
         }
         for (name, rtype) in self.scheduler.continuous.keys() {
             keys.insert(Scheduler::provenance_key(name, *rtype));
+        }
+        // Projected cache refreshes close the gap #550 opened: held
+        // rows refresh at 80% of TTL while none of the maps above
+        // knows them yet.
+        for key in index.projected.keys() {
+            keys.insert(key.clone());
         }
         let mut rows: Vec<SchedulerRow> = keys
             .into_iter()
@@ -1251,9 +1261,11 @@ impl App {
     /// Earliest point at which the maintenance scan will trigger for an
     /// interest: 80% of TTL past each live row's receipt, minimum
     /// across rows. Matches the scan's coverage exactly (services,
-    /// enumeration answers, unresolved instances, and the hosts' claimed
-    /// rows, browsable types only) so the projection never predicts a
-    /// cache maintenance the scheduler would not send. `None` in passive mode: a
+    /// enumeration answers, unresolved instances, and every row of the
+    /// hosts a live SRV names, browsable types only) so the projection
+    /// never predicts a cache maintenance the scheduler would not send,
+    /// nor miss one it would (the scan refreshes a family every service
+    /// denies; so does this). `None` in passive mode: a
     /// passive browser transmits nothing, so no maintenance query is ever due.
     ///
     /// One interest at a time (tests); batch callers read
@@ -1383,24 +1395,19 @@ impl App {
                 deadline(rec);
             }
         }
-        // The hosts' own rows, as the scan walks them: once per host it
-        // maintains (live services' live hosts, #531), only where some
-        // service shows the family (#460). The pass's precomputed
-        // service host sets answer the filter (#548).
+        // The hosts' own rows, as the scan walks them (#460/#531):
+        // every row of every host a live SRV names. No denial filter —
+        // `update_maintenance` refreshes a family every service denies,
+        // and the projection must predict what the scan actually sends.
         let maintained: HashSet<String> = self
             .maintained_hosts()
             .iter()
             .map(|h| anomalies::host_id(h))
             .collect();
-        let hosts = self.service_hosts_index();
         for rec in self
             .records
             .host_records()
             .filter(|rec| maintained.contains(&anomalies::host_id(&rec.name)))
-            .filter(|rec| {
-                let id = anomalies::host_id(&rec.name);
-                host_family_shown_among(&self.address_denials, &hosts, &id, rec.rtype)
-            })
         {
             deadline(rec);
         }
@@ -1467,10 +1474,15 @@ impl App {
                     .get(k)
                     .cloned()
                     .unwrap_or_else(|| self.candidate_ifaces(k, &usable));
+                // The startup enumeration batch is the one QU base send
+                // (RFC 6762 §5.4): until it has gone out, that
+                // question's next tick asks QU.
+                let base_qu = !self.scheduler.startup_qu_sent
+                    && *k == Scheduler::continuous_key(ENUM_SERVICE, rtype::PTR);
                 let stream = self
                     .scheduler
                     .continuous_ifaces(k, &usable, &candidates)
-                    .map(|ifaces| (e.next_due, ifaces, false));
+                    .map(move |ifaces| (e.next_due, ifaces, base_qu));
                 let ticks: Vec<(Instant, Vec<String>, bool)> = stream
                     .into_iter()
                     .chain(

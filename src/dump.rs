@@ -131,7 +131,7 @@ pub struct DumpInterest {
     pub name: String,
     pub rtype: u16,
     pub rtype_str: String,
-    /// Owning schedule: `maintenance`, `continuous`, or `expired`.
+    /// Owning schedule: `cache refresh`, `continuous`, or `expired`.
     pub timer: String,
     /// Lifecycle: `transmitted`, `suppressed`, `answered`, or `abandoned`.
     pub status: String,
