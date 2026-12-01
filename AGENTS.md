@@ -244,9 +244,11 @@ sighting no longer creates it.
   offsets it clamps.
   Child modules per pane: `services`, `records`, `questions`, `hex`,
   `diagnostics` (overlay), `scheduler` (overlay, #548: every interest
-  with the schedule that asks it, the home of what the Questions pane's
-  DUE column used to show); `ui.rs` keeps terminal init/restore/suspend, the
-  frame layout and shared cell/finding helpers.
+  with the schedule that asks it, one section per timer word —
+  continuous, cache refresh, expired, no schedule — the home of what
+  the Questions pane's DUE column used to show); `ui.rs` keeps terminal
+  init/restore/suspend, the frame layout and shared cell/finding
+  helpers.
 
 ## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 
@@ -353,15 +355,16 @@ terms where they exist, mex's own marked there.
   maintenance takes over.
 * `Scheduler::continuous_ifaces` decides the interfaces a continuous
   query's next tick asks, for both the poll and the interest view
-  (#509): DUE (now the scheduler overlay's column, `s`, #548) shows the
-  continuous query (`continuous`) only when that
+  (#509): DUE (now the scheduler overlay's sections and rows, `s`,
+  #548; the timer word for cache maintenance is `cache refresh`) shows
+  the continuous query (`continuous`) only when that
   tick, or one of the question's interface startups, sends on some
   interface (never in passive mode or while
   transmission is on hold), and comes before any pending cache
-  maintenance; otherwise the cache maintenance (`maintenance`, pending
-  or projected), or none. One on fewer than every usable interface
-  names them (`… continuous wlan0`, #510), in the scheduler overlay and
-  the dump's `interfaces`.
+  maintenance; otherwise the cache maintenance (`cache refresh`,
+  pending or projected), or none. One on fewer than every usable
+  interface names them (a row under the `continuous` section, `… wlan0`,
+  #510), in the scheduler overlay and the dump's `interfaces`.
 * Unique records' continuous queries ask only on their candidate
   interfaces, where their interest was seen (#511,
   `App::candidate_ifaces`): an instance's SRV/TXT on the interfaces its

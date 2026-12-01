@@ -230,15 +230,11 @@ fn the_overlay_row_names_a_partial_continuous_query_s_ifaces() {
         .lines()
         .find(|l| l.contains("SRV") && l.contains("Test._http._tcp.local"))
         .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
-    assert!(
-        srv.contains(" continuous ") && srv.contains("wlan0"),
-        "{srv}"
-    );
+    assert!(srv.contains("wlan0"), "{srv}");
     let ptr = text
         .lines()
         .find(|l| l.contains("PTR") && l.contains("_http._tcp.local") && !l.contains("Test"))
         .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
-    assert!(ptr.contains(" continuous "), "{ptr}");
     assert!(!ptr.contains("wlan0"), "{ptr}");
 }
 
@@ -262,17 +258,17 @@ fn the_overlay_shows_long_iface_names_in_full() {
     app.evict_expired();
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 160, 40).join("\n");
-    let row = text
-        .lines()
-        .find(|l| l.contains("SRV") && l.contains("wlp13s0"))
-        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
-    assert!(row.contains(" continuous "), "{row}");
+    assert!(
+        text.lines()
+            .any(|l| l.contains("SRV") && l.contains("wlp13s0")),
+        "the long interface name in full:\n{text}"
+    );
 }
 
-// --- #520: DUE speaks RFC 6762 §5.2's words ---
+// --- #520: DUE speaks RFC 6762 §5.2's words, #548's among them ---
 
 #[test]
-fn overlay_rows_read_continuous_and_maintenance_never_browse_or_refresh() {
+fn overlay_sections_read_continuous_and_cache_refresh_never_browse_or_maintenance() {
     let (mut app, _rx) = srv_on_eth0(&["eth0"], 120);
     every_stream_due(&mut app);
     app.send_queries();
@@ -283,17 +279,27 @@ fn overlay_rows_read_continuous_and_maintenance_never_browse_or_refresh() {
     app.evict_expired();
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 160, 40).join("\n");
+    // The timer words are section headers now (#548): cache refresh is
+    // the display name of cache maintenance.
+    assert!(
+        text.lines().any(|l| l.contains("cache refresh")),
+        "cache refresh section:\n{text}"
+    );
+    assert!(
+        text.lines().any(|l| l.contains("continuous")),
+        "continuous section:\n{text}"
+    );
     let srv = text
         .lines()
-        .find(|l| l.contains("SRV") && l.contains("maintenance"))
+        .find(|l| l.contains("SRV") && l.contains("Test._http._tcp.local"))
         .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
-    assert!(srv.contains(" maintenance "), "{srv}");
-    let ptr = text
-        .lines()
-        .find(|l| l.contains("PTR") && l.contains(" continuous ") && !l.contains("dns-sd"))
-        .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
-    assert!(ptr.contains(" continuous "), "{ptr}");
-    for old in [" browse", " refresh"] {
-        assert!(!text.contains(old), "{old:?} in the overlay:\n{text}");
-    }
+    assert!(srv.contains("1/4"), "attempt cell: {srv}");
+    assert!(
+        !text.contains(" maintenance "),
+        "the jargon word stays out of the overlay:\n{text}"
+    );
+    assert!(
+        !text.contains(" browse"),
+        "the pre-#520 label never returns"
+    );
 }

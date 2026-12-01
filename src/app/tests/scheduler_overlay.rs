@@ -56,7 +56,7 @@ fn s_opens_the_overlay_and_esc_closes_it() {
     );
     assert!(
         open.iter()
-            .any(|l| l.contains("TYPE") && l.contains("TIMER")),
+            .any(|l| l.contains("TYPE") && l.contains("QUESTION") && l.contains("DUE")),
         "column header shown"
     );
     press(&mut app, KeyCode::Esc);
@@ -159,16 +159,25 @@ fn a_maintenance_row_carries_its_attempt_count() {
     app.maintain_expiring();
     app.flush_outbox();
     let srv = row(&app, "Test._http._tcp.local", rtype::SRV);
-    assert_eq!(srv.timer, "maintenance");
+    assert_eq!(srv.timer, "cache refresh");
     assert_eq!(srv.attempt, "1/4");
-    // Rendered in the overlay.
+    // Rendered in the overlay, under its own section header.
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 160, 40).join("\n");
-    let line = text
-        .lines()
-        .find(|l| l.contains("SRV") && l.contains("maintenance") && l.contains("1/4"))
-        .unwrap_or_else(|| panic!("no SRV maintenance row:\n{text}"));
-    assert!(line.contains("Test._http._tcp.local"), "{line}");
+    assert!(
+        text.lines()
+            .any(|l| l.contains("SRV") && l.contains("Test._http._tcp.local") && l.contains("1/4")),
+        "no SRV cache-refresh row:\n{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.contains("cache refresh") && !l.contains("SRV")),
+        "the section header carries the word:\n{text}"
+    );
+    assert!(
+        !text.contains(" maintenance "),
+        "the old jargon word is gone:\n{text}"
+    );
 }
 
 #[test]
@@ -195,13 +204,13 @@ fn an_interest_without_a_schedule_sorts_last() {
     let rows = app.scheduler_rows();
     let unscheduled: Vec<&SchedulerRow> = rows.iter().filter(|r| r.due_in_secs.is_none()).collect();
     assert_eq!(unscheduled.len(), 2, "two interests without a schedule");
-    // Unscheduled rows sort by their last event, newest first: the
-    // observed one, then the lapsed one.
-    assert_eq!(unscheduled[0].timer, "—", "never scheduled");
-    assert_eq!(unscheduled[1].timer, "expired", "lapsed local demand");
+    // The terminal sections in plan order: lapsed local demand first,
+    // never-scheduled last; each section's rows newest first.
+    assert_eq!(unscheduled[0].timer, "expired", "lapsed local demand");
+    assert_eq!(unscheduled[1].timer, "—", "never scheduled");
     assert_eq!(
         rows.last().map(|r| r.name.trim_end_matches('.')),
-        Some("dropped._ipp._tcp.local")
+        Some("gone._http._tcp.local")
     );
     // Scheduled interests come first, soonest on top.
     assert!(rows
@@ -258,23 +267,73 @@ fn the_title_counts_interests_and_names_the_transmit_hold() {
     );
 }
 
+/// The overlay's line count: one row per interest plus one section
+/// header per timer word.
+fn overlay_lines(app: &App) -> usize {
+    let rows = app.scheduler_rows();
+    let mut words: Vec<&str> = Vec::new();
+    for r in &rows {
+        if !words.contains(&r.timer.as_str()) {
+            words.push(r.timer.as_str());
+        }
+    }
+    rows.len() + words.len()
+}
+
 #[test]
 fn overlay_scroll_keys_stay_clamped() {
     let mut app = scheduler_app(&["eth0"], 120);
     press(&mut app, KeyCode::Char('s'));
-    // Past the end: clamped at render time to the last row.
+    // Past the end on a short terminal: clamped at render time so the
+    // last line lands on the last viewport row.
     press(&mut app, KeyCode::End);
-    screen(&app, 160, 20);
-    let total = app.scheduler_rows().len();
+    screen(&app, 160, 12);
+    let total = overlay_lines(&app);
+    let viewport = app.layout.scheduler_viewport.get();
     let offset = app.layout.scheduler_scroll.get();
     assert!(
-        offset + 16 >= total,
-        "offset {offset} near the end of {total} rows"
+        offset + viewport >= total,
+        "offset {offset} reaches the end of {total} lines"
     );
+    assert!(offset > 0, "a short terminal really scrolls");
     // Home jumps back to the top.
     press(&mut app, KeyCode::Home);
-    screen(&app, 160, 20);
+    screen(&app, 160, 12);
     assert_eq!(app.layout.scheduler_scroll.get(), 0);
+}
+
+#[test]
+fn the_title_shows_where_the_viewport_sits_when_it_scrolls() {
+    let mut app = scheduler_app(&["eth0"], 120);
+    press(&mut app, KeyCode::Char('s'));
+    // Tall enough to fit: no indicator.
+    let fits = screen(&app, 160, 40).join("\n");
+    assert!(
+        !fits.lines().any(|l| l.contains(" of ")),
+        "no indicator when the list fits:\n{fits}"
+    );
+    // A short terminal scrolls, and the title names the visible slice.
+    let scrolled = screen(&app, 160, 12).join("\n");
+    let title = |text: &str| {
+        text.lines()
+            .find(|l| l.contains(" Scheduler: "))
+            .unwrap_or_else(|| panic!("no title:\n{text}"))
+            .to_string()
+    };
+    let total = overlay_lines(&app);
+    assert!(
+        title(&scrolled).contains(&format!("1-6 of {total}")),
+        "indicator at the top:\n{}",
+        title(&scrolled)
+    );
+    // The end of the list lands on the last line.
+    press(&mut app, KeyCode::End);
+    let end = screen(&app, 160, 12).join("\n");
+    assert!(
+        title(&end).contains(&format!("-{total} of {total}")),
+        "indicator at the end:\n{}",
+        title(&end)
+    );
 }
 
 #[test]

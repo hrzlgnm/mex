@@ -224,7 +224,7 @@ fn questions_pane_shows_last() {
     // The schedule lives in the scheduler overlay (#548): the pane never
     // renders the timer words.
     assert!(
-        !text.contains("maintenance"),
+        !text.contains("cache refresh"),
         "schedule words stay in the overlay:\n{text}"
     );
 }

@@ -5,13 +5,25 @@ use super::*;
 
 /// The scheduler overlay (#548): every interest mex holds with the
 /// schedule that asks it — the diagnostics overlay's sibling popup, and
-/// the home of what the Questions pane's DUE column used to show.
+/// the home of what the Questions pane's DUE column used to show. The
+/// rows come grouped into one section per timer word, so the plan reads
+/// in blocks instead of a busy table.
 pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     let area = centered_rect(80, 85, frame.area());
     frame.render_widget(Clear, area);
 
     let rows = app.scheduler_rows();
-    let total = rows.len();
+    // Section headers are table lines too: they scroll with the rows and
+    // the viewport indicator counts them.
+    let mut sections: Vec<&str> = Vec::new();
+    let mut total = 0;
+    for r in &rows {
+        if sections.last().is_none_or(|last| *last != r.timer.as_str()) {
+            sections.push(r.timer.as_str());
+            total += 1;
+        }
+        total += 1;
+    }
     let viewport = (area.height as usize).saturating_sub(4);
     app.layout().scheduler_viewport.set(viewport);
     let offset = clamp_scroll(app.layout().scheduler_scroll.get(), total, viewport);
@@ -27,17 +39,12 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         .max()
         .unwrap_or(1)
         .clamp(6, 24) as u16;
-    // The widest TIMER word ("maintenance"); the cells are composed on
-    // the app side, so the UI sizes to the word it renders.
-    let timer_w = "maintenance".chars().count() as u16;
     let due_w = 8u16;
-    // Inner width less the fixed columns and the five gaps between the
-    // six columns: what the QUESTION cell gets, and the pan limit.
+    // Inner width less the fixed columns and the four gaps between the
+    // five columns: what the QUESTION cell gets, and the pan limit.
     let inner = area.width.saturating_sub(2);
     let name_w = inner
-        .saturating_sub(
-            8 + timer_w + due_w + attempt_w + ifaces_w + 5, // column gaps
-        )
+        .saturating_sub(8 + due_w + attempt_w + ifaces_w + 4) // column gaps
         .max(16);
     // Horizontal pan: every column but the name stays frozen while long
     // names shift left, as diagnostics values do.
@@ -53,7 +60,7 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         .min(longest.saturating_sub(name_w as usize).saturating_sub(1));
     app.layout().scheduler_hscroll.set(hscroll);
 
-    let header_style = Style::default()
+    let section_style = Style::default()
         .add_modifier(Modifier::BOLD)
         .fg(Color::Cyan);
     let row_style = |r: &SchedulerRow| {
@@ -63,48 +70,74 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
             Style::default().fg(Color::Gray)
         }
     };
-    let body: Vec<Row> = rows
-        .iter()
-        .map(|r| {
-            let ifaces = Cell::from(ifaces_text(r)).style(Style::default().fg(Color::Gray));
+    // One section header line per timer word, followed by that word's
+    // rows: the timer column moved into the headers.
+    let mut body: Vec<Row> = Vec::with_capacity(total);
+    let mut last_section: Option<&str> = None;
+    for r in &rows {
+        if last_section != Some(r.timer.as_str()) {
+            last_section = Some(r.timer.as_str());
+            body.push(
+                Row::new(vec![
+                    Cell::from(section_label(r.timer.as_str())).column_span(5)
+                ])
+                .style(section_style),
+            );
+        }
+        let ifaces = Cell::from(ifaces_text(r)).style(Style::default().fg(Color::Gray));
+        body.push(
             Row::new(vec![
                 Cell::from(r.rtype_str.clone()),
                 // The one column that pans.
                 Cell::from(shift_str(&r.name, hscroll)),
-                Cell::from(r.timer.clone()),
                 Cell::from(due_text(r)).style(Style::default().fg(Color::Green)),
                 Cell::from(r.attempt.clone()),
                 ifaces,
             ])
-            .style(row_style(r))
-        })
-        .collect();
+            .style(row_style(r)),
+        );
+    }
+    let empty = body.is_empty();
+    if empty {
+        body.push(
+            Row::new(vec![Cell::from("No interests yet")]).style(Style::default().fg(Color::Gray)),
+        );
+    }
 
     let sum = app.scheduler_summary();
     let mut title = format!(
-        " Scheduler: {} continuous · {} maintenance",
+        " Scheduler: {} continuous · {} cache refresh",
         sum.continuous, sum.maintenance_pending
     );
     if sum.transmit_hold {
         title.push_str(" · transmit hold");
+    }
+    // Where the viewport sits, whenever the list scrolls (#548): the
+    // first and last visible line of the whole, so a long plan never
+    // loses the reader.
+    if total > viewport {
+        let last = (offset + viewport).min(total);
+        title.push_str(&format!(" · {}-{} of {}", offset + 1, last, total));
     }
     title.push_str(" (s/Esc close · j/k ↕ · h/l ↔) ");
 
     let widths = [
         Constraint::Length(8),
         Constraint::Min(16),
-        Constraint::Length(timer_w),
         Constraint::Length(due_w),
         Constraint::Length(attempt_w),
         Constraint::Length(ifaces_w),
     ];
     let table = Table::new(body, widths)
-        .header(
-            Row::new(vec![
-                "TYPE", "QUESTION", "TIMER", "DUE", "ATTEMPT", "IFACES",
-            ])
-            .style(header_style),
-        )
+        .header(if empty {
+            Row::new(vec![Cell::from("")])
+        } else {
+            Row::new(vec!["TYPE", "QUESTION", "DUE", "ATTEMPT", "IFACES"]).style(
+                Style::default()
+                    .add_modifier(Modifier::BOLD)
+                    .fg(Color::Cyan),
+            )
+        })
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -116,6 +149,15 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     *state.offset_mut() = offset;
     frame.render_stateful_widget(table, area, &mut state);
     app.layout().scheduler_scroll.set(state.offset());
+}
+
+/// A section header: the timer word in the words DUE used, blank ("no
+/// schedule") spelled out rather than an em dash alone.
+fn section_label(timer: &str) -> String {
+    match timer {
+        "—" => "no schedule".to_string(),
+        t => t.to_string(),
+    }
 }
 
 /// The DUE cell: compact age of the next send, blank when no schedule

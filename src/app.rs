@@ -298,7 +298,10 @@ pub enum TimerKind {
 impl TimerKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            TimerKind::Maintenance => "maintenance",
+            // The cache-refresh word is the display name of cache
+            // maintenance (#548): the glossary term stays "cache
+            // maintenance", the timer says what the user sees happen.
+            TimerKind::Maintenance => "cache refresh",
             TimerKind::Continuous => "continuous",
             TimerKind::Expired => "expired",
         }
@@ -406,9 +409,11 @@ pub struct SchedulerRow {
     /// continuous query keeps it, the scheduler's ASCII-folded key
     /// otherwise.
     pub name: String,
-    /// TIMER cell: `continuous`, `maintenance`, or `expired` — the
-    /// last only for a lapsed local demand (DUE's rule), blank for an
-    /// interest mex never scheduled.
+    /// The row's timer word, drawn as its overlay section (#548):
+    /// `continuous`, `cache refresh` (the display name of cache
+    /// maintenance), `expired` — the last only for a lapsed local
+    /// demand (DUE's rule) — or blank for an interest mex never
+    /// scheduled.
     pub timer: String,
     /// Seconds until the next send, when a schedule owns the row.
     pub due_in_secs: Option<u64>,

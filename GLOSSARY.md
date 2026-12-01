@@ -216,7 +216,10 @@ mDNSResponder purges the records of that `InterfaceID`.
 The query for a held PTR, SRV, TXT, A or AAAA record at about 80, 85,
 90 and 95% of its TTL, up
 to four times; unanswered, the record expires at 100% (RFC 6762 §5.2).
-_Avoid_: refresh, re-query, renewal
+The scheduler overlay's and the dump's timer word for it is
+`cache refresh` (#548) — a display name for the same concept, not a
+second one.
+_Avoid_: re-query, renewal
 _Elsewhere_: cache maintenance in both; mDNSResponder counts unanswered
 maintenance queries per cache record.
 
@@ -230,11 +233,13 @@ The state where no IP family can send (no usable interface on either).
 Both schedules pause, and discovery restarts when sending resumes.
 
 **DUE**:
-The scheduler overlay's column (`s`, #548) saying when mex next asks a
-question and which schedule owns it: `continuous` for the continuous
-query (naming the interfaces when fewer than every usable one),
-`maintenance` for cache maintenance, or `expired`. The Questions pane
+The scheduler overlay's sections and their rows (`s`, #548) saying when
+mex next asks a question and which schedule owns it: `continuous` for
+the continuous query (naming the interfaces when fewer than every
+usable one), `cache refresh` for cache maintenance, or `expired` — only
+for a lapsed local demand; an interest mex never scheduled sits in a
+`no schedule` section. The Questions pane
 showed it until #548 moved it there, keeping only LAST (who asked
 when). The state dump's interest `timer` uses the same words, and its
 `interfaces` the same names.
-_Avoid_: `browse`, `refresh` (the labels before #520)
+_Avoid_: `browse` (the label before #520)

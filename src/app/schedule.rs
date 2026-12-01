@@ -527,10 +527,11 @@ impl App {
     /// Render-ready rows for the scheduler overlay (#548): every interest
     /// the session holds — the union the state dump's `interests` section
     /// lists (the continuous schedule, the maintenance summary and the
-    /// query provenance) — with the schedule that asks it. Scheduled
-    /// rows come first, soonest on top; unscheduled ones (expired, or
-    /// never scheduled) follow by their last query event, newest first.
-    /// The UI stays rendering-only.
+    /// query provenance) — with the schedule that asks it. Rows come out
+    /// grouped by timer word for the overlay's sections (continuous,
+    /// cache refresh, expired, never scheduled), soonest on top within
+    /// a section, newest first among terminal ones. The UI stays
+    /// rendering-only.
     pub fn scheduler_rows(&self) -> Vec<SchedulerRow> {
         let now = Instant::now();
         // Wire case for the display name where the continuous query keeps
@@ -590,9 +591,18 @@ impl App {
             })
             .collect();
         rows.sort_by(|a, b| {
-            // Scheduled soonest first, then terminal interests newest
-            // first (no event last), name and type keep the order
+            // Sections in plan order (#548): what discovery asks, what
+            // the TTLs keep alive, then the terminal interests — lapsed
+            // local demand first, never-scheduled last. Within a
+            // section scheduled rows sit soonest on top, terminal ones
+            // newest first (no event last); name and type keep the order
             // stable and deterministic when everything else ties.
+            let section = |t: &str| match t {
+                "continuous" => 0u8,
+                "cache refresh" => 1,
+                "expired" => 2,
+                _ => 3,
+            };
             let by_due = match (a.due_in_secs, b.due_in_secs) {
                 (Some(x), Some(y)) => x.cmp(&y),
                 (Some(_), None) => std::cmp::Ordering::Less,
@@ -602,7 +612,9 @@ impl App {
                     .unwrap_or(u64::MAX)
                     .cmp(&b.last_event_secs.unwrap_or(u64::MAX)),
             };
-            by_due
+            section(&a.timer)
+                .cmp(&section(&b.timer))
+                .then_with(|| by_due)
                 .then_with(|| {
                     a.name
                         .to_ascii_lowercase()
