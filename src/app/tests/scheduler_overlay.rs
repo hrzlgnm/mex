@@ -119,17 +119,36 @@ fn rows_carry_their_schedule_and_partial_ifaces() {
     // unknown interface, so every interface is a candidate (#511) and
     // only wlan0 is left to ask (#510).
     let srv = row(&app, "Test._http._tcp.local", rtype::SRV);
-    assert_eq!(srv.timer, TimerKind::Continuous);
+    assert_eq!(srv.timer, "continuous");
     assert!(srv.due_in_secs.is_some(), "SRV due");
     assert_eq!(srv.ifaces, vec!["wlan0".to_string()]);
     assert!(!srv.startup_qu, "an SRV startup asks QM");
     // A shared PTR asks every usable interface: no names.
     let ptr = row(&app, "_http._tcp.local", rtype::PTR);
-    assert_eq!(ptr.timer, TimerKind::Continuous);
+    assert_eq!(ptr.timer, "continuous");
     assert!(ptr.ifaces.is_empty(), "{:?}", ptr.ifaces);
     // Enumeration is scheduled from the start.
     let enum_ = row(&app, ENUM_SERVICE, rtype::PTR);
-    assert_eq!(enum_.timer, TimerKind::Continuous);
+    assert_eq!(enum_.timer, "continuous");
+}
+
+#[test]
+fn a_steady_state_query_shows_its_hourly_due() {
+    let mut app = scheduler_app(&["eth0"], 120);
+    // The enumeration question at the steady state (RFC 6762 §5.2's
+    // one-per-hour cap): no cached answer exists for it in this
+    // fixture, so no cache maintenance competes, and the row keeps its
+    // hourly due — a settled query reads settled, not stopped.
+    let entry = app
+        .scheduler
+        .continuous_mut()
+        .get_mut(&(ENUM_SERVICE.to_ascii_lowercase(), rtype::PTR))
+        .expect("enumeration continuous query");
+    entry.next_due = Instant::now() + Duration::from_secs(3600);
+    let enum_ = row(&app, ENUM_SERVICE, rtype::PTR);
+    assert_eq!(enum_.timer, "continuous");
+    let secs = enum_.due_in_secs.expect("hourly due");
+    assert!((3595..=3600).contains(&secs), "due in {secs}s");
 }
 
 #[test]
@@ -140,9 +159,9 @@ fn a_maintenance_row_carries_its_attempt_count() {
     app.maintain_expiring();
     app.flush_outbox();
     let srv = row(&app, "Test._http._tcp.local", rtype::SRV);
-    assert_eq!(srv.timer, TimerKind::Maintenance);
-    assert_eq!(srv.attempt, 1);
-    // Rendered as n/4 in the overlay.
+    assert_eq!(srv.timer, "maintenance");
+    assert_eq!(srv.attempt, "1/4");
+    // Rendered in the overlay.
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 160, 40).join("\n");
     let line = text
@@ -156,7 +175,8 @@ fn a_maintenance_row_carries_its_attempt_count() {
 fn an_interest_without_a_schedule_sorts_last() {
     let mut app = scheduler_app(&["eth0"], 120);
     // A foreign question for a name nobody owns: provenance records it,
-    // no schedule ever does.
+    // no schedule ever does, so DUE stays blank, not "expired" (#509:
+    // "expired" is only for a lapsed local demand).
     app.ingest_event(&query_event(
         "gone._http._tcp.local.",
         rtype::PTR,
@@ -165,18 +185,28 @@ fn an_interest_without_a_schedule_sorts_last() {
         Vec::new(),
         remote_source(),
     ));
+    // A lapsed one: we transmitted for it once, but no schedule exists.
+    app.note_query(
+        "dropped._ipp._tcp.local",
+        rtype::PTR,
+        crate::app::OwnQuery::Transmitted,
+        Instant::now() - Duration::from_secs(600),
+    );
     let rows = app.scheduler_rows();
     let unscheduled: Vec<&SchedulerRow> = rows.iter().filter(|r| r.due_in_secs.is_none()).collect();
-    assert_eq!(unscheduled.len(), 1, "one observed-only interest");
-    assert_eq!(unscheduled[0].timer, TimerKind::Expired);
+    assert_eq!(unscheduled.len(), 2, "two interests without a schedule");
+    // Unscheduled rows sort by their last event, newest first: the
+    // observed one, then the lapsed one.
+    assert_eq!(unscheduled[0].timer, "—", "never scheduled");
+    assert_eq!(unscheduled[1].timer, "expired", "lapsed local demand");
     assert_eq!(
         rows.last().map(|r| r.name.trim_end_matches('.')),
-        Some("gone._http._tcp.local")
+        Some("dropped._ipp._tcp.local")
     );
     // Scheduled interests come first, soonest on top.
     assert!(rows
         .iter()
-        .take(rows.len() - 1)
+        .take(rows.len() - 2)
         .all(|r| r.due_in_secs.is_some()));
 }
 

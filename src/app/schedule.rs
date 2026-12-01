@@ -558,14 +558,29 @@ impl App {
                     .copied()
                     .unwrap_or(key.0.as_str())
                     .to_string();
+                // DUE's rule (#509): "expired" is only for a lapsed local
+                // demand; an interest mex never scheduled stays blank.
+                let had_local_demand = view
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| s.transmitted.is_some() || s.suppressed.is_some());
+                let timer = match (view.timer, had_local_demand) {
+                    (TimerKind::Expired, false) => "—".to_string(),
+                    (t, _) => t.as_str().to_string(),
+                };
+                let attempt = if view.timer == TimerKind::Maintenance {
+                    format!("{}/{}", view.attempt, MAINTENANCE_ATTEMPTS)
+                } else {
+                    "—".to_string()
+                };
                 SchedulerRow {
                     rtype_str: browse::rtype_label(key.1),
                     name: format!("{}.", browse::unescape_name(&name)),
-                    timer: view.timer,
+                    timer,
                     due_in_secs: view
                         .next_due
                         .map(|d| d.saturating_duration_since(now).as_secs()),
-                    attempt: view.attempt,
+                    attempt,
                     ifaces: view.continuous_ifaces.clone(),
                     startup_qu: view.startup_qu,
                     last_event_secs: view
@@ -575,14 +590,17 @@ impl App {
             })
             .collect();
         rows.sort_by(|a, b| {
-            // Scheduled soonest first, then terminal interests by their
-            // last event; name and type keep the order stable and
-            // deterministic when everything else ties.
+            // Scheduled soonest first, then terminal interests newest
+            // first (no event last), name and type keep the order
+            // stable and deterministic when everything else ties.
             let by_due = match (a.due_in_secs, b.due_in_secs) {
                 (Some(x), Some(y)) => x.cmp(&y),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => b.last_event_secs.cmp(&a.last_event_secs),
+                (None, None) => a
+                    .last_event_secs
+                    .unwrap_or(u64::MAX)
+                    .cmp(&b.last_event_secs.unwrap_or(u64::MAX)),
             };
             by_due
                 .then_with(|| {
@@ -1244,41 +1262,39 @@ impl App {
             .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
             .and_then(|(k, e)| {
                 // Every tick that sends, with its interfaces (empty: every
-                // usable interface): the query's, and each interface startup's.
+                // usable interface) and QU next send: the query's, and
+                // each interface startup's.
                 let candidates = self.candidate_ifaces(k, &usable);
                 let stream = self
                     .scheduler
                     .continuous_ifaces(k, &usable, &candidates)
-                    .map(|ifaces| (e.next_due, ifaces));
-                let ticks: Vec<(Instant, Vec<String>)> = stream
+                    .map(|ifaces| (e.next_due, ifaces, false));
+                let ticks: Vec<(Instant, Vec<String>, bool)> = stream
                     .into_iter()
                     .chain(
                         self.scheduler
                             .interface_startups
                             .iter()
                             .filter(|((lk, _), _)| lk == k)
-                            .map(|((_, iface), ls)| (ls.next_due, vec![iface.clone()])),
+                            .map(|((_, iface), ls)| (ls.next_due, vec![iface.clone()], ls.qu)),
                     )
                     .collect();
-                let due = ticks.iter().map(|(at, _)| *at).min()?;
-                // The interfaces the earliest tick asks, across the ticks due
-                // then (interface startups share their first delay).
+                let due = ticks.iter().map(|(at, _, _)| *at).min()?;
+                // The interfaces the earliest tick asks, across the ticks
+                // due then (interface startups share their first delay),
+                // and whether one of those ticks is a startup whose next
+                // send asks QU (RFC 6762 §5.4, #533): the QU mark rides
+                // the row only with the interfaces that send.
                 let mut ifaces = BTreeSet::new();
-                for (_, tick) in ticks.iter().filter(|(at, _)| *at == due) {
+                let mut qu = false;
+                for (_, tick, tick_qu) in ticks.iter().filter(|(at, _, _)| *at == due) {
                     if tick.is_empty() {
                         ifaces.extend(usable.iter().cloned());
                     } else {
                         ifaces.extend(tick.iter().cloned());
                     }
+                    qu = qu || *tick_qu;
                 }
-                // A startup's next send asks QU when the interface became
-                // usable (RFC 6762 §5.4, #533); the overlay marks it.
-                let qu = self
-                    .scheduler
-                    .interface_startups
-                    .iter()
-                    .filter(|((lk, _), _)| lk == k)
-                    .any(|(_, ls)| ls.qu);
                 Some((due, ifaces, qu))
             });
         // The interfaces a partial continuous query asks (#510): named only when they

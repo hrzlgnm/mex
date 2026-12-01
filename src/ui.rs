@@ -21,7 +21,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use crate::anomalies::Anomaly;
-use crate::app::{App, DisplayItem, DragMode, Focus, SchedulerRow, TimerKind};
+use crate::app::{App, DisplayItem, DragMode, Focus, SchedulerRow};
 use crate::devices::{AddressBook, DeviceName};
 use std::collections::HashSet;
 

@@ -27,7 +27,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         .max()
         .unwrap_or(1)
         .clamp(6, 24) as u16;
-    let timer_w = TimerKind::Maintenance.as_str().chars().count() as u16;
+    // The widest TIMER word ("maintenance"); the cells are composed on
+    // the app side, so the UI sizes to the word it renders.
+    let timer_w = "maintenance".chars().count() as u16;
     let due_w = 8u16;
     // Inner width less the fixed columns and the five gaps between the
     // six columns: what the QUESTION cell gets, and the pan limit.
@@ -69,9 +71,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
                 Cell::from(r.rtype_str.clone()),
                 // The one column that pans.
                 Cell::from(shift_str(&r.name, hscroll)),
-                Cell::from(r.timer.as_str()),
+                Cell::from(r.timer.clone()),
                 Cell::from(due_text(r)).style(Style::default().fg(Color::Green)),
-                Cell::from(attempt_text(r)),
+                Cell::from(r.attempt.clone()),
                 ifaces,
             ])
             .style(row_style(r))
@@ -122,16 +124,6 @@ fn due_text(r: &SchedulerRow) -> String {
     r.due_in_secs
         .map(fmt_qage)
         .unwrap_or_else(|| "—".to_string())
-}
-
-/// The ATTEMPT cell: maintenance attempts spent of the RFC 6762 §5.2
-/// four, blank unless cache maintenance owns the row.
-fn attempt_text(r: &SchedulerRow) -> String {
-    if r.timer == TimerKind::Maintenance {
-        format!("{}/{}", r.attempt, crate::app::MAINTENANCE_ATTEMPTS)
-    } else {
-        "—".to_string()
-    }
 }
 
 /// The IFACES cell: the interfaces the next send asks, with an

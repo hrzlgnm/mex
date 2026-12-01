@@ -396,8 +396,8 @@ pub struct InterestSummary {
 }
 
 /// One render-ready row of the scheduler overlay (#548): an interest
-/// with the schedule that asks it. All schedule lookups happen on
-/// `App`; the UI only lays the cells out.
+/// with the schedule that asks it. All schedule lookups and cell
+/// composition happen on `App`; the UI only lays the cells out.
 #[derive(Clone, Debug)]
 pub struct SchedulerRow {
     /// Record type label (PTR, SRV, …).
@@ -406,14 +406,15 @@ pub struct SchedulerRow {
     /// continuous query keeps it, the scheduler's ASCII-folded key
     /// otherwise.
     pub name: String,
-    /// Owning timer word: the continuous query, cache maintenance, or
-    /// neither (terminal).
-    pub timer: TimerKind,
+    /// TIMER cell: `continuous`, `maintenance`, or `expired` — the
+    /// last only for a lapsed local demand (DUE's rule), blank for an
+    /// interest mex never scheduled.
+    pub timer: String,
     /// Seconds until the next send, when a schedule owns the row.
     pub due_in_secs: Option<u64>,
-    /// Cache-maintenance attempts already spent on the row's interest
-    /// (RFC 6762 §5.2: four, then expiry).
-    pub attempt: u8,
+    /// ATTEMPT cell: maintenance attempts spent of the RFC 6762 §5.2
+    /// four (`n/4`), blank unless cache maintenance owns the row.
+    pub attempt: String,
     /// The interfaces the next send asks, when fewer than every usable
     /// one (#510); empty when it asks them all, or asks nothing.
     pub ifaces: Vec<String>,
@@ -637,8 +638,7 @@ struct RowMaintenance {
 }
 
 /// Maintenance queries per row before it is left to expire (RFC 6762 §5.2).
-/// `pub(crate)`: the scheduler overlay renders its attempt cells from it.
-pub(crate) const MAINTENANCE_ATTEMPTS: u8 = 4;
+const MAINTENANCE_ATTEMPTS: u8 = 4;
 
 fn maintenance_row(rec: &browse::RawRecord) -> MaintenanceRow {
     (

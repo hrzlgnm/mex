@@ -266,7 +266,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
 | `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |
 | `s` | scheduler overlay: every interest mex holds with the schedule that asks it — continuous query or cache maintenance, next-due age, maintenance attempt (`n/4`), the interfaces a partial query or interface startup asks (a startup's QU next send marked), the transmit hold in the title; does nothing in passive/capture mode, where nothing is ever scheduled |
-| `q` / `Esc` / `Ctrl+C` | quit (`d` / `Esc` closes the overlay first) |
+| `q` / `Esc` / `Ctrl+C` | quit (`d` / `s` / `Esc` closes the overlay first) |
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |
 | mouse drag on pane borders | resize panes |
 | mouse click | focus pane + move cursor (host header folds) |
