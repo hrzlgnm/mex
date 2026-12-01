@@ -137,7 +137,7 @@ fn known_answers_with_spaces_are_sent() {
 #[test]
 fn oversized_ka_list_truncates_but_keeps_question() {
     // A dense network must not EMSGSIZE the refresh into silence:
-    // known answers shed to the RFC 6762 §17 cap, question intact.
+    // the Known-Answer list truncated to the packet cap, question intact.
     let kas: Vec<KnownAnswer> = (0..2000)
         .map(|i| KnownAnswer {
             target: format!("instance-{i:05}._http._tcp.local"),
@@ -672,10 +672,10 @@ fn encode_failure_ends_the_query_at_either_build() {
 }
 
 #[test]
-fn shedding_keeps_as_many_known_answers_as_fit() {
-    // Every known answer shed may draw an answer mex already holds, so a
-    // question too large alone keeps the longest prefix that fits, not a
-    // halving of it (#542).
+fn a_truncated_known_answer_list_keeps_as_many_as_fit() {
+    // Every known answer left out may draw an answer mex already holds,
+    // so a question too large alone keeps the longest prefix that fits,
+    // not a halving of it (#542).
     let req = dense_ptr_query();
     let bytes = encode_query(&req, "").unwrap();
     assert!(bytes.len() <= MAX_QUERY_BYTES);
@@ -977,9 +977,10 @@ fn a_large_batch_never_needs_ip_fragments() {
 
 #[test]
 fn own_send_reports_only_the_known_answers_on_the_wire() {
-    // A question too large alone sheds known answers. `known-answer-ignored`
-    // reads `OwnSend::known_answers`, so a shed one must not be reported:
-    // a responder answering it did nothing wrong.
+    // A question too large alone has its Known-Answer list truncated.
+    // `known-answer-ignored` reads `OwnSend::known_answers`, so one left
+    // out must not be reported: a responder answering it did nothing
+    // wrong.
     let batch = [dense_ptr_query()];
     let sent = send_on_all_interfaces(
         &FakeSocket::default(),
@@ -1002,7 +1003,7 @@ fn own_send_reports_only_the_known_answers_on_the_wire() {
         .iter()
         .map(|k| k.rdata.trim_end_matches('.').to_string())
         .collect();
-    assert!(!on_wire.is_empty() && on_wire.len() < 2000, "some shed");
+    assert!(!on_wire.is_empty() && on_wire.len() < 2000, "truncated");
     let reported: Vec<String> = own
         .known_answers
         .iter()
@@ -1015,7 +1016,7 @@ fn own_send_reports_only_the_known_answers_on_the_wire() {
 }
 
 #[test]
-fn a_question_too_large_alone_sheds_known_answers_in_its_own_packet() {
+fn a_question_too_large_alone_truncates_its_known_answers_in_its_own_packet() {
     let batch = [
         ask("Inst._http._tcp.local", TYPE::SRV),
         dense_ptr_query(),
@@ -1059,7 +1060,7 @@ fn a_codec_failure_ends_the_batch_without_a_panic() {
     let packets = encode_batch_into(&mut LimitedSink::new(first_writes), &batch, "");
     assert_eq!(packets.len(), 1);
     assert_eq!(packets[0].asked, [0]);
-    // An oversized question whose shedding retry fails is dropped too.
+    // An oversized question whose truncation retry fails is dropped too.
     let big = [dense_ptr_query()];
     let mut probe = LimitedSink::new(usize::MAX);
     let req = &big[0];
@@ -1072,7 +1073,7 @@ fn a_codec_failure_ends_the_batch_without_a_panic() {
     build_query_into(&mut probe, &qname, req.record_type, req.qu, &kas).unwrap();
     let alone_writes = usize::MAX - probe.budget;
     // Room for the first full build twice (the trial and the alone
-    // build), then the shedding retry runs out.
+    // build), then the truncation retry runs out.
     assert!(encode_batch_into(&mut LimitedSink::new(2 * alone_writes), &big, "").is_empty());
 }
 

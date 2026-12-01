@@ -400,9 +400,10 @@ pub struct OwnSend {
     pub sent_at: Instant,
     /// The known answers the copy listed (#443): owner name, PTR target
     /// and TTL, as scoped to its interface. Only those on the wire: a
-    /// question too large for one packet (`send::MAX_QUERY_BYTES`) sheds
-    /// some, and a responder answering a shed one ignored nothing, so
-    /// `known-answer-ignored` must not count it.
+    /// question too large for one packet (`send::MAX_QUERY_BYTES`) has
+    /// its Known-Answer list truncated, and a responder answering a
+    /// record left out ignored nothing, so `known-answer-ignored` must
+    /// not count it.
     pub known_answers: Vec<(String, String, u32)>,
 }
 

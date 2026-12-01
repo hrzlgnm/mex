@@ -261,9 +261,9 @@ terms where they exist, mex's own marked there.
   1452 bytes of UDP payload (a 1500-byte MTU less IPv6 and UDP headers,
   #542: §17 sizes messages to the interface MTU, and a fragmented packet
   may carry only one record), splitting at question boundaries; only a
-  question too large alone sheds known answers, the fewest that make it
-  fit, and its `OwnSend` lists only those sent. The send budget counts
-  packets.
+  question too large alone gets a truncated Known-Answer list (as many
+  as fit; no TC bit or follow-up packets yet, #544), and its `OwnSend`
+  lists only those sent. The send budget counts packets.
   The manual query sends its own one-question batch at once.
 * Cache maintenance (`Scheduler::maintenance`, per row in
   `maintenance_rows`): re-ask at ~80/85/90/95% of TTL with 0–2% random

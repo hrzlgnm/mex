@@ -262,7 +262,7 @@ pub(super) fn send_on_all_interfaces(
                         v6: family == Family::V6,
                         sent_at: now,
                         // Only those the packet holds: a question too
-                        // large alone sheds some.
+                        // large alone has its Known-Answer list truncated.
                         known_answers,
                     });
                     if failures.record_success(family, iface).is_some() {
@@ -409,11 +409,11 @@ impl WireQuestion {
 /// Names compress against byte-identical repeats (differing-case names
 /// are written in full, so wire case is preserved), which keeps dense
 /// known-answer lists small. If the packet still exceeds
-/// `MAX_QUERY_BYTES`, known answers are shed — never the question — and
-/// the cut is logged: a short refresh still elicits answers, while a
-/// dropped one would lose the refresh silently (EMSGSIZE on send, past
-/// the 65507-byte kernel limit). Full multipacket known-answer
-/// suppression (RFC 6762 §7.2, TC-bit follow-ups) is future work.
+/// `MAX_QUERY_BYTES`, its Known-Answer list is truncated (never the
+/// question) and the cut is logged: a short refresh still elicits
+/// answers, while a dropped one would lose the refresh silently.
+/// Multipacket Known-Answer Suppression (RFC 6762 §7.2, the TC bit and
+/// follow-up Known-Answer packets) is #544.
 ///
 /// The send path packs batches (`encode_batch`); this one-question form
 /// is the tests' view of a single question on the wire.
@@ -434,9 +434,8 @@ pub(super) fn encode_query_into(
     encode_alone(sink, question, &req.name).map(|(bytes, _)| bytes)
 }
 
-/// One question in a packet of its own, shedding known answers (the
-/// fewest that bring it within `MAX_QUERY_BYTES`, logged), never the
-/// question.
+/// One question in a packet of its own, its Known-Answer list truncated
+/// to as many as fit `MAX_QUERY_BYTES` (logged), never the question.
 /// Returns the packet and the question as it went out (its known answers
 /// cut to those that fit).
 fn encode_alone(
@@ -447,7 +446,7 @@ fn encode_alone(
     let mut bytes = build_packet_into(sink, &[&q])?;
     if bytes.len() > MAX_QUERY_BYTES {
         // Keep the longest prefix of known answers that fits, by binary
-        // search: every one shed may draw an answer we already hold.
+        // search: every one left out may draw an answer we already hold.
         // `fits` known answers fit, `over` don't.
         let all = std::mem::take(&mut q.kas);
         let total = all.len();
@@ -485,7 +484,7 @@ pub(super) struct BatchPacket {
     /// The indexes (into the batch) of the questions it asks.
     pub(super) asked: Vec<usize>,
     /// The known answers it lists, as (question name, PTR target, TTL):
-    /// only those that fit, so a question that shed some reports only
+    /// only those that fit, so a truncated Known-Answer list reports only
     /// what went out (`known-answer-ignored` reads them).
     pub(super) known_answers: Vec<(String, String, u32)>,
 }
@@ -514,7 +513,7 @@ impl BatchPacket {
 /// compressed across the packet. A packet that would exceed
 /// `MAX_QUERY_BYTES` is closed and the question moves on to the next one,
 /// whole with its known answers; only a question too large on its own
-/// sheds known answers. An unencodable question is skipped (logged), the
+/// has its Known-Answer list truncated. An unencodable question is skipped (logged), the
 /// rest still sent. A codec failure ends the batch: what was encoded
 /// before it is kept.
 pub(super) fn encode_batch(batch: &[QueryRequest], egress_iface: &str) -> Vec<BatchPacket> {
@@ -563,7 +562,8 @@ pub(super) fn encode_batch_into(
             open_idx.push(i);
             open_bytes = bytes;
         } else {
-            // Too large even alone: its own packet, known answers shed.
+            // Too large even alone: its own packet, its Known-Answer
+            // list truncated.
             let Some((bytes, question)) = encode_alone(sink, question, &req.name) else {
                 break;
             };
