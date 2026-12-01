@@ -20,6 +20,25 @@ fn scheduler_app(ifaces: &[&str], ttl: u32) -> App {
     app
 }
 
+/// The base fixture plus a second service type, so the overlay's list
+/// outgrows a short terminal: #550 removed the address rows that used
+/// to fill the continuous section.
+fn scrollable_overlay_app() -> App {
+    let mut app = scheduler_app(&["eth0"], 120);
+    ingest(
+        &mut app,
+        &raw_record(
+            "_ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "P._ipp._tcp.local.",
+            4500,
+        ),
+    );
+    app.send_queries();
+    app
+}
+
 /// Make every continuous query, at the steady state or not, due now.
 fn every_stream_due(app: &mut App) {
     let now = Instant::now() - Duration::from_millis(1);
@@ -289,7 +308,7 @@ fn overlay_lines(app: &App) -> usize {
 
 #[test]
 fn overlay_scroll_keys_stay_clamped() {
-    let mut app = scheduler_app(&["eth0"], 120);
+    let mut app = scrollable_overlay_app();
     press(&mut app, KeyCode::Char('s'));
     // Past the end on a short terminal: clamped at render time so the
     // last line lands on the last viewport row.
@@ -311,7 +330,7 @@ fn overlay_scroll_keys_stay_clamped() {
 
 #[test]
 fn the_title_shows_where_the_viewport_sits_when_it_scrolls() {
-    let mut app = scheduler_app(&["eth0"], 120);
+    let mut app = scrollable_overlay_app();
     press(&mut app, KeyCode::Char('s'));
     // Tall enough to fit: no indicator.
     let fits = screen(&app, 160, 40).join("\n");
