@@ -250,8 +250,8 @@ sighting no longer creates it.
   Child modules per pane: `services`, `records`, `questions`, `hex`,
   `diagnostics` (overlay), `scheduler` (overlay, #548: every interest
   with the schedule that asks it, one section per timer word —
-  continuous, cache refresh, expired; never-scheduled interests stay
-  out; each header carries its row count in the Hosts pane's
+  continuous, paused, cache refresh, expired; never-scheduled interests
+  stay out; each header carries its row count in the Hosts pane's
   group-header notation (`continuous (4)`), the title never the
   internal maps' sizes — the home of
   what the Questions pane's
@@ -368,12 +368,14 @@ terms where they exist, mex's own marked there.
   #548; the timer word for cache maintenance is `cache refresh`) shows
   the continuous query (`continuous`) only when that
   tick, or one of the question's interface startups, sends on some
-  interface (never in passive mode or while
-  transmission is on hold), and comes before any pending cache
+  interface (never in passive mode), and comes before any pending cache
   maintenance; otherwise the cache maintenance (`cache refresh`,
-  pending or projected), or none. One on fewer than every usable
-  interface names them (a row under the `continuous` section, `… wlan0`,
-  #510), in the scheduler overlay and the dump's `interfaces`.
+  pending or projected), or none. While transmission is on hold the
+  continuous interest keeps its word as `paused` with no due, rather
+  than reading `expired`: the hold lapses nothing. One on fewer than
+  every usable interface names them (a row under the `continuous`
+  section, `… wlan0`, #510), in the scheduler overlay and the dump's
+  `interfaces`.
 * Unique records' continuous queries ask only on their candidate
   interfaces, where their interest was seen (#511,
   `App::candidate_ifaces`): an instance's SRV/TXT on the interfaces its

@@ -110,12 +110,19 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
             );
         }
         let ifaces = Cell::from(ifaces_text(r, &usable)).style(Style::default().fg(Color::Gray));
+        // Green marks a deadline. A row without one (paused, lapsed, or
+        // nothing scheduled) keeps the row's own dim styling and an
+        // uncoloured dash, so the colour never promises a send.
+        let due = match r.due_in_secs {
+            Some(_) => Cell::from(due_text(r)).style(Style::default().fg(Color::Green)),
+            None => Cell::from(due_text(r)),
+        };
         body.push(
             Row::new(vec![
                 Cell::from(r.rtype_str.clone()),
                 // The one column that pans.
                 Cell::from(shift_str(&r.name, hscroll)),
-                Cell::from(due_text(r)).style(Style::default().fg(Color::Green)),
+                due,
                 Cell::from(r.attempt.clone()),
                 ifaces,
             ])

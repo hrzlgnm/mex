@@ -799,6 +799,35 @@ fn a_three_line_terminal_reports_no_range() {
 }
 
 #[test]
+fn a_transmit_hold_lists_continuous_interests_as_paused() {
+    // The hold names itself in the title; the rows it stops keep their
+    // continuous interest as `paused` with no due, instead of claiming
+    // the demand expired.
+    let mut app = scheduler_app(&["eth0"], 120);
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    let rows = app.scheduler_rows();
+    assert!(
+        !rows.iter().any(|r| r.timer == "expired"),
+        "a hold lapses nothing: {:?}",
+        rows.iter().map(|r| (&r.name, &r.timer)).collect::<Vec<_>>()
+    );
+    let enum_ = row(&app, ENUM_SERVICE, rtype::PTR);
+    assert_eq!(enum_.timer, "paused");
+    assert!(enum_.due_in_secs.is_none());
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    assert!(
+        text.lines().any(|l| l.contains("paused (")),
+        "no paused section:\n{text}"
+    );
+    // Sending resumes: the interest is a continuous query again.
+    app.query_tx.transmit().pin(true, false);
+    app.send_queries();
+    assert_eq!(row(&app, ENUM_SERVICE, rtype::PTR).timer, "continuous");
+}
+
+#[test]
 fn an_empty_plan_says_so() {
     let mut app = App::new().unwrap();
     press(&mut app, KeyCode::Char('s'));

@@ -286,12 +286,15 @@ pub(crate) enum OwnQuery {
 }
 
 /// Which schedule owns an interest's next query: the cache maintenance
-/// query, the continuous query, or neither (terminal). Read
-/// from the live `maintenance`/`continuous` maps, never stored.
+/// query, the continuous query, neither (terminal), or — while a
+/// transmit hold keeps every schedule from sending — the continuous
+/// query still owning it, paused. Read from the live
+/// `maintenance`/`continuous` maps, never stored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TimerKind {
     Maintenance,
     Continuous,
+    Paused,
     Expired,
 }
 
@@ -303,6 +306,10 @@ impl TimerKind {
             // maintenance", the timer says what the user sees happen.
             TimerKind::Maintenance => "cache refresh",
             TimerKind::Continuous => "continuous",
+            // A continuous interest during a transmit hold: its schedule
+            // is still the one that owns it, no send is due (RFC 6762
+            // §5.2 pauses), and "expired" would claim the demand lapsed.
+            TimerKind::Paused => "paused",
             TimerKind::Expired => "expired",
         }
     }

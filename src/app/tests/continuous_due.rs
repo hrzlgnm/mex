@@ -144,6 +144,19 @@ fn no_continuous_due_while_transmission_is_on_hold() {
     assert_ne!(srv_view(&app).timer, TimerKind::Continuous);
 }
 
+#[test]
+fn a_transmit_hold_pauses_the_continuous_interest_instead_of_expiring_it() {
+    // The hold stops every send, but it lapses nothing: the interest
+    // still owns its continuous query, so it reads paused, not expired
+    // (the word the glossary reserves for a lapsed local demand).
+    let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    let enum_ = app.interest_view(&(ENUM_SERVICE.to_string(), rtype::PTR));
+    assert_eq!(enum_.timer, TimerKind::Paused);
+    assert!(enum_.next_due.is_none());
+}
+
 // --- #510: a partial continuous query names its interfaces ---
 
 fn ptr_view(app: &App) -> InterestView {

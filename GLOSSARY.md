@@ -230,15 +230,18 @@ _Avoid_: manual refresh
 
 **Transmit hold** (_mex_):
 The state where no IP family can send (no usable interface on either).
-Both schedules pause, and discovery restarts when sending resumes.
+Both schedules pause, and discovery restarts when sending resumes. The
+scheduler overlay lists a continuous interest that the hold stops as
+`paused`, not `expired`.
 
 **DUE**:
 The scheduler overlay's sections and their rows (`s`, #548) saying when
 mex next asks a question and which schedule owns it: `continuous` for
 the continuous query (naming the interfaces when fewer than every
-usable one), `cache refresh` for cache maintenance, or `expired` —
-only for a lapsed local demand; an interest mex never scheduled is not
-shown at all. The Questions pane
+usable one), `paused` for a continuous interest no send can happen for
+while transmission is on hold, `cache refresh` for cache maintenance,
+or `expired` — only for a lapsed local demand; an interest mex never
+scheduled is not shown at all. The Questions pane
 showed it until #548 moved it there, keeping only LAST (who asked
 when). The state dump's interest `timer` uses the same words, and its
 `interfaces` the same names.

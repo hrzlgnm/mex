@@ -630,7 +630,7 @@ impl App {
     /// the plan (DUE's
     /// #509 rule; observed-only questions stay in the sightings and the
     /// dump). Rows come out grouped by timer word for the overlay's
-    /// sections (continuous, cache refresh, expired), soonest on top
+    /// sections (continuous, paused, cache refresh, expired), soonest on top
     /// within a section, newest first among the lapsed. The UI stays
     /// rendering-only.
     pub fn scheduler_rows(&self) -> Vec<SchedulerRow> {
@@ -695,10 +695,13 @@ impl App {
                 // to the name tiebreak.
                 let section = match timer.as_str() {
                     "continuous" => 0u8,
-                    "cache refresh" => 1,
+                    // A continuous interest held by the transmit hold:
+                    // right behind what discovery asks now.
+                    "paused" => 1,
+                    "cache refresh" => 2,
                     // Never-scheduled interests are filtered out above;
                     // the arm only keeps the match total.
-                    _ => 2,
+                    _ => 3,
                 };
                 let row = SchedulerRow {
                     rtype_str: browse::rtype_label(key.1),
@@ -722,11 +725,11 @@ impl App {
             })
             .collect();
         // Sections in plan order (#548): what discovery asks, what the
-        // TTLs keep alive, then the lapsed local demand. Within a
-        // section scheduled rows sit soonest on top by their exact
-        // deadlines, lapsed ones newest first (no event last); name and
-        // type keep the order stable and deterministic when everything
-        // else ties.
+        // transmit hold has paused, what the TTLs keep alive, then the
+        // lapsed local demand. Within a section scheduled rows sit
+        // soonest on top by their exact deadlines, lapsed ones newest
+        // first (no event last); name and type keep the order stable and
+        // deterministic when everything else ties.
         rows.sort_by(|a, b| cmp_row_key(&a.0, &b.0));
         rows.into_iter().map(|(_, row)| row).collect()
     }
@@ -1589,6 +1592,12 @@ impl App {
             // (except passive mode, which never transmits).
             (None, None) => match self.projected_due(index, &key) {
                 Some(proj) => (TimerKind::Maintenance, Some(proj)),
+                // A transmit hold paused the continuous query; the
+                // interest still owns it and comes back when sending
+                // resumes, so it is not expired.
+                None if self.scheduler.transmit_held && index.continuous.contains_key(&key) => {
+                    (TimerKind::Paused, None)
+                }
                 None => (TimerKind::Expired, None),
             },
         };
