@@ -117,10 +117,12 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     }
     // The plan's stage, so every row's interfaces read against it: a
     // row naming a subset of these asks partially, one naming them all
-    // asks everywhere.
-    if !usable.is_empty() {
-        title.push_str(&format!(" · on {}", usable.join(",")));
-    }
+    // asks everywhere. A host with no usable interface has no stage to
+    // name.
+    title.push_str(&match usable.is_empty() {
+        false => format!(" · on {}", usable.join(",")),
+        true => String::new(),
+    });
     // Where the viewport sits, whenever the list scrolls (#548): the
     // first and last visible line of the whole, so a long plan never
     // loses the reader.
@@ -140,15 +142,15 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         Constraint::Length(ifaces_w),
     ];
     let table = Table::new(body, widths)
-        .header(if empty {
-            Row::new(vec![Cell::from("")])
-        } else {
+        // The header shows even over an empty plan: the columns explain
+        // what will fill them, and `No interests yet` sits beneath.
+        .header(
             Row::new(vec!["TYPE", "QUESTION", "DUE", "MISSED", "IFACES"]).style(
                 Style::default()
                     .add_modifier(Modifier::BOLD)
                     .fg(Color::Cyan),
-            )
-        })
+            ),
+        )
         .block(
             Block::default()
                 .borders(Borders::ALL)

@@ -133,13 +133,17 @@ impl App {
         if no_ctrl_alt && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')) {
             if !self.passive {
                 self.view_state.show_scheduler = !self.view_state.show_scheduler;
-                if self.view_state.show_scheduler {
-                    self.view_state.show_diagnostics = false;
-                    self.layout.scheduler_scroll.set(0);
-                    self.layout.scheduler_hscroll.set(0);
-                    self.view_state.drag = DragMode::None;
-                    self.view_state.hover.set(DragMode::None);
-                }
+                // Mutually exclusive with the diagnostics overlay: each
+                // owns all input while open, and the scheduler starts
+                // unscrolled either way. Opening is the only moment this
+                // clears anything, and closing finds it already clear.
+                self.view_state.show_diagnostics = false;
+                self.layout.scheduler_scroll.set(0);
+                self.layout.scheduler_hscroll.set(0);
+                // The overlay owns all input while open: drop any active
+                // resize so borders behind it never glow.
+                self.view_state.drag = DragMode::None;
+                self.view_state.hover.set(DragMode::None);
             }
             return;
         }

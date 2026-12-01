@@ -517,6 +517,19 @@ fn the_wheel_scrolls_and_pans_the_open_overlay() {
 }
 
 #[test]
+fn a_host_without_usable_interfaces_names_no_stage() {
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &[]);
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 120, 40).join("\n");
+    let title = text
+        .lines()
+        .find(|l| l.contains(" Scheduler: "))
+        .unwrap_or_else(|| panic!("no title:\n{text}"));
+    assert!(!title.contains(" on "), "no stage to name:\n{title}");
+}
+
+#[test]
 fn an_empty_plan_says_so() {
     let mut app = App::new().unwrap();
     press(&mut app, KeyCode::Char('s'));
@@ -569,15 +582,26 @@ fn the_questions_pane_keeps_four_columns_and_uses_the_freed_width() {
     select_instance(&mut app, "Test");
     // A question row with a name long enough that the DUE column's
     // width (8 here, up to 40 with interfaces named) used to squeeze it
-    // out of the QUESTION cell.
+    // out of the QUESTION cell, and one whose type label no code maps
+    // to (`TYPEnn` all round-trip, so nothing real gets here): the pane
+    // renders whatever it holds, with a blank LAST rather than a panic.
     let long = format!("{}.local.", "a".repeat(29));
-    app.services[0].questions = vec![(
-        long.clone(),
-        "SRV".to_string(),
-        remote_source(),
-        Instant::now(),
-        Vec::new(),
-    )];
+    app.services[0].questions = vec![
+        (
+            long.clone(),
+            "SRV".to_string(),
+            remote_source(),
+            Instant::now(),
+            Vec::new(),
+        ),
+        (
+            "opaque.local.".to_string(),
+            "?".to_string(),
+            remote_source(),
+            Instant::now(),
+            Vec::new(),
+        ),
+    ];
     let buf = render_to_buffer(&app, 120, 40);
     let text = rect_text(&buf, app.layout.questions_rect.get());
     assert!(text.contains("LAST"), "header shows LAST:\n{text}");
@@ -590,4 +614,11 @@ fn the_questions_pane_keeps_four_columns_and_uses_the_freed_width() {
         text.contains(long.trim_end_matches('.')),
         "the name keeps DUE's width:\n{text}"
     );
+    let opaque = text
+        .lines()
+        .map(|l| l.trim_matches('│'))
+        .find(|l| l.starts_with("?"))
+        .unwrap_or_else(|| panic!("no opaque row:\n{text}"))
+        .to_string();
+    assert!(opaque.contains("—"), "a blank LAST, not a panic: {opaque}");
 }
