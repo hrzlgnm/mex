@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.1.1](https://github.com/hrzlgnm/mex/compare/v2.1.0...v2.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* cap query packets at 1452 bytes so they never fragment ([#543](https://github.com/hrzlgnm/mex/issues/543)) ([b154342](https://github.com/hrzlgnm/mex/commit/b154342fcb9eacf1e309ea9a18643bd2c1d8b51b))
+
+
+### Dependencies
+
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to 970a96e ([#546](https://github.com/hrzlgnm/mex/issues/546)) ([3572a75](https://github.com/hrzlgnm/mex/commit/3572a75eeeea97102d18420de6e7ac91b5433df0))
+* update taiki-e/install-action action to v2.90.12 ([#547](https://github.com/hrzlgnm/mex/issues/547)) ([ef945ad](https://github.com/hrzlgnm/mex/commit/ef945ad942b88051ef171d121fbb494cee942775))
+
 ## [2.1.0](https://github.com/hrzlgnm/mex/compare/v2.0.0...v2.1.0) (2026-11-30)
 
 
