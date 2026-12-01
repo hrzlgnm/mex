@@ -203,14 +203,15 @@ fn questions_pane_shows_last() {
         raw_bytes: vec![0x01, 0x02],
         source: remote_source(),
     });
-    // Backdate the last transmit past the old fixed column width:
-    // the full kind word must survive, not clip.
+    // Backdate the last transmit a week: `10080m00s transmitted` (21
+    // cells) must survive whole — the full kind word, and within the
+    // LAST column's 24-cell cap.
     if let Some(s) = app
         .scheduler
         .query_history_mut()
         .get_mut(&("test._http._tcp.local".to_string(), rtype::SRV))
     {
-        s.transmitted = Some(Instant::now() - Duration::from_secs(4000));
+        s.transmitted = Some(Instant::now() - Duration::from_secs(7 * 24 * 3600));
     }
     let text = questions_pane_text(&app);
     assert!(text.contains("LAST"), "header shows LAST:\n{text}");
@@ -218,8 +219,8 @@ fn questions_pane_shows_last() {
     assert!(!text.contains("AGE"), "AGE column removed:\n{text}");
     assert!(text.contains("observed"), "observed kind shown:\n{text}");
     assert!(
-        text.contains("transmitted"),
-        "full kind word shown:\n{text}"
+        text.contains("10080m00s transmitted"),
+        "the week-old kind word survives whole:\n{text}"
     );
     // The schedule lives in the scheduler overlay (#548): the pane never
     // renders the timer words.

@@ -34,22 +34,25 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     // spelled out in each cell and named once in the title.
     let usable = app.usable_ifaces();
     // MISSED sized to its header (the clipped "ATTEM" of the first cut
-    // is why), IFACES to the longest interface list before the cap. The
-    // question name takes the rest.
+    // is why), IFACES to the longest interface list, capped at a third
+    // of the popup: every interface fits on a wide terminal, and the
+    // question name (Min(0) below) shrinks rather than the layout
+    // breaking on a narrow one.
     let attempt_w = "MISSED".chars().count() as u16;
-    let ifaces_w = rows
+    let inner = area.width.saturating_sub(2);
+    let ifaces_w = (rows
         .iter()
         .map(|r| ifaces_text(r, &usable).chars().count())
         .max()
         .unwrap_or(1)
-        .clamp(6, 24) as u16;
+        .clamp(6, 24)
+        .min((inner as usize / 3).max(6))) as u16;
     let due_w = 8u16;
     // Inner width less the fixed columns and the four gaps between the
     // five columns: what the QUESTION cell gets, and the pan limit. On a
     // terminal too narrow for the fixed columns, the question cell
     // shrinks to whatever is left (Min(0) below) instead of pushing the
     // fixed columns and the border outside the popup.
-    let inner = area.width.saturating_sub(2);
     // The four gaps sit between the five columns.
     let name_w = inner.saturating_sub(8 + due_w + attempt_w + ifaces_w + 4);
     // Horizontal pan: every column but the name stays frozen while long
@@ -135,8 +138,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     // The plan's stage, so every row's interfaces read against it: a
     // row naming a subset of these asks partially, one naming them all
     // asks everywhere. A host with no usable interface has no stage to
-    // name; one with too many to list abbreviates, so the range and the
-    // hints keep their room.
+    // name; one with more than three abbreviates to the first two
+    // names plus a count of the rest (`eth0,wlan0 +2`), so the range
+    // and the hints keep their room.
     title.push_str(&match usable.is_empty() {
         false if usable.len() > 3 => {
             format!(" · on {},{} +{}", usable[0], usable[1], usable.len() - 2)
@@ -146,8 +150,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     });
     // Where the viewport sits, whenever the list scrolls (#548): the
     // first and last visible line of the whole, so a long plan never
-    // loses the reader.
-    if total > viewport {
+    // loses the reader. A terminal with no body rows at all reports no
+    // range — there is no valid `1-0 of N`.
+    if viewport > 0 && total > viewport {
         let last = (offset + viewport).min(total);
         title.push_str(&format!(" · {}-{} of {}", offset + 1, last, total));
     }

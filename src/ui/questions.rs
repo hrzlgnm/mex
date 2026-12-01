@@ -117,13 +117,16 @@ pub(super) fn draw_questions_tab(
     }
 
     // Content-sized with clamps: headers are shorter than any real
-    // content, so the floor only matters when every cell is blank.
+    // content, so the floor only matters when every cell is blank. The
+    // 24-cell ceiling fits a week-old self row in full —
+    // `10080m00s transmitted` — so the origin label never clips
+    // (fmt_qage's minutes grow with age).
     let last_w = body
         .iter()
         .map(|(cells, _, _)| cells[1].len())
         .max()
         .unwrap_or(4)
-        .clamp(8, 20) as u16;
+        .clamp(8, 24) as u16;
     let widths = [
         Constraint::Length(8),
         Constraint::Length(last_w),

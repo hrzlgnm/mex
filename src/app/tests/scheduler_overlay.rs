@@ -729,6 +729,76 @@ fn a_many_interface_host_abbreviates_the_stage() {
 }
 
 #[test]
+fn a_transmit_hold_resume_remarks_the_startup_qu() {
+    // After a hold resumes, discovery restarts with the startup
+    // schedule and a QU batch (RFC 6762 §5.4): the interest view must
+    // mark that send QU again, so the flag starts over with it.
+    let mut app = scheduler_app(&["eth0"], 120);
+    every_stream_due(&mut app);
+    app.send_queries();
+    assert!(
+        row(&app, ENUM_SERVICE, rtype::PTR).qu_ifaces.is_empty(),
+        "the first batch went out: QM afterwards"
+    );
+    // The hold, then the resume.
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    app.query_tx.transmit().pin(true, false);
+    app.send_queries();
+    let enum_ = row(&app, ENUM_SERVICE, rtype::PTR);
+    assert!(
+        !enum_.qu_ifaces.is_empty(),
+        "the restarted batch asks QU again"
+    );
+}
+
+#[test]
+fn rows_due_within_one_second_order_by_their_exact_deadlines() {
+    // The whole-second display value ties them; the real instants must
+    // not.
+    let mut app = scheduler_app(&["eth0"], 120);
+    let now = Instant::now();
+    let soon = now + Duration::from_millis(100);
+    let later = now + Duration::from_millis(900);
+    for (name, due) in [("_b._x._tcp.local", soon), ("_a._x._tcp.local", later)] {
+        app.scheduler.continuous_mut().insert(
+            (name.to_string(), rtype::PTR),
+            ContinuousQuery {
+                next_due: due,
+                interval: Duration::from_secs(1),
+                qname: name.to_string(),
+            },
+        );
+    }
+    let rows = app.scheduler_rows();
+    let at = |name: &str| {
+        rows.iter()
+            .position(|r| r.name.eq_ignore_ascii_case(name))
+            .unwrap_or_else(|| panic!("no {name} row"))
+    };
+    assert!(
+        at("_b._x._tcp.local.") < at("_a._x._tcp.local."),
+        "the sooner deadline sits on top despite the name order"
+    );
+}
+
+#[test]
+fn a_three_line_terminal_reports_no_range() {
+    // No body rows fit, so there is no valid `1-0 of N` to report.
+    let mut app = scrollable_overlay_app();
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 60, 3).join("\n");
+    let title = text
+        .lines()
+        .find(|l| l.contains(" Scheduler"))
+        .unwrap_or_else(|| panic!("no title:\n{text}"));
+    assert!(
+        !title.contains(" of "),
+        "no invalid range on a zero viewport:\n{title}"
+    );
+}
+
+#[test]
 fn an_empty_plan_says_so() {
     let mut app = App::new().unwrap();
     press(&mut app, KeyCode::Char('s'));

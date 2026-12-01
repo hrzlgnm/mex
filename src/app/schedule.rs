@@ -563,6 +563,47 @@ fn host_family_shown_among(
         .any(|s| s.hosts.contains(host) && !denials.covers(&s.key, rtype, host))
 }
 
+/// Sort key for the overlay's rows (#548 review): the exact deadlines,
+/// not the whole-second display values — two rows due within the same
+/// second order by their real instants, and the lapsed section by its
+/// real last events, before the name and type tiebreaks make the order
+/// deterministic.
+struct RowKey {
+    /// Section in plan order: continuous, cache refresh, lapsed.
+    section: u8,
+    /// The exact next send: scheduled rows first, soonest on top.
+    due: Option<Instant>,
+    /// The exact last-event age for lapsed rows: newest first, no
+    /// event last.
+    lapsed_age: Option<Duration>,
+    /// ASCII-lowercased name (RFC 6762 §16).
+    name: String,
+    rtype: u16,
+}
+
+/// Orders two rows' keys: section, exact deadline (scheduled rows first,
+/// soonest on top), lapsed age (newest first, no event last), then name
+/// and type for a deterministic tiebreak.
+fn cmp_row_key(a: &RowKey, b: &RowKey) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let due = match (a.due, b.due) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    };
+    let lapsed = a
+        .lapsed_age
+        .unwrap_or(Duration::MAX)
+        .cmp(&b.lapsed_age.unwrap_or(Duration::MAX));
+    a.section
+        .cmp(&b.section)
+        .then(due)
+        .then(lapsed)
+        .then_with(|| a.name.cmp(&b.name))
+        .then_with(|| a.rtype.cmp(&b.rtype))
+}
+
 impl App {
     /// Per-interest LAST summary for the Questions pane: when mex last
     /// acted on the question. The schedule fields DUE carried moved to
@@ -620,7 +661,7 @@ impl App {
         for key in index.projected.keys() {
             keys.insert(key.clone());
         }
-        let mut rows: Vec<SchedulerRow> = keys
+        let mut rows: Vec<(RowKey, SchedulerRow)> = keys
             .into_iter()
             .filter_map(|key| {
                 let view = self.interest_view_indexed(&key, &index);
@@ -645,55 +686,49 @@ impl App {
                 } else {
                     "—".to_string()
                 };
-                Some(SchedulerRow {
+                let due_in_secs = view
+                    .next_due
+                    .map(|d| d.saturating_duration_since(now).as_secs());
+                // The exact instants, not their whole-second display
+                // values, order the row: two rows due within the same
+                // second differ, and the display value would tie them
+                // to the name tiebreak.
+                let section = match timer.as_str() {
+                    "continuous" => 0u8,
+                    "cache refresh" => 1,
+                    // Never-scheduled interests are filtered out above;
+                    // the arm only keeps the match total.
+                    _ => 2,
+                };
+                let row = SchedulerRow {
                     rtype_str: browse::rtype_label(key.1),
                     name: format!("{}.", browse::unescape_name(&name)),
                     timer,
-                    due_in_secs: view
-                        .next_due
-                        .map(|d| d.saturating_duration_since(now).as_secs()),
+                    due_in_secs,
                     attempt,
                     ifaces: view.continuous_ifaces.clone(),
                     qu_ifaces: view.startup_qu_ifaces.clone(),
-                    last_event_secs: view
-                        .last_at()
-                        .map(|t| now.saturating_duration_since(t).as_secs()),
-                })
+                };
+                Some((
+                    RowKey {
+                        section,
+                        due: view.next_due,
+                        lapsed_age: view.last_at().map(|t| now.saturating_duration_since(t)),
+                        name: name.to_ascii_lowercase(),
+                        rtype: key.1,
+                    },
+                    row,
+                ))
             })
             .collect();
-        rows.sort_by(|a, b| {
-            // Sections in plan order (#548): what discovery asks, what
-            // the TTLs keep alive, then the lapsed local demand. Within
-            // a section scheduled rows sit soonest on top, lapsed ones
-            // newest first (no event last); name and type keep the order
-            // stable and deterministic when everything else ties.
-            let section = |t: &str| match t {
-                "continuous" => 0u8,
-                "cache refresh" => 1,
-                // Never-scheduled interests are filtered out above; the
-                // arm only keeps the closure total.
-                _ => 2,
-            };
-            let by_due = match (a.due_in_secs, b.due_in_secs) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => a
-                    .last_event_secs
-                    .unwrap_or(u64::MAX)
-                    .cmp(&b.last_event_secs.unwrap_or(u64::MAX)),
-            };
-            section(&a.timer)
-                .cmp(&section(&b.timer))
-                .then_with(|| by_due)
-                .then_with(|| {
-                    a.name
-                        .to_ascii_lowercase()
-                        .cmp(&b.name.to_ascii_lowercase())
-                })
-                .then_with(|| a.rtype_str.cmp(&b.rtype_str))
-        });
-        rows
+        // Sections in plan order (#548): what discovery asks, what the
+        // TTLs keep alive, then the lapsed local demand. Within a
+        // section scheduled rows sit soonest on top by their exact
+        // deadlines, lapsed ones newest first (no event last); name and
+        // type keep the order stable and deterministic when everything
+        // else ties.
+        rows.sort_by(|a, b| cmp_row_key(&a.0, &b.0));
+        rows.into_iter().map(|(_, row)| row).collect()
     }
 
     /// Live scheduler summary for the overlay's title (#548): whether
@@ -1862,6 +1897,10 @@ impl App {
                     log::info!("mex: transmission resumed; restarting discovery");
                     self.scheduler.continuous.clear();
                     self.scheduler.answered_ifaces.clear();
+                    // Discovery restarts with the startup schedule, QU
+                    // batch included (RFC 6762 §5.4): the interest view
+                    // marks that send QU, so the flag starts over too.
+                    self.scheduler.startup_qu_sent = false;
                     self.scheduler.transmit_held = false;
                     // Interfaces just came back: take a fresh interface
                     // snapshot first, so resumed queries record the

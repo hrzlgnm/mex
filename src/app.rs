@@ -419,7 +419,7 @@ pub struct SchedulerRow {
     /// Seconds until the next send, when a schedule owns the row.
     pub due_in_secs: Option<u64>,
     /// ATTEMPT cell: maintenance attempts spent of the RFC 6762 §5.2
-    /// four (`n/4`), blank unless cache maintenance owns the row.
+    /// four (`n/4`), an em dash unless cache maintenance owns the row.
     pub attempt: String,
     /// The interfaces the next send asks, when fewer than every usable
     /// one (#510); empty when it asks them all, or asks nothing.
@@ -428,9 +428,6 @@ pub struct SchedulerRow {
     /// §5.4, #533) — marked per name, so a QM tick due beside a QU
     /// startup never borrows the mark.
     pub qu_ifaces: Vec<String>,
-    /// Age of the interest's last query event, ours or observed; orders
-    /// rows with no schedule, and is not shown.
-    pub last_event_secs: Option<u64>,
 }
 
 /// Live scheduler summary for the overlay's title (#548): the counts
