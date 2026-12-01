@@ -1220,6 +1220,26 @@ fn ctrl_j_saves_a_state_dump_and_reports_where_or_why_not() {
     assert!(app.running);
 }
 
+#[test]
+fn ctrl_j_does_not_dump_while_an_overlay_owns_the_keys() {
+    // The modal owns every key: a dump would write behind the caller's
+    // back and draw its confirmation over the plan (#552 review).
+    use crossterm::event::KeyModifiers;
+    let dir = ScratchDir::new("mex-ctrl-j-overlay");
+    let mut app = App::new().unwrap();
+    app.state_dump_dir = dir.path.clone();
+    for open in [KeyCode::Char('s'), KeyCode::Char('d')] {
+        press(&mut app, open);
+        press_with(&mut app, KeyCode::Char('j'), KeyModifiers::CONTROL);
+        assert!(app.status_msg.is_none(), "no popup over the overlay");
+    }
+    assert_eq!(
+        std::fs::read_dir(&dir.path).unwrap().count(),
+        0,
+        "no dump file written"
+    );
+}
+
 /// A directory created exclusively for one test (never an existing
 /// one), removed with everything in it when dropped, also when the
 /// test fails.

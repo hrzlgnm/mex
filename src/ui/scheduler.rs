@@ -35,9 +35,10 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     let usable = app.usable_ifaces();
     // MISSED sized to its header (the clipped "ATTEM" of the first cut
     // is why), IFACES to the longest interface list, capped at a third
-    // of the popup: every interface fits on a wide terminal, and the
-    // question name (Min(0) below) shrinks rather than the layout
-    // breaking on a narrow one.
+    // of the popup: every interface fits on a wide terminal — the
+    // overlay spells out every one it asks — and the question name
+    // (Min(0) below) shrinks rather than the layout breaking on a narrow
+    // one.
     let attempt_w = "MISSED".chars().count() as u16;
     let inner = area.width.saturating_sub(2);
     let ifaces_w = (rows
@@ -45,9 +46,16 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         .map(|r| ifaces_text(r, &usable).chars().count())
         .max()
         .unwrap_or(1)
-        .clamp(6, 24)
+        .max(6)
         .min((inner as usize / 3).max(6))) as u16;
-    let due_w = 8u16;
+    // DUE sized to the longest deadline it prints, so no age clips its
+    // unit (`10080m00s` is a week), and never below its own header.
+    let due_w = (rows
+        .iter()
+        .map(|r| due_text(r).chars().count())
+        .max()
+        .unwrap_or(0)
+        .max("DUE".chars().count())) as u16;
     // Inner width less the fixed columns and the four gaps between the
     // five columns: what the QUESTION cell gets, and the pan limit. On a
     // terminal too narrow for the fixed columns, the question cell

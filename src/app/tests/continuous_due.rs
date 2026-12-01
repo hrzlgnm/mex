@@ -157,6 +157,34 @@ fn a_transmit_hold_pauses_the_continuous_interest_instead_of_expiring_it() {
     assert!(enum_.next_due.is_none());
 }
 
+#[test]
+fn a_projected_cache_refresh_tied_with_the_continuous_due_owns_it() {
+    // `maintain_expiring` runs before the poll and postpones the
+    // continuous query, so at equal instants the maintenance query is
+    // the next send — not the continuous one the display would name.
+    let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    let key = (INSTANCE.to_string(), rtype::SRV);
+    let ckey = Scheduler::continuous_key(&key.0, key.1);
+    // Read the projection alone: without the continuous entry, the view
+    // shows the projected cache refresh.
+    let continuous = app
+        .scheduler
+        .continuous_mut()
+        .remove(&ckey)
+        .expect("continuous entry");
+    let projected = app.interest_view(&key).next_due.expect("projected refresh");
+    app.scheduler.continuous_mut().insert(
+        ckey,
+        ContinuousQuery {
+            next_due: projected,
+            ..continuous
+        },
+    );
+    let view = app.interest_view(&key);
+    assert_eq!(view.timer, TimerKind::Maintenance);
+    assert_eq!(view.next_due, Some(projected));
+}
+
 // --- #510: a partial continuous query names its interfaces ---
 
 fn ptr_view(app: &App) -> InterestView {

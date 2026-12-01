@@ -1582,9 +1582,12 @@ impl App {
             (Some(due), Some(browse)) if browse < due => (TimerKind::Continuous, Some(browse)),
             (Some(due), _) => (TimerKind::Maintenance, Some(due)),
             (None, Some(due)) => match self.projected_due(index, &key) {
-                // Projected cache maintenance beats the continuous query: the
-                // earlier maintenance owns DUE.
-                Some(proj) if proj < due => (TimerKind::Maintenance, Some(proj)),
+                // Projected cache maintenance beats the continuous query:
+                // the earlier maintenance owns DUE. On a tie the
+                // maintenance query goes first (`maintain_expiring` runs
+                // before the poll, postponing the continuous one), so it
+                // owns the next send too.
+                Some(proj) if proj <= due => (TimerKind::Maintenance, Some(proj)),
                 _ => (TimerKind::Continuous, Some(due)),
             },
             // No schedule at all, but live rows would still trigger one:

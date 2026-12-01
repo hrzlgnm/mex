@@ -77,6 +77,12 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('j') | KeyCode::Char('J'))
         {
+            // A modal owns every key while open: no dump, and no
+            // confirmation popup drawn over the plan. Close the overlay
+            // first (or `s`/`d`) to dump.
+            if self.view_state.show_diagnostics || self.view_state.show_scheduler {
+                return;
+            }
             let msg = match self.save_state_dump() {
                 Ok(json) => {
                     log::info!("mex: state dump saved to {json}");

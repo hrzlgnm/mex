@@ -182,7 +182,7 @@ sighting no longer creates it.
   costs one walk of the maps and the cache, not one per interest;
   the view reads the poll's own candidates map; the row set includes
   projected cache refreshes so a held row missing from every map (an
-  address, since #550) still lists), `ingest`
+  address, since #550) still gets one), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
   `questions` (question routing), `input` (keys, mouse, selection),
   `view` (read-only accessors for `ui`, the service views over the
