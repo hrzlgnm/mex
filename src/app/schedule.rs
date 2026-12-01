@@ -696,14 +696,13 @@ impl App {
         rows
     }
 
-    /// Live scheduler summary for the overlay's title (#548): how many
-    /// interests are under a continuous query, how many have a pending
-    /// cache-maintenance query, and whether the transmit hold keeps both
-    /// schedules from sending.
+    /// Live scheduler summary for the overlay's title (#548): whether
+    /// the transmit hold keeps both schedules from sending. The row
+    /// counts live on the section headers, where they match the rows
+    /// each lists — not here, where they would count the internal maps
+    /// and contradict the sections.
     pub fn scheduler_summary(&self) -> SchedulerSummary {
         SchedulerSummary {
-            continuous: self.scheduler.continuous.len(),
-            maintenance_pending: self.scheduler.maintenance.len(),
             transmit_hold: !self.passive && !self.query_tx.transmit().any(),
         }
     }

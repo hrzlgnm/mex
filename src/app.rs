@@ -433,13 +433,11 @@ pub struct SchedulerRow {
     pub last_event_secs: Option<u64>,
 }
 
-/// Live scheduler summary for the overlay's title (#548).
+/// Live scheduler summary for the overlay's title (#548): the counts
+/// themselves live on the section headers, where they match the rows
+/// each lists; the title keeps only what no section can say.
 #[derive(Clone, Copy, Debug)]
 pub struct SchedulerSummary {
-    /// Interests under a continuous query.
-    pub continuous: usize,
-    /// Interests with a pending cache-maintenance query.
-    pub maintenance_pending: usize,
     /// No IP family can send: both schedules hold.
     pub transmit_hold: bool,
 }

@@ -64,14 +64,14 @@ fn s_opens_the_overlay_and_esc_closes_it() {
     let mut app = scheduler_app(&["eth0"], 120);
     let closed = screen(&app, 120, 40);
     assert!(
-        !closed.iter().any(|l| l.contains(" Scheduler: ")),
+        !closed.iter().any(|l| l.contains(" Scheduler")),
         "overlay closed by default"
     );
     press(&mut app, KeyCode::Char('s'));
     let open = screen(&app, 120, 40);
     assert!(
         open.iter()
-            .any(|l| l.contains(" Scheduler: ") && l.contains("(s/Esc close")),
+            .any(|l| l.contains(" Scheduler") && l.contains("(s/Esc close")),
         "overlay title shown"
     );
     assert!(
@@ -82,7 +82,7 @@ fn s_opens_the_overlay_and_esc_closes_it() {
     press(&mut app, KeyCode::Esc);
     let closed = screen(&app, 120, 40);
     assert!(
-        !closed.iter().any(|l| l.contains(" Scheduler: ")),
+        !closed.iter().any(|l| l.contains(" Scheduler")),
         "overlay closed"
     );
 }
@@ -291,24 +291,37 @@ fn an_interface_startup_marks_its_qu_next_send() {
 }
 
 #[test]
-fn the_title_counts_interests_and_names_the_transmit_hold() {
-    let mut app = scheduler_app(&["eth0", "wlan0"], 120);
-    let sum = app.scheduler_summary();
-    assert_eq!(sum.continuous, app.scheduler.continuous().len());
-    assert_eq!(sum.maintenance_pending, app.scheduler.maintenance().len());
-    assert!(!sum.transmit_hold);
-    app.query_tx.transmit().pin(false, false);
-    let sum = app.scheduler_summary();
-    assert!(sum.transmit_hold, "no family can send");
+fn section_headers_carry_their_row_counts_and_the_title_the_hold() {
+    // The counts sit on the sections they describe, matching the rows
+    // listed under each — never the internal maps' sizes, which count
+    // machinery an answered network keeps around silently.
+    let mut app = scheduler_app(&["eth0"], 120);
+    // The SRV into its cache-refresh window on the one interface it
+    // answers, so both sections exist.
+    age_srv_rows(&mut app, "Test._http._tcp.local", 100);
+    app.maintain_expiring();
+    app.flush_outbox();
+    let rows = app.scheduler_rows();
+    let count_of = |t: &str| rows.iter().filter(|r| r.timer == t).count();
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 160, 40).join("\n");
     assert!(
-        text.contains("transmit hold"),
-        "hold named in the title:\n{text}"
+        text.lines()
+            .any(|l| l.contains(&format!("continuous · {}", count_of("continuous")))),
+        "the continuous section names its rows:\n{text}"
     );
     assert!(
-        text.lines().any(|l| l.contains("Scheduler: ")),
-        "counts in the title:\n{text}"
+        text.lines()
+            .any(|l| l.contains(&format!("cache refresh · {}", count_of("cache refresh")))),
+        "the cache-refresh section names its rows:\n{text}"
+    );
+    // The transmit hold is the title's own.
+    app.query_tx.transmit().pin(false, false);
+    let text = screen(&app, 160, 40).join("\n");
+    assert!(
+        text.lines()
+            .any(|l| l.contains(" Scheduler") && l.contains("transmit hold")),
+        "hold named in the title:\n{text}"
     );
 }
 
@@ -361,7 +374,7 @@ fn the_title_shows_where_the_viewport_sits_when_it_scrolls() {
     let scrolled = screen(&app, 160, 12).join("\n");
     let title = |text: &str| {
         text.lines()
-            .find(|l| l.contains(" Scheduler: "))
+            .find(|l| l.contains(" Scheduler"))
             .unwrap_or_else(|| panic!("no title:\n{text}"))
             .to_string()
     };
@@ -398,7 +411,7 @@ fn the_overlay_spells_out_the_interfaces_it_asks() {
     assert!(!text.contains("ATTEM"), "no clipped header:\n{text}");
     let title = text
         .lines()
-        .find(|l| l.contains(" Scheduler: "))
+        .find(|l| l.contains(" Scheduler"))
         .unwrap_or_else(|| panic!("no title:\n{text}"));
     assert!(
         title.contains("on eth0,wlan0"),
@@ -535,7 +548,7 @@ fn a_host_without_usable_interfaces_names_no_stage() {
     let text = screen(&app, 120, 40).join("\n");
     let title = text
         .lines()
-        .find(|l| l.contains(" Scheduler: "))
+        .find(|l| l.contains(" Scheduler"))
         .unwrap_or_else(|| panic!("no title:\n{text}"));
     assert!(!title.contains(" on "), "no stage to name:\n{title}");
 }
@@ -707,7 +720,7 @@ fn a_many_interface_host_abbreviates_the_stage() {
     let text = screen(&app, 120, 40).join("\n");
     let title = text
         .lines()
-        .find(|l| l.contains(" Scheduler: "))
+        .find(|l| l.contains(" Scheduler"))
         .unwrap_or_else(|| panic!("no title:\n{text}"));
     assert!(
         title.contains("on a0,b1 +3"),

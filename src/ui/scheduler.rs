@@ -50,13 +50,14 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     // shrinks to whatever is left (Min(0) below) instead of pushing the
     // fixed columns and the border outside the popup.
     let inner = area.width.saturating_sub(2);
-    let name_w = inner.saturating_sub(8 + due_w + attempt_w + ifaces_w + 4); // column gaps
-                                                                             // Horizontal pan: every column but the name stays frozen while long
-                                                                             // names shift left, as diagnostics values do. The primary limit
-                                                                             // counts display cells, not characters (a wide UTF-8 name must stay
-                                                                             // pannable to its end), but the shift itself skips characters, so a
-                                                                             // characters bound keeps at least the last character in view when a
-                                                                             // narrow column would otherwise skip a wide name whole.
+    // The four gaps sit between the five columns.
+    let name_w = inner.saturating_sub(8 + due_w + attempt_w + ifaces_w + 4);
+    // Horizontal pan: every column but the name stays frozen while long
+    // names shift left, as diagnostics values do. The primary limit
+    // counts display cells, not characters (a wide UTF-8 name must stay
+    // pannable to its end), but the shift itself skips characters, so a
+    // characters bound keeps at least the last character in view when a
+    // narrow column would otherwise skip a wide name whole.
     let longest_cells = rows.iter().map(|r| name_width(&r.name)).max().unwrap_or(0);
     let longest_chars = rows
         .iter()
@@ -83,18 +84,26 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
             Style::default().fg(Color::Gray)
         }
     };
-    // One section header line per timer word, followed by that word's
-    // rows: the timer column moved into the headers.
-    let mut body: Vec<Row> = Vec::with_capacity(total);
-    let mut last_section: Option<&str> = None;
+    // One section header line per timer word with its row count,
+    // followed by that word's rows: the counts sit where they match
+    // what is listed, not in the title where they would count the
+    // internal maps and contradict the sections.
+    let mut runs: Vec<(&str, usize)> = Vec::new();
     for r in &rows {
-        if last_section != Some(r.timer.as_str()) {
-            last_section = Some(r.timer.as_str());
+        match runs.last_mut() {
+            Some((word, count)) if *word == r.timer.as_str() => *count += 1,
+            _ => runs.push((r.timer.as_str(), 1)),
+        }
+    }
+    let mut body: Vec<Row> = Vec::with_capacity(total);
+    let mut run = 0usize;
+    for (i, r) in rows.iter().enumerate() {
+        if i == 0 || rows[i - 1].timer != r.timer {
+            let (word, count) = runs[run];
+            run += 1;
             body.push(
-                Row::new(vec![
-                    Cell::from(section_label(r.timer.as_str())).column_span(5)
-                ])
-                .style(section_style),
+                Row::new(vec![Cell::from(section_label(word, count)).column_span(5)])
+                    .style(section_style),
             );
         }
         let ifaces = Cell::from(ifaces_text(r, &usable)).style(Style::default().fg(Color::Gray));
@@ -119,10 +128,7 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     }
 
     let sum = app.scheduler_summary();
-    let mut title = format!(
-        " Scheduler: {} continuous · {} cache refresh",
-        sum.continuous, sum.maintenance_pending
-    );
+    let mut title = " Scheduler".to_string();
     if sum.transmit_hold {
         title.push_str(" · transmit hold");
     }
@@ -179,9 +185,10 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     app.layout().scheduler_scroll.set(state.offset());
 }
 
-/// A section header: the timer word in the words DUE used.
-fn section_label(timer: &str) -> String {
-    timer.to_string()
+/// A section header: the timer word with the count of rows listed
+/// under it, in the words DUE used.
+fn section_label(timer: &str, count: usize) -> String {
+    format!("{timer} · {count}")
 }
 
 /// Display-cell width of a name: what the terminal actually shows, so a
