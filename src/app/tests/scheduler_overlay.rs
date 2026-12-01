@@ -7,6 +7,7 @@
 
 use super::per_iface::pin_ifaces;
 use super::*;
+use crossterm::event::KeyModifiers;
 
 /// An app with the SRV of `Test._http._tcp.local` seen on `eth0` (so
 /// its host answers there), its PTR on an unknown interface, discovery
@@ -106,6 +107,11 @@ fn s_does_nothing_in_passive_mode() {
     let mut app = App::new_with(true, None).unwrap();
     press(&mut app, KeyCode::Char('s'));
     assert!(!app.view_state.show_scheduler, "nothing scheduled");
+    // A passive browser projects no cache maintenance either.
+    assert_eq!(
+        app.next_maintenance_due(&("x.local".to_string(), rtype::A)),
+        None
+    );
     // The key falls through: the diagnostics overlay still opens, and
     // `s` there neither replaces nor closes it.
     press(&mut app, KeyCode::Char('d'));
@@ -269,6 +275,13 @@ fn an_interface_startup_marks_its_qu_next_send() {
     assert!(enum_.startup_qu, "enumeration startup asks QU");
     let srv = row(&app, "Test._http._tcp.local", rtype::SRV);
     assert!(!srv.startup_qu, "SRV startup asks QM");
+    // Rendered: the QU next send rides the row that names its interface.
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    assert!(
+        text.lines().any(|l| l.contains("wlan0 QU")),
+        "the QU mark rendered:\n{text}"
+    );
 }
 
 #[test]
@@ -402,6 +415,149 @@ fn the_overlay_spells_out_the_interfaces_it_asks() {
     assert!(
         !srv.contains("eth0"),
         "a partial ask names its part:\n{srv}"
+    );
+}
+
+#[test]
+fn narrow_terminals_keep_the_fixed_columns_inside() {
+    // The question column shrinks to what is left after the fixed
+    // columns, so they and the border stay inside the popup.
+    let mut app = scheduler_app(&["eth0", "wlan0"], 120);
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 60, 20).join("\n");
+    let header = text
+        .lines()
+        .find(|l| l.contains("TYPE") && l.contains("QUESTION"))
+        .unwrap_or_else(|| panic!("no header line:\n{text}"));
+    assert!(header.contains("MISSED"), "{header}");
+    assert!(header.contains("IFACES"), "{header}");
+}
+
+#[test]
+fn wide_utf8_names_pan_to_their_end() {
+    // The pan limit counts display cells, not characters: a name of
+    // wide characters must stay pannable to its end. The key also never
+    // saw a poll, so the row's candidates come from the computing
+    // fallback.
+    let mut app = scheduler_app(&["eth0"], 120);
+    let qname = format!("{}._zzz._tcp.local", "日本語".repeat(30));
+    app.scheduler.continuous_mut().insert(
+        (qname.to_ascii_lowercase(), rtype::PTR),
+        ContinuousQuery {
+            next_due: Instant::now() + Duration::from_secs(4),
+            interval: Duration::from_secs(1),
+            qname,
+        },
+    );
+    app.layout.scheduler_hscroll.set(usize::MAX);
+    // `s` resets the pan on open, so pan after opening.
+    press(&mut app, KeyCode::Char('s'));
+    app.layout.scheduler_hscroll.set(usize::MAX);
+    let text = screen(&app, 160, 40).join("\n");
+    let row = text
+        .lines()
+        .find(|l| l.contains("PTR") && l.contains("ocal"))
+        .unwrap_or_else(|| panic!("no panned wide-name row:\n{text}"));
+    assert!(row.contains("ocal"), "the name's end is reachable:\n{row}");
+    assert!(!row.contains("日"), "the head has panned away:\n{row}");
+}
+
+#[test]
+fn the_overlay_s_keys_scroll_page_and_pan() {
+    let mut app = scrollable_overlay_app();
+    press(&mut app, KeyCode::Char('s'));
+    // Vertical: j/k scroll, b/f/Space page, Home/End jump.
+    press(&mut app, KeyCode::Char('j'));
+    let after_j = app.layout.scheduler_scroll.get();
+    assert!(after_j >= 1, "j scrolls");
+    press(&mut app, KeyCode::Char('k'));
+    assert!(
+        app.layout.scheduler_scroll.get() < after_j,
+        "k scrolls back"
+    );
+    press(&mut app, KeyCode::PageUp);
+    assert!(
+        app.layout.scheduler_scroll.get() < after_j,
+        "PageUp pages back"
+    );
+    press(&mut app, KeyCode::Char('b'));
+    press(&mut app, KeyCode::PageDown);
+    press(&mut app, KeyCode::Char('f'));
+    press(&mut app, KeyCode::Char(' '));
+    // Panning: h/l nudge, Ctrl jumps ten, `0` resets.
+    press(&mut app, KeyCode::Char('l'));
+    let pan = app.layout.scheduler_hscroll.get();
+    assert!(pan >= 1, "l pans");
+    press(&mut app, KeyCode::Char('h'));
+    press_with(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+    press_with(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+    press(&mut app, KeyCode::Char('0'));
+    assert_eq!(app.layout.scheduler_hscroll.get(), 0, "0 resets the pan");
+    // Unknown keys reach the overlay's catch-all and do nothing.
+    press(&mut app, KeyCode::Char('x'));
+    assert!(app.running, "still running");
+    // q quits from the overlay, as from the diagnostics one.
+    press(&mut app, KeyCode::Char('q'));
+    assert!(!app.running, "q quits from the overlay");
+}
+
+#[test]
+fn the_wheel_scrolls_and_pans_the_open_overlay() {
+    let mut app = scrollable_overlay_app();
+    press(&mut app, KeyCode::Char('s'));
+    app.mouse_wheel(1);
+    assert!(app.layout.scheduler_scroll.get() >= 1, "the wheel scrolls");
+    app.mouse_wheel(-1);
+    app.mouse_hwheel(2);
+    assert!(
+        app.layout.scheduler_hscroll.get() >= 1,
+        "the side wheel pans"
+    );
+    app.mouse_hwheel(-1);
+}
+
+#[test]
+fn an_empty_plan_says_so() {
+    let mut app = App::new().unwrap();
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 120, 40).join("\n");
+    assert!(text.contains("No interests yet"), "{text}");
+}
+
+#[test]
+fn lapsed_rows_render_under_their_own_section() {
+    let mut app = scheduler_app(&["eth0"], 120);
+    // Two lapsed interests: we transmitted for each once, and no
+    // schedule exists. Nothing is due, so their cells read as blank.
+    app.note_query(
+        "a._old._tcp.local",
+        rtype::PTR,
+        crate::app::OwnQuery::Transmitted,
+        Instant::now() - Duration::from_secs(600),
+    );
+    app.note_query(
+        "b._old._tcp.local",
+        rtype::PTR,
+        crate::app::OwnQuery::Transmitted,
+        Instant::now() - Duration::from_secs(900),
+    );
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    assert!(
+        text.lines().any(|l| l.contains("expired")),
+        "the lapsed section:\n{text}"
+    );
+    let at = |name: &str| {
+        text.lines()
+            .position(|l| l.contains(name))
+            .unwrap_or_else(|| panic!("no {name} row:\n{text}"))
+    };
+    let (a, b) = (at("a._old._tcp.local"), at("b._old._tcp.local"));
+    assert!(a < b, "newest lapsed first");
+    assert!(
+        text.lines().nth(a).is_some_and(|l| l.contains("—")),
+        "nothing asks:\n{}",
+        text.lines().nth(a).unwrap()
     );
 }
 

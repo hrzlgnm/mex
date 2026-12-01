@@ -71,6 +71,10 @@ strip = true
 [dependencies]
 ratatui = "0.30"
 crossterm = "0.29"
+# Display-cell width of names for the overlay's pan limit: already
+# compiled into the tree through ratatui, promoted for the scheduler
+# overlay (#548 review: wide UTF-8 must stay pannable to its end).
+unicode-width = "0.2"
 # DNS wire codec only (mex owns sockets/scheduling/suppression): mDNS is
 # first-class here — native cache-flush (§10.2) + unicast-response QU
 # (§5.4) fields, both pinned by browse tests

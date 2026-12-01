@@ -230,6 +230,47 @@ fn questions_pane_shows_last() {
 }
 
 #[test]
+fn questions_pane_last_self_suppressed_only() {
+    // A stand-in suppression without any transmit of our own: LAST
+    // reads `suppressed`, never `observed` or blank.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    app.poll_continuous();
+    select_instance(&mut app, "Test");
+    app.scheduler.query_history_mut().insert(
+        ("test._http._tcp.local".to_string(), rtype::SRV),
+        InterestQueryState {
+            suppressed: Some(Instant::now() - Duration::from_secs(45)),
+            ..Default::default()
+        },
+    );
+    let text = questions_pane_text(&app);
+    assert!(
+        text.contains("suppressed"),
+        "suppressed kind shown:\n{text}"
+    );
+    // With a transmit before it, the newer suppression still wins.
+    app.scheduler.query_history_mut().insert(
+        ("test._http._tcp.local".to_string(), rtype::SRV),
+        InterestQueryState {
+            transmitted: Some(Instant::now() - Duration::from_secs(90)),
+            suppressed: Some(Instant::now() - Duration::from_secs(45)),
+            ..Default::default()
+        },
+    );
+    let text = questions_pane_text(&app);
+    assert!(
+        text.contains("suppressed"),
+        "the newer suppression wins:\n{text}"
+    );
+    assert!(
+        !text.contains("transmitted"),
+        "the older transmit is not the LAST:\n{text}"
+    );
+}
+
+#[test]
 fn questions_pane_last_self_suppressed() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
@@ -255,6 +296,14 @@ fn questions_pane_last_self_suppressed() {
         text.contains("suppressed"),
         "suppressed kind shown:\n{text}"
     );
+    // The dump's interest status reads the same suppression.
+    let dump = app.state_dump();
+    let srv = dump
+        .interests
+        .iter()
+        .find(|i| i.rtype == rtype::SRV)
+        .expect("srv interest");
+    assert_eq!(srv.status, "suppressed", "the dump agrees");
 }
 
 #[test]

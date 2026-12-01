@@ -44,18 +44,17 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         .clamp(6, 24) as u16;
     let due_w = 8u16;
     // Inner width less the fixed columns and the four gaps between the
-    // five columns: what the QUESTION cell gets, and the pan limit.
+    // five columns: what the QUESTION cell gets, and the pan limit. On a
+    // terminal too narrow for the fixed columns, the question cell
+    // shrinks to whatever is left (Min(0) below) instead of pushing the
+    // fixed columns and the border outside the popup.
     let inner = area.width.saturating_sub(2);
-    let name_w = inner
-        .saturating_sub(8 + due_w + attempt_w + ifaces_w + 4) // column gaps
-        .max(16);
-    // Horizontal pan: every column but the name stays frozen while long
-    // names shift left, as diagnostics values do.
-    let longest = rows
-        .iter()
-        .map(|r| r.name.chars().count())
-        .max()
-        .unwrap_or(0);
+    let name_w = inner.saturating_sub(8 + due_w + attempt_w + ifaces_w + 4); // column gaps
+                                                                             // Horizontal pan: every column but the name stays frozen while long
+                                                                             // names shift left, as diagnostics values do. The limit counts
+                                                                             // display cells, not characters: a wide UTF-8 name must stay
+                                                                             // pannable to its end.
+    let longest = rows.iter().map(|r| name_width(&r.name)).max().unwrap_or(0);
     let hscroll = app
         .layout()
         .scheduler_hscroll
@@ -103,7 +102,8 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     let empty = body.is_empty();
     if empty {
         body.push(
-            Row::new(vec![Cell::from("No interests yet")]).style(Style::default().fg(Color::Gray)),
+            Row::new(vec![Cell::from("No interests yet").column_span(5)])
+                .style(Style::default().fg(Color::Gray)),
         );
     }
 
@@ -132,7 +132,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
 
     let widths = [
         Constraint::Length(8),
-        Constraint::Min(16),
+        // Shrinks to what a narrow terminal leaves after the fixed
+        // columns, so they and the border stay inside the popup.
+        Constraint::Min(0),
         Constraint::Length(due_w),
         Constraint::Length(attempt_w),
         Constraint::Length(ifaces_w),
@@ -163,6 +165,13 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
 /// A section header: the timer word in the words DUE used.
 fn section_label(timer: &str) -> String {
     timer.to_string()
+}
+
+/// Display-cell width of a name: what the terminal actually shows, so a
+/// wide UTF-8 name pans to its end.
+fn name_width(name: &str) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    name.width()
 }
 
 /// The DUE cell: compact age of the next send, blank when no schedule
