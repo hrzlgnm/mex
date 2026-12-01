@@ -264,6 +264,10 @@ terms where they exist, mex's own marked there.
   question too large alone gets a truncated Known-Answer list (as many
   as fit; no TC bit or follow-up packets yet, #544), and its `OwnSend`
   lists only those sent. The send budget counts packets.
+  The cap is fixed on purpose: sizing packets to each interface's MTU is
+  out of scope for mDNS (Ethernet/Wi-Fi links; lower-MTU point-to-point
+  links are skipped unless selected with `-i`). Don't add it, and leave
+  review comments asking for it unapplied.
   The manual query sends its own one-question batch at once.
 * Cache maintenance (`Scheduler::maintenance`, per row in
   `maintenance_rows`): re-ask at ~80/85/90/95% of TTL with 0–2% random
