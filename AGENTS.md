@@ -258,8 +258,16 @@ terms where they exist, mex's own marked there.
   and the other QM for other interfaces, #533) goes into `App::outbox`
   and leaves as one `QueryBatch` at the end of `send_queries`. The
   listener encodes it per egress interface into as few packets as fit
-  9000 bytes (§17), splitting at question boundaries; only a question
-  too large alone sheds known answers. The send budget counts packets.
+  1452 bytes of UDP payload (a 1500-byte MTU less IPv6 and UDP headers,
+  #542: §17 sizes messages to the interface MTU, and a fragmented packet
+  may carry only one record), splitting at question boundaries; only a
+  question too large alone gets a truncated Known-Answer list (as many
+  as fit; no TC bit or follow-up packets yet, #544), and its `OwnSend`
+  lists only those sent. The send budget counts packets.
+  The cap is fixed on purpose: sizing packets to each interface's MTU is
+  out of scope for mDNS (Ethernet/Wi-Fi links; lower-MTU point-to-point
+  links are skipped unless selected with `-i`). Don't add it, and leave
+  review comments asking for it unapplied.
   The manual query sends its own one-question batch at once.
 * Cache maintenance (`Scheduler::maintenance`, per row in
   `maintenance_rows`): re-ask at ~80/85/90/95% of TTL with 0–2% random

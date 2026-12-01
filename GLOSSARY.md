@@ -59,6 +59,14 @@ repeat it (RFC 6762 §7.1 "Known-Answer Suppression"). mex lists shared
 PTRs only.
 _Avoid_: cached answer (in a query)
 
+**Truncated Known-Answer list** (_mex_):
+A query listing only as many of a question's known answers as fit one
+packet, the rest left out: the first step of RFC 6762 §7.2
+"Multipacket Known-Answer Suppression", without the TC bit and the
+follow-up Known-Answer packets §7.2 continues with (#544). Responders
+may answer the records left out, though mex holds them.
+_Avoid_: shed, dropped known answers
+
 ## Service discovery
 
 **Service Type Enumeration**:
