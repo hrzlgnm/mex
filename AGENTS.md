@@ -177,7 +177,10 @@ sighting no longer creates it.
   duplicate suppression, provenance, response triggers) live on
   `Scheduler`, unit-tested without an `App` in `app/tests/scheduler.rs`;
   it also renders the scheduler overlay's rows, `App::scheduler_rows`,
-  #548, over the same per-interest snapshot the dump reads), `ingest`
+  #548, over the same per-interest snapshot the dump reads — both
+  through one pass index, `App::build_interest_index`, so a snapshot
+  costs one walk of the maps and the cache, not one per interest;
+  the view reads the poll's own candidates map), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
   `questions` (question routing), `input` (keys, mouse, selection),
   `view` (read-only accessors for `ui`, the service views over the
@@ -245,8 +248,9 @@ sighting no longer creates it.
   Child modules per pane: `services`, `records`, `questions`, `hex`,
   `diagnostics` (overlay), `scheduler` (overlay, #548: every interest
   with the schedule that asks it, one section per timer word —
-  continuous, cache refresh, expired, no schedule — the home of what
-  the Questions pane's DUE column used to show); `ui.rs` keeps terminal
+  continuous, cache refresh, expired; never-scheduled interests stay
+  out — the home of what the Questions pane's
+  DUE column used to show); `ui.rs` keeps terminal
   init/restore/suspend, the frame layout and shared cell/finding
   helpers.
 

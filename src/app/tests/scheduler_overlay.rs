@@ -181,11 +181,11 @@ fn a_maintenance_row_carries_its_attempt_count() {
 }
 
 #[test]
-fn an_interest_without_a_schedule_sorts_last() {
+fn never_scheduled_interests_are_left_out_entirely() {
     let mut app = scheduler_app(&["eth0"], 120);
     // A foreign question for a name nobody owns: provenance records it,
-    // no schedule ever does, so DUE stays blank, not "expired" (#509:
-    // "expired" is only for a lapsed local demand).
+    // but it was never scheduled, so the plan has nothing to say about
+    // it (#548) — it stays in the sightings and the dump, not here.
     app.ingest_event(&query_event(
         "gone._http._tcp.local.",
         rtype::PTR,
@@ -202,20 +202,27 @@ fn an_interest_without_a_schedule_sorts_last() {
         Instant::now() - Duration::from_secs(600),
     );
     let rows = app.scheduler_rows();
-    let unscheduled: Vec<&SchedulerRow> = rows.iter().filter(|r| r.due_in_secs.is_none()).collect();
-    assert_eq!(unscheduled.len(), 2, "two interests without a schedule");
-    // The terminal sections in plan order: lapsed local demand first,
-    // never-scheduled last; each section's rows newest first.
-    assert_eq!(unscheduled[0].timer, "expired", "lapsed local demand");
-    assert_eq!(unscheduled[1].timer, "—", "never scheduled");
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.name.eq_ignore_ascii_case("gone._http._tcp.local.")),
+        "never scheduled stays out:\n{:?}",
+        rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>()
+    );
+    // The lapsed one closes the list under its own section.
+    let lapsed = rows
+        .iter()
+        .find(|r| r.name.eq_ignore_ascii_case("dropped._ipp._tcp.local."))
+        .expect("lapsed interest listed");
+    assert_eq!(lapsed.timer, "expired");
     assert_eq!(
         rows.last().map(|r| r.name.trim_end_matches('.')),
-        Some("gone._http._tcp.local")
+        Some("dropped._ipp._tcp.local")
     );
     // Scheduled interests come first, soonest on top.
     assert!(rows
         .iter()
-        .take(rows.len() - 2)
+        .take(rows.len() - 1)
         .all(|r| r.due_in_secs.is_some()));
 }
 

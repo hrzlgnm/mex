@@ -236,9 +236,9 @@ Both schedules pause, and discovery restarts when sending resumes.
 The scheduler overlay's sections and their rows (`s`, #548) saying when
 mex next asks a question and which schedule owns it: `continuous` for
 the continuous query (naming the interfaces when fewer than every
-usable one), `cache refresh` for cache maintenance, or `expired` — only
-for a lapsed local demand; an interest mex never scheduled sits in a
-`no schedule` section. The Questions pane
+usable one), `cache refresh` for cache maintenance, or `expired` —
+only for a lapsed local demand; an interest mex never scheduled is not
+shown at all. The Questions pane
 showed it until #548 moved it there, keeping only LAST (who asked
 when). The state dump's interest `timer` uses the same words, and its
 `interfaces` the same names.

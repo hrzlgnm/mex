@@ -151,13 +151,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     app.layout().scheduler_scroll.set(state.offset());
 }
 
-/// A section header: the timer word in the words DUE used, blank ("no
-/// schedule") spelled out rather than an em dash alone.
+/// A section header: the timer word in the words DUE used.
 fn section_label(timer: &str) -> String {
-    match timer {
-        "—" => "no schedule".to_string(),
-        t => t.to_string(),
-    }
+    timer.to_string()
 }
 
 /// The DUE cell: compact age of the next send, blank when no schedule

@@ -340,10 +340,14 @@ impl App {
         }
         let mut interest_keys: Vec<(String, u16)> = interest_keys.into_iter().collect();
         interest_keys.sort();
+        // One pass index (#548): the per-interest snapshot below is O(1)
+        // lookups instead of a rescan of the maps and the cache per
+        // interest.
+        let index = self.build_interest_index();
         let interests = interest_keys
             .iter()
             .map(|key| {
-                let view = self.interest_view(key);
+                let view = self.interest_view_indexed(key, &index);
                 dump::DumpInterest {
                     name: key.0.clone(),
                     rtype: key.1,

@@ -509,6 +509,60 @@ impl Scheduler {
     }
 }
 
+/// A continuous query as the pass index holds it (#548): the map's own
+/// key (the places that key by it: candidates, interface startups) and
+/// the entry.
+struct IndexedContinuous<'a> {
+    key: &'a (String, u16),
+    entry: &'a ContinuousQuery,
+}
+
+/// Batched lookups behind the per-interest view (#548): built once per
+/// snapshot pass — the scheduler overlay's rows, the state dump — so a
+/// pass over every interest costs one walk of the scheduler's maps and
+/// the cache instead of one per interest. Keyed by canonical
+/// `provenance_key` (A-Z fold, other bytes exact: RFC 6762 §16).
+pub(super) struct InterestIndex<'a> {
+    /// Pending cache-maintenance summaries (the `maintenance` map):
+    /// earliest due and highest attempts spent, per interest.
+    maintenance: HashMap<(String, u16), (Instant, u8)>,
+    /// Continuous queries (the `continuous` map).
+    continuous: HashMap<(String, u16), IndexedContinuous<'a>>,
+    /// Earliest projected cache maintenance per interest
+    /// (`next_maintenance_due`'s coverage in one pass), unclamped;
+    /// `projected_due` clamps at read.
+    projected: HashMap<(String, u16), Instant>,
+    /// Canonical names with a live answer row (`has_live_answer` in one
+    /// pass): matches by name alone, as that walk always has.
+    live_answers: HashSet<String>,
+}
+
+/// A service's hosts and cache key, precomputed once per pass (#548):
+/// the host rows' claimed/shown filters read them instead of
+/// re-deriving each service's hosts from the cache per row.
+struct ServiceHosts {
+    hosts: HashSet<String>,
+    key: String,
+}
+
+/// `App::host_claimed` over a pass's precomputed service host sets.
+fn host_claimed_among(hosts: &[ServiceHosts], host: &str) -> bool {
+    hosts.iter().any(|s| s.hosts.contains(host))
+}
+
+/// `App::host_family_shown` over a pass's precomputed service host
+/// sets.
+fn host_family_shown_among(
+    denials: &super::denials::AddressDenials,
+    hosts: &[ServiceHosts],
+    host: &str,
+    rtype: u16,
+) -> bool {
+    hosts
+        .iter()
+        .any(|s| s.hosts.contains(host) && !denials.covers(&s.key, rtype, host))
+}
+
 impl App {
     /// Per-interest LAST summary for the Questions pane: when mex last
     /// acted on the question. The schedule fields DUE carried moved to
@@ -527,13 +581,19 @@ impl App {
     /// Render-ready rows for the scheduler overlay (#548): every interest
     /// the session holds — the union the state dump's `interests` section
     /// lists (the continuous schedule, the maintenance summary and the
-    /// query provenance) — with the schedule that asks it. Rows come out
-    /// grouped by timer word for the overlay's sections (continuous,
-    /// cache refresh, expired, never scheduled), soonest on top within
-    /// a section, newest first among terminal ones. The UI stays
+    /// query provenance) — with the schedule that asks it. An interest mex
+    /// never scheduled is left out: it says nothing about the plan (DUE's
+    /// #509 rule; observed-only questions stay in the sightings and the
+    /// dump). Rows come out grouped by timer word for the overlay's
+    /// sections (continuous, cache refresh, expired), soonest on top
+    /// within a section, newest first among the lapsed. The UI stays
     /// rendering-only.
     pub fn scheduler_rows(&self) -> Vec<SchedulerRow> {
         let now = Instant::now();
+        // One pass index: every interest's view below is O(1) lookups
+        // plus its own rows (#548), not a rescan of the maps and the
+        // cache per interest.
+        let index = self.build_interest_index();
         // Wire case for the display name where the continuous query keeps
         // it (`qname`); the scheduler's keys are ASCII-folded otherwise.
         let wire_names: HashMap<(String, u16), &str> = self
@@ -552,29 +612,30 @@ impl App {
         }
         let mut rows: Vec<SchedulerRow> = keys
             .into_iter()
-            .map(|key| {
-                let view = self.interest_view(&key);
+            .filter_map(|key| {
+                let view = self.interest_view_indexed(&key, &index);
+                // DUE's rule (#509): "expired" is only for a lapsed local
+                // demand; an interest mex never scheduled has nothing to
+                // say about the plan and is left out entirely.
+                let had_local_demand = view
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| s.transmitted.is_some() || s.suppressed.is_some());
+                if view.timer == TimerKind::Expired && !had_local_demand {
+                    return None;
+                }
                 let name = wire_names
                     .get(&key)
                     .copied()
                     .unwrap_or(key.0.as_str())
                     .to_string();
-                // DUE's rule (#509): "expired" is only for a lapsed local
-                // demand; an interest mex never scheduled stays blank.
-                let had_local_demand = view
-                    .state
-                    .as_ref()
-                    .is_some_and(|s| s.transmitted.is_some() || s.suppressed.is_some());
-                let timer = match (view.timer, had_local_demand) {
-                    (TimerKind::Expired, false) => "—".to_string(),
-                    (t, _) => t.as_str().to_string(),
-                };
+                let timer = view.timer.as_str().to_string();
                 let attempt = if view.timer == TimerKind::Maintenance {
                     format!("{}/{}", view.attempt, MAINTENANCE_ATTEMPTS)
                 } else {
                     "—".to_string()
                 };
-                SchedulerRow {
+                Some(SchedulerRow {
                     rtype_str: browse::rtype_label(key.1),
                     name: format!("{}.", browse::unescape_name(&name)),
                     timer,
@@ -587,21 +648,21 @@ impl App {
                     last_event_secs: view
                         .last_at()
                         .map(|t| now.saturating_duration_since(t).as_secs()),
-                }
+                })
             })
             .collect();
         rows.sort_by(|a, b| {
             // Sections in plan order (#548): what discovery asks, what
-            // the TTLs keep alive, then the terminal interests — lapsed
-            // local demand first, never-scheduled last. Within a
-            // section scheduled rows sit soonest on top, terminal ones
+            // the TTLs keep alive, then the lapsed local demand. Within
+            // a section scheduled rows sit soonest on top, lapsed ones
             // newest first (no event last); name and type keep the order
             // stable and deterministic when everything else ties.
             let section = |t: &str| match t {
                 "continuous" => 0u8,
                 "cache refresh" => 1,
-                "expired" => 2,
-                _ => 3,
+                // Never-scheduled interests are filtered out above; the
+                // arm only keeps the closure total.
+                _ => 2,
             };
             let by_due = match (a.due_in_secs, b.due_in_secs) {
                 (Some(x), Some(y)) => x.cmp(&y),
@@ -1102,42 +1163,74 @@ impl App {
             .note_query(name, rtype, origin, at, query_interfaces);
     }
 
+    /// The rows that mark an interest answered: services' PTR and
+    /// instance rows, enumeration answers, unresolved instances, and the
+    /// hosts' own rows as the views show them — an unclaimed host's rows
+    /// count like the parked addresses of old, a claimed host's only
+    /// where some service shows the family. `hosts` is the pass's
+    /// precomputed per-service host sets (#548): the host filter reads
+    /// them instead of re-deriving each service's hosts per row.
+    /// Boxed: the walk is built once per pass, not per row.
+    fn live_answer_rows<'a>(
+        &'a self,
+        hosts: &'a [ServiceHosts],
+    ) -> Box<dyn Iterator<Item = &'a browse::RawRecord> + 'a> {
+        Box::new(
+            self.services
+                .iter()
+                .flat_map(|s| {
+                    self.records
+                        .instance_ptrs(&s.instance, &s.service_type)
+                        .into_iter()
+                        .chain(
+                            self.records
+                                .instance_rows(&service_key(&s.instance, &s.service_type)),
+                        )
+                })
+                .chain(
+                    self.enum_entries
+                        .iter()
+                        .flat_map(|e| self.records.ptrs_of_type(&e.name)),
+                )
+                .chain(
+                    self.unresolved_instances
+                        .iter()
+                        .flat_map(|p| self.unresolved_answers(p)),
+                )
+                .chain(self.records.host_records().filter(|rec| {
+                    let id = anomalies::host_id(&rec.name);
+                    !host_claimed_among(hosts, &id)
+                        || host_family_shown_among(&self.address_denials, hosts, &id, rec.rtype)
+                })),
+        )
+    }
+
     /// Whether a live (unexpired, nonzero-TTL) answer row exists for a
-    /// normalized interest key, across services, enumeration, pending
-    /// instances, and the hosts' own rows — claimed ones as the views
-    /// show them, unclaimed ones like the parked addresses of old.
+    /// normalized interest key. Matches by name alone, as the walk
+    /// always has (the rows' own types scope it): a live row of the
+    /// interest's name answers it. One key at a time (tests); the pass
+    /// index answers batch callers.
+    #[cfg(test)]
     pub(super) fn has_live_answer(&self, key: &(String, u16)) -> bool {
-        let live_row = |rec: &browse::RawRecord| {
-            // Canonical key comparison: wire case of A-Z folds, other
-            // bytes compare exactly (RFC 6762 §16).
-            Scheduler::provenance_key(&rec.name, rec.rtype).0 == key.0
-                && rec.ttl > 0
+        let hosts = self.service_hosts_index();
+        let found = self.live_answer_rows(&hosts).any(|rec| {
+            rec.ttl > 0
                 && rec.remaining_ttl() > 0
-        };
-        self.services.iter().any(|s| {
-            self.records
-                .instance_ptrs(&s.instance, &s.service_type)
-                .into_iter()
-                .any(&live_row)
-                || self
-                    .records
-                    .instance_rows(&service_key(&s.instance, &s.service_type))
-                    .into_iter()
-                    .any(&live_row)
-        }) || self.enum_entries.iter().any(|e| {
-            self.records
-                .ptrs_of_type(&e.name)
-                .into_iter()
-                .any(&live_row)
-        }) || self
-            .unresolved_instances
-            .iter()
-            .any(|p| self.unresolved_answers(p).into_iter().any(&live_row))
-            || self.records.host_records().any(|rec| {
-                live_row(rec)
-                    && (!self.host_claimed(&anomalies::host_id(&rec.name))
-                        || self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype))
-            })
+                && Scheduler::provenance_key(&rec.name, rec.rtype).0 == key.0
+        });
+        found
+    }
+
+    /// Live-answer names for every interest at once (#548): one walk,
+    /// the live rows' canonical names. Matches by name alone, as
+    /// `has_live_answer` always has (the rows' own types scope it): a
+    /// live row of the interest's name answers it.
+    fn live_answer_names(&self) -> HashSet<String> {
+        let hosts = self.service_hosts_index();
+        self.live_answer_rows(&hosts)
+            .filter(|rec| rec.ttl > 0 && rec.remaining_ttl() > 0)
+            .map(|rec| Scheduler::provenance_key(&rec.name, rec.rtype).0)
+            .collect()
     }
 
     /// The hosts cache maintenance walks (#460, #453): every host a live
@@ -1162,82 +1255,156 @@ impl App {
     /// rows, browsable types only) so the projection never predicts a
     /// cache maintenance the scheduler would not send. `None` in passive mode: a
     /// passive browser transmits nothing, so no maintenance query is ever due.
+    ///
+    /// One interest at a time (tests); batch callers read
+    /// `InterestIndex::projected` through `projected_due` instead (#548).
+    #[cfg(test)]
     pub(super) fn next_maintenance_due(&self, key: &(String, u16)) -> Option<Instant> {
         if self.passive {
             return None;
         }
-        let deadline = |rec: &browse::RawRecord| {
-            if rec.ttl == 0 {
-                return None;
-            }
-            match rec.rtype {
-                rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA => {}
-                _ => return None,
-            }
-            if rec.rtype != key.1
-                || Scheduler::provenance_key(&rec.name, rec.rtype).0 != key.0
+        let index = self.build_interest_index();
+        self.projected_due(&index, key)
+    }
+
+    /// `next_maintenance_due` over a pass index: the earliest projected
+    /// cache maintenance for one interest, clamped to now — a row
+    /// already past 80% with no entry yet fires on the next tick, so a
+    /// stale past deadline never shows.
+    fn projected_due(&self, index: &InterestIndex<'_>, key: &(String, u16)) -> Option<Instant> {
+        index.projected.get(key).map(|d| (*d).max(Instant::now()))
+    }
+
+    /// The pass's per-service host sets and cache keys (#548): one walk
+    /// per pass, read by every host-row filter.
+    fn service_hosts_index(&self) -> Vec<ServiceHosts> {
+        self.services
+            .iter()
+            .map(|svc| ServiceHosts {
+                hosts: self.service_hosts(svc).into_iter().collect(),
+                key: service_key(&svc.instance, &svc.service_type),
+            })
+            .collect()
+    }
+
+    /// One pass over the scheduler's maps and the cache (#548), so a
+    /// snapshot over every interest (`scheduler_rows`, the state dump)
+    /// costs one walk of each instead of one per interest:
+    /// `next_maintenance_due`'s coverage bucketed by canonical key
+    /// (projected, unclamped; `projected_due` clamps at read), the
+    /// pending maintenance summaries and the continuous queries,
+    /// provenance-folded. Passive mode projects nothing: it never
+    /// transmits.
+    pub(super) fn build_interest_index(&self) -> InterestIndex<'_> {
+        let maintenance = self
+            .scheduler
+            .maintenance
+            .iter()
+            .map(|(k, v)| (Scheduler::provenance_key(&k.0, k.1), *v))
+            .collect();
+        let continuous = self
+            .scheduler
+            .continuous
+            .iter()
+            .map(|(k, e)| {
+                (
+                    Scheduler::provenance_key(&k.0, k.1),
+                    IndexedContinuous { key: k, entry: e },
+                )
+            })
+            .collect();
+        let projected = if self.passive {
+            HashMap::new()
+        } else {
+            self.projected_maintenance()
+        };
+        let live_answers = self.live_answer_names();
+        InterestIndex {
+            maintenance,
+            continuous,
+            projected,
+            live_answers,
+        }
+    }
+
+    /// `next_maintenance_due` for every interest at once: the same
+    /// coverage (active services' PTR and instance rows, enumeration
+    /// answers, unresolved instances, and the maintained hosts' rows
+    /// shown per family), one walk, minima bucketed by canonical key.
+    fn projected_maintenance(&self) -> HashMap<(String, u16), Instant> {
+        let mut projected: HashMap<(String, u16), Instant> = HashMap::new();
+        // As the scan's trigger: browsable types, live rows, and rows
+        // that have not used up their four attempts.
+        let mut deadline = |rec: &browse::RawRecord| {
+            if rec.ttl == 0
+                || !matches!(
+                    rec.rtype,
+                    rtype::PTR | rtype::SRV | rtype::TXT | rtype::A | rtype::AAAA
+                )
                 || !rec.is_live()
+                || self
+                    .scheduler
+                    .maintenance_rows
+                    .get(&maintenance_row(rec))
+                    .is_some_and(|s| s.attempts >= MAINTENANCE_ATTEMPTS)
             {
-                return None;
-            }
-            // Rows that used up their four attempts only wait to expire.
-            if self
-                .scheduler
-                .maintenance_rows
-                .get(&maintenance_row(rec))
-                .is_some_and(|s| s.attempts >= MAINTENANCE_ATTEMPTS)
-            {
-                return None;
+                return;
             }
             // Earliest whole second satisfying the scan's trigger.
-            Some(rec.received_at + Duration::from_secs((rec.ttl as u64 * 4).div_ceil(5)))
+            let at = rec.received_at + Duration::from_secs((rec.ttl as u64 * 4).div_ceil(5));
+            let key = Scheduler::provenance_key(&rec.name, rec.rtype);
+            projected
+                .entry(key)
+                .and_modify(|d| *d = (*d).min(at))
+                .or_insert(at);
         };
-        let earliest = self
-            .services
-            .iter()
-            .filter(|s| s.is_active)
-            .flat_map(|s| {
-                // The service's PTR rows are the cache's per-type
-                // store's (#462), alongside its instance's rows (#461).
-                let mut rows: Vec<&browse::RawRecord> =
-                    self.records.instance_ptrs(&s.instance, &s.service_type);
-                rows.extend(
+        for s in self.services.iter().filter(|s| s.is_active) {
+            // The service's PTR rows are the cache's per-type store's
+            // (#462), alongside its instance's rows (#461).
+            for rec in self
+                .records
+                .instance_ptrs(&s.instance, &s.service_type)
+                .into_iter()
+                .chain(
                     self.records
                         .instance_rows(&service_key(&s.instance, &s.service_type)),
-                );
-                rows
-            })
-            .chain(
-                self.enum_entries
-                    .iter()
-                    .flat_map(|e| self.records.ptrs_of_type(&e.name)),
-            )
-            .chain(
-                self.unresolved_instances
-                    .iter()
-                    .flat_map(|p| self.unresolved_answers(p)),
-            )
-            .filter_map(deadline)
-            .min();
+                )
+            {
+                deadline(rec);
+            }
+        }
+        for e in &self.enum_entries {
+            for rec in self.records.ptrs_of_type(&e.name) {
+                deadline(rec);
+            }
+        }
+        for p in &self.unresolved_instances {
+            for rec in self.unresolved_answers(p) {
+                deadline(rec);
+            }
+        }
         // The hosts' own rows, as the scan walks them: once per host it
         // maintains (live services' live hosts, #531), only where some
-        // service shows the family (#460).
+        // service shows the family (#460). The pass's precomputed
+        // service host sets answer the filter (#548).
         let maintained: HashSet<String> = self
             .maintained_hosts()
             .iter()
             .map(|h| anomalies::host_id(h))
             .collect();
-        let host_earliest = self
+        let hosts = self.service_hosts_index();
+        for rec in self
             .records
             .host_records()
             .filter(|rec| maintained.contains(&anomalies::host_id(&rec.name)))
-            .filter(|rec| self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype))
-            .filter_map(deadline)
-            .min();
-        let earliest = [earliest, host_earliest].into_iter().flatten().min()?;
-        // A row already past 80% with no entry yet fires on the next
-        // tick: clamp to now instead of showing a stale past deadline.
-        Some(earliest.max(Instant::now()))
+            .filter(|rec| {
+                let id = anomalies::host_id(&rec.name);
+                host_family_shown_among(&self.address_denials, &hosts, &id, rec.rtype)
+            })
+        {
+            deadline(rec);
+        }
+        projected
     }
 
     /// Authoritative per-interest snapshot for dumps and the TUI.
@@ -1246,18 +1413,32 @@ impl App {
     /// interest is terminal. Status distinguishes a pending send from
     /// suppression, and a quiet interest with live answers (answered)
     /// from one with nothing left (abandoned).
+    ///
+    /// Batch callers (the scheduler overlay's rows, the state dump) pass
+    /// an index built once per pass (`build_interest_index`); the
+    /// single-key form builds its own.
+    #[cfg(test)]
     pub(super) fn interest_view(&self, key: &(String, u16)) -> InterestView {
+        self.interest_view_indexed(key, &self.build_interest_index())
+    }
+
+    /// `interest_view` over a pass index: every per-key scan became an
+    /// O(1) lookup, so a pass over every interest costs one walk of the
+    /// cache instead of one per interest (#548).
+    pub(super) fn interest_view_indexed(
+        &self,
+        key: &(String, u16),
+        index: &InterestIndex<'_>,
+    ) -> InterestView {
         // Canonicalize once: map keys keep wire case or are lowercased
         // depending on the map, so compare through `provenance_key`
         // everywhere (A-Z fold, other bytes exact: RFC 6762 §16).
         let key = Scheduler::provenance_key(&key.0, key.1);
         let state = self.scheduler.query_history.get(&key).cloned();
-        let (attempt, maintenance_due) = self
-            .scheduler
+        let (attempt, maintenance_due) = index
             .maintenance
-            .iter()
-            .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
-            .map(|(_, (due, count))| (*count, Some(*due)))
+            .get(&key)
+            .map(|(due, count)| (*count, Some(*due)))
             .unwrap_or((0, None));
         // A continuous query owns DUE only when its next tick sends on some interface
         // (#509): the question's continuous query, when `continuous_ifaces` leaves it
@@ -1266,17 +1447,26 @@ impl App {
         // sends in passive mode or while transmission is on hold.
         let usable = self.query_ifaces();
         let sends = !self.passive && self.query_tx.transmit().any();
-        let browse = self
-            .scheduler
-            .continuous
-            .iter()
-            .filter(|_| sends)
-            .find(|(k, _)| Scheduler::provenance_key(&k.0, k.1) == key)
-            .and_then(|(k, e)| {
+        let browse = sends
+            .then(|| index.continuous.get(&key))
+            .flatten()
+            .and_then(|c| {
+                let k = c.key;
+                let e = c.entry;
                 // Every tick that sends, with its interfaces (empty: every
                 // usable interface) and QU next send: the query's, and
-                // each interface startup's.
-                let candidates = self.candidate_ifaces(k, &usable);
+                // each interface startup's. The candidates come from the
+                // poll's own map (#511): it is what the next send asks,
+                // so DUE cannot drift from what goes out — and the view
+                // stops re-walking the cache per interest (#548). A key
+                // the map has not seen yet (no poll since) falls back to
+                // computing.
+                let candidates = self
+                    .scheduler
+                    .candidates
+                    .get(k)
+                    .cloned()
+                    .unwrap_or_else(|| self.candidate_ifaces(k, &usable));
                 let stream = self
                     .scheduler
                     .continuous_ifaces(k, &usable, &candidates)
@@ -1323,7 +1513,7 @@ impl App {
             // say) is the next send: it owns DUE (#509).
             (Some(due), Some(browse)) if browse < due => (TimerKind::Continuous, Some(browse)),
             (Some(due), _) => (TimerKind::Maintenance, Some(due)),
-            (None, Some(due)) => match self.next_maintenance_due(&key) {
+            (None, Some(due)) => match self.projected_due(index, &key) {
                 // Projected cache maintenance beats the continuous query: the
                 // earlier maintenance owns DUE.
                 Some(proj) if proj < due => (TimerKind::Maintenance, Some(proj)),
@@ -1332,7 +1522,7 @@ impl App {
             // No schedule at all, but live rows would still trigger one:
             // the scheduler fires regardless of continuous membership
             // (except passive mode, which never transmits).
-            (None, None) => match self.next_maintenance_due(&key) {
+            (None, None) => match self.projected_due(index, &key) {
                 Some(proj) => (TimerKind::Maintenance, Some(proj)),
                 None => (TimerKind::Expired, None),
             },
@@ -1354,7 +1544,7 @@ impl App {
         let status = match (maintenance_due.is_some(), last_own) {
             (true, Some(QueryOrigin::Suppressed)) => InterestStatus::Suppressed,
             (true, _) => InterestStatus::Transmitted,
-            (false, _) if self.has_live_answer(&key) => InterestStatus::Answered,
+            (false, _) if index.live_answers.contains(&key.0) => InterestStatus::Answered,
             (false, _) => InterestStatus::Abandoned,
         };
         if timer != TimerKind::Continuous {

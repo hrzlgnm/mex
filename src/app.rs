@@ -411,9 +411,8 @@ pub struct SchedulerRow {
     pub name: String,
     /// The row's timer word, drawn as its overlay section (#548):
     /// `continuous`, `cache refresh` (the display name of cache
-    /// maintenance), `expired` — the last only for a lapsed local
-    /// demand (DUE's rule) — or blank for an interest mex never
-    /// scheduled.
+    /// maintenance), or `expired` — only for a lapsed local demand
+    /// (DUE's rule; interests mex never scheduled never become rows).
     pub timer: String,
     /// Seconds until the next send, when a schedule owns the row.
     pub due_in_secs: Option<u64>,
