@@ -672,6 +672,25 @@ fn encode_failure_ends_the_query_at_either_build() {
 }
 
 #[test]
+fn shedding_keeps_as_many_known_answers_as_fit() {
+    // Every known answer shed may draw an answer mex already holds, so a
+    // question too large alone keeps the longest prefix that fits, not a
+    // halving of it (#542).
+    let req = dense_ptr_query();
+    let bytes = encode_query(&req, "").unwrap();
+    assert!(bytes.len() <= MAX_QUERY_BYTES);
+    let kept = parse(&bytes).query_kas.len();
+    assert!(kept > 0 && kept < req.known_answers.len());
+    let qname = wire_name(&req.name).unwrap();
+    let one_more: Vec<_> = req.known_answers[..=kept]
+        .iter()
+        .map(|ka| (wire_name(&ka.target).unwrap(), ka.ttl))
+        .collect();
+    let over = build_query(&qname, req.record_type, req.qu, &one_more).unwrap();
+    assert!(over.len() > MAX_QUERY_BYTES, "one more would not fit");
+}
+
+#[test]
 fn a_reused_in_memory_sink_starts_each_packet_fresh() {
     // Truncation retries reuse the sink: a packet must not carry the
     // previous one's length as leading zeros.

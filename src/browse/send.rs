@@ -338,8 +338,9 @@ pub(super) const MAX_NAME_OCTETS: usize = 255;
 /// MTU, says a packet sent in fragments "MUST NOT contain more than one
 /// resource record", and advises keeping packets under 1500 bytes; its
 /// 9000-byte ceiling (8972 bytes of IPv4 payload, 8952 of IPv6) is for
-/// links that carry jumbo frames. Packing to that ceiling sent a
-/// 31-question, 1741-byte query out in fragments on a 1500-byte link.
+/// links that carry jumbo frames. Packing to that ceiling sent 25- and
+/// 31-question queries of 1527 and 1741 bytes out in fragments on a
+/// 1500-byte link (#542).
 pub(super) const MAX_QUERY_BYTES: usize = 1500 - 40 - 8;
 
 /// One question ready for the wire on one egress interface: its owner
@@ -355,6 +356,7 @@ pub(super) struct WireQuestion {
 
 /// One known answer ready for the wire: its PTR target encoded, the
 /// target as the scheduler listed it (reported in `OwnSend`), and its TTL.
+#[derive(Clone)]
 struct WireKnownAnswer {
     rdata: simple_dns::Name<'static>,
     target: String,
@@ -432,8 +434,9 @@ pub(super) fn encode_query_into(
     encode_alone(sink, question, &req.name).map(|(bytes, _)| bytes)
 }
 
-/// One question in a packet of its own, shedding known answers (halving,
-/// logged) while it is over `MAX_QUERY_BYTES`, never the question.
+/// One question in a packet of its own, shedding known answers (the
+/// fewest that bring it within `MAX_QUERY_BYTES`, logged), never the
+/// question.
 /// Returns the packet and the question as it went out (its known answers
 /// cut to those that fit).
 fn encode_alone(
@@ -443,19 +446,33 @@ fn encode_alone(
 ) -> Option<(Vec<u8>, WireQuestion)> {
     let mut bytes = build_packet_into(sink, &[&q])?;
     if bytes.len() > MAX_QUERY_BYTES {
-        let total = q.kas.len();
-        let mut n = total;
-        while n > 0 {
-            n /= 2;
-            q.kas.truncate(n);
-            bytes = build_packet_into(sink, &[&q])?;
-            if bytes.len() <= MAX_QUERY_BYTES {
-                break;
+        // Keep the longest prefix of known answers that fits, by binary
+        // search: every one shed may draw an answer we already hold.
+        // `fits` known answers fit, `over` don't.
+        let all = std::mem::take(&mut q.kas);
+        let total = all.len();
+        let (mut fits, mut over) = (0, total);
+        let mut fitting = None;
+        while over - fits > 1 {
+            let mid = fits + (over - fits) / 2;
+            q.kas = all[..mid].to_vec();
+            let tried = build_packet_into(sink, &[&q])?;
+            if tried.len() <= MAX_QUERY_BYTES {
+                fits = mid;
+                fitting = Some(tried);
+            } else {
+                over = mid;
             }
         }
-        log::warn!(
-            "mex: truncated known answers for {name} to {} of {total} ({} bytes)",
-            q.kas.len(),
+        q.kas = all[..fits].to_vec();
+        bytes = match fitting {
+            Some(b) => b,
+            None => build_packet_into(sink, &[&q])?,
+        };
+        // Routine for a dense PTR question now that packets fit the MTU
+        // (#542): the log file keeps it, stderr doesn't.
+        log::info!(
+            "mex: truncated known answers for {name} to {fits} of {total} ({} bytes)",
             bytes.len()
         );
     }
