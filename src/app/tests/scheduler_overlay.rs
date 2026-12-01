@@ -147,7 +147,7 @@ fn rows_carry_their_schedule_and_partial_ifaces() {
     assert_eq!(srv.timer, "continuous");
     assert!(srv.due_in_secs.is_some(), "SRV due");
     assert_eq!(srv.ifaces, vec!["wlan0".to_string()]);
-    assert!(!srv.startup_qu, "an SRV startup asks QM");
+    assert!(srv.qu_ifaces.is_empty(), "an SRV startup asks QM");
     // A shared PTR asks every usable interface: no names.
     let ptr = row(&app, "_http._tcp.local", rtype::PTR);
     assert_eq!(ptr.timer, "continuous");
@@ -269,17 +269,23 @@ fn an_interface_startup_marks_its_qu_next_send() {
         "{:?}",
         ptr.ifaces
     );
-    assert!(ptr.startup_qu, "browse startup asks QU");
+    assert!(
+        ptr.qu_ifaces.contains(&"wlan0".to_string()),
+        "browse startup asks QU on its interface"
+    );
     // The enumeration startup asks QU as well; the SRV startup doesn't.
     let enum_ = row(&app, ENUM_SERVICE, rtype::PTR);
-    assert!(enum_.startup_qu, "enumeration startup asks QU");
+    assert!(
+        enum_.qu_ifaces.contains(&"wlan0".to_string()),
+        "enumeration startup asks QU on its interface"
+    );
     let srv = row(&app, "Test._http._tcp.local", rtype::SRV);
-    assert!(!srv.startup_qu, "SRV startup asks QM");
+    assert!(srv.qu_ifaces.is_empty(), "SRV startup asks QM");
     // Rendered: the QU next send rides the row that names its interface.
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 160, 40).join("\n");
     assert!(
-        text.lines().any(|l| l.contains("wlan0 QU")),
+        text.lines().any(|l| l.contains("wlan0(QU)")),
         "the QU mark rendered:\n{text}"
     );
 }
@@ -462,7 +468,7 @@ fn wide_utf8_names_pan_to_their_end() {
     // keep their whole `local`.
     let row = text
         .lines()
-        .find(|l| l.contains("PTR") && l.contains("al.") && !l.contains("local"))
+        .find(|l| l.contains("PTR") && l.contains("l.") && !l.contains("local"))
         .unwrap_or_else(|| panic!("no panned wide-name row:\n{text}"));
     assert!(!row.contains("日"), "the head has panned away:\n{row}");
 }
@@ -576,13 +582,136 @@ fn the_startup_enumeration_s_first_send_is_marked_qu() {
     app.poll_continuous();
     let enum_ = row(&app, ENUM_SERVICE, rtype::PTR);
     assert_eq!(enum_.timer, "continuous");
-    assert!(enum_.startup_qu, "the startup batch asks QU");
+    assert!(!enum_.qu_ifaces.is_empty(), "the startup batch asks QU");
     // Once it has gone out, the next ask is QM.
     every_stream_due(&mut app);
     app.send_queries();
     assert!(
-        !row(&app, ENUM_SERVICE, rtype::PTR).startup_qu,
+        row(&app, ENUM_SERVICE, rtype::PTR).qu_ifaces.is_empty(),
         "QM afterwards"
+    );
+}
+
+#[test]
+fn a_mixed_tick_marks_only_the_startup_s_interface_qu() {
+    // A QM base tick due beside a QU startup: the row names both
+    // interfaces, but the mark rides only the startup's own name.
+    let mut app = scheduler_app(&["eth0"], 7200);
+    every_stream_due(&mut app);
+    app.send_queries();
+    pin_ifaces(&mut app, &["eth0", "wlan0"]);
+    app.send_queries();
+    // The continuous tick and the wlan0 startup both due at the same
+    // instant: two `Instant::now()` reads differ, so set both from one.
+    let now = Instant::now() - Duration::from_millis(1);
+    for ((k, _), ls) in app.scheduler.interface_startups_mut().iter_mut() {
+        if k.1 == rtype::PTR {
+            ls.next_due = now;
+        }
+    }
+    for entry in app.scheduler.continuous_mut().values_mut() {
+        entry.next_due = now;
+    }
+    let ptr = row(&app, "_http._tcp.local", rtype::PTR);
+    assert!(
+        ptr.ifaces.is_empty(),
+        "the QM tick's eth0 and the startup's wlan0 cover every usable \
+         interface, so the row asks everywhere: {:?}",
+        ptr.ifaces
+    );
+    assert_eq!(
+        ptr.qu_ifaces,
+        vec!["wlan0".to_string()],
+        "only the startup's interface is QU"
+    );
+    // Rendered: both interfaces named, the mark on the startup's own.
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    assert!(
+        text.lines()
+            .any(|l| l.contains("eth0,wlan0(QU)") && l.contains("_http._tcp.local")),
+        "the mixed row names both and marks one:\n{text}"
+    );
+}
+
+#[test]
+fn pointer_motion_does_not_glow_behind_the_open_overlay() {
+    let mut app = scrollable_overlay_app();
+    screen(&app, 160, 40);
+    let (col, row) = seam_grab_cell(&app, DragMode::Vertical);
+    press(&mut app, KeyCode::Char('s'));
+    app.mouse_moved(col, row);
+    assert_eq!(
+        app.view_state.hover.get(),
+        DragMode::None,
+        "no glow behind the overlay"
+    );
+    // Closing it finds no stale glow either.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.view_state.hover.get(), DragMode::None);
+}
+
+#[test]
+fn wire_case_variants_of_one_interest_fold_to_earliest_and_highest() {
+    // If the maintenance summary ever holds wire-case variants of one
+    // interest, the pass index folds them deterministically: earliest
+    // due, highest attempts — not whichever iterates last.
+    let mut app = scheduler_app(&["eth0"], 120);
+    let now = Instant::now();
+    app.scheduler.maintenance_mut().insert(
+        ("Test._http._tcp.local".to_string(), rtype::SRV),
+        (now + Duration::from_secs(50), 1),
+    );
+    app.scheduler.maintenance_mut().insert(
+        ("test._http._tcp.local".to_string(), rtype::SRV),
+        (now + Duration::from_secs(10), 2),
+    );
+    let srv = row(&app, "Test._http._tcp.local", rtype::SRV);
+    assert_eq!(srv.attempt, "2/4", "highest attempts win");
+    let due = srv.due_in_secs.expect("pending maintenance");
+    assert!(due <= 10, "earliest due wins: {due}");
+}
+
+#[test]
+fn a_wide_name_never_pans_to_blank() {
+    // The pan skips characters while its limit counts display cells: on
+    // a narrow popup the cells limit would pass a wide name's end and
+    // blank the cell, so the characters bound keeps the last character
+    // in view.
+    let mut app = scheduler_app(&["eth0"], 120);
+    let qname = format!("{}._zzz._tcp.local", "日本語".repeat(30));
+    app.scheduler.continuous_mut().insert(
+        (qname.to_ascii_lowercase(), rtype::PTR),
+        ContinuousQuery {
+            next_due: Instant::now() + Duration::from_secs(4),
+            interval: Duration::from_secs(1),
+            qname: qname.clone(),
+        },
+    );
+    press(&mut app, KeyCode::Char('s'));
+    app.layout.scheduler_hscroll.set(usize::MAX);
+    screen(&app, 60, 20);
+    // The row name carries the root dot: one character short of it.
+    assert_eq!(
+        app.layout.scheduler_hscroll.get(),
+        qname.chars().count(),
+        "stops one character short of blank"
+    );
+}
+
+#[test]
+fn a_many_interface_host_abbreviates_the_stage() {
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &["a0", "b1", "c2", "d3", "e4"]);
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 120, 40).join("\n");
+    let title = text
+        .lines()
+        .find(|l| l.contains(" Scheduler: "))
+        .unwrap_or_else(|| panic!("no title:\n{text}"));
+    assert!(
+        title.contains("on a0,b1 +3"),
+        "the stage abbreviates:\n{title}"
     );
 }
 

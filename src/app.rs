@@ -343,10 +343,12 @@ struct InterestView {
     /// The interfaces a continuous DUE asks, when fewer than every usable interface
     /// (#510); empty for a continuous query on every interface, or no continuous DUE.
     continuous_ifaces: Vec<String>,
-    /// An interface startup's next send asks QU (RFC 6762 §5.4, #533):
-    /// the first enumeration or browse send on an interface that became
-    /// usable. Cleared with `continuous_ifaces` when no continuous DUE.
-    startup_qu: bool,
+    /// The interfaces whose next send asks QU — an interface startup's
+    /// first send after the interface became usable (RFC 6762 §5.4,
+    /// #533), or the startup batch's own tick for enumeration. Only
+    /// these are QU: a QM tick due beside them must not borrow the
+    /// mark. Cleared with `continuous_ifaces` when no continuous DUE.
+    startup_qu_ifaces: Vec<String>,
 }
 
 impl InterestView {
@@ -422,8 +424,10 @@ pub struct SchedulerRow {
     /// The interfaces the next send asks, when fewer than every usable
     /// one (#510); empty when it asks them all, or asks nothing.
     pub ifaces: Vec<String>,
-    /// An interface startup's next send asks QU (RFC 6762 §5.4, #533).
-    pub startup_qu: bool,
+    /// The interfaces among those whose next send asks QU (RFC 6762
+    /// §5.4, #533) — marked per name, so a QM tick due beside a QU
+    /// startup never borrows the mark.
+    pub qu_ifaces: Vec<String>,
     /// Age of the interest's last query event, ours or observed; orders
     /// rows with no schedule, and is not shown.
     pub last_event_secs: Option<u64>,

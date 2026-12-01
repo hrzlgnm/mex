@@ -52,17 +52,25 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     let inner = area.width.saturating_sub(2);
     let name_w = inner.saturating_sub(8 + due_w + attempt_w + ifaces_w + 4); // column gaps
                                                                              // Horizontal pan: every column but the name stays frozen while long
-                                                                             // names shift left, as diagnostics values do. The limit counts
-                                                                             // display cells, not characters: a wide UTF-8 name must stay
-                                                                             // pannable to its end.
-    let longest = rows.iter().map(|r| name_width(&r.name)).max().unwrap_or(0);
+                                                                             // names shift left, as diagnostics values do. The primary limit
+                                                                             // counts display cells, not characters (a wide UTF-8 name must stay
+                                                                             // pannable to its end), but the shift itself skips characters, so a
+                                                                             // characters bound keeps at least the last character in view when a
+                                                                             // narrow column would otherwise skip a wide name whole.
+    let longest_cells = rows.iter().map(|r| name_width(&r.name)).max().unwrap_or(0);
+    let longest_chars = rows
+        .iter()
+        .map(|r| r.name.chars().count())
+        .max()
+        .unwrap_or(0);
     let hscroll = app
         .layout()
         .scheduler_hscroll
         .get()
         // No margin: at the limit the visible tail is exactly the
         // column wide, so the name's last character stays in view.
-        .min(longest.saturating_sub(name_w as usize));
+        .min(longest_cells.saturating_sub(name_w as usize))
+        .min(longest_chars.saturating_sub(1));
     app.layout().scheduler_hscroll.set(hscroll);
 
     let section_style = Style::default()
@@ -121,8 +129,12 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     // The plan's stage, so every row's interfaces read against it: a
     // row naming a subset of these asks partially, one naming them all
     // asks everywhere. A host with no usable interface has no stage to
-    // name.
+    // name; one with too many to list abbreviates, so the range and the
+    // hints keep their room.
     title.push_str(&match usable.is_empty() {
+        false if usable.len() > 3 => {
+            format!(" · on {},{} +{}", usable[0], usable[1], usable.len() - 2)
+        }
         false => format!(" · on {}", usable.join(",")),
         true => String::new(),
     });
@@ -191,20 +203,27 @@ fn due_text(r: &SchedulerRow) -> String {
 /// the row's own names when fewer than every usable one (#510), the
 /// whole usable set when it asks everywhere (so `how many` needs no
 /// outside knowledge, and the title's `on …` anchors the comparison),
-/// `—` when nothing asks (a row without a due). An interface startup's
-/// QU next send is marked (RFC 6762 §5.4, #533).
+/// `—` when nothing asks (a row without a due). The interfaces whose
+/// send asks QU carry the mark on their own name (RFC 6762 §5.4,
+/// #533), so a QM tick due beside them never borrows it.
 fn ifaces_text(r: &SchedulerRow, usable: &[String]) -> String {
     if r.due_in_secs.is_none() {
         return "—".to_string();
     }
-    let joined = if r.ifaces.is_empty() {
-        usable.join(",")
+    let names: Vec<&String> = if r.ifaces.is_empty() {
+        usable.iter().collect()
     } else {
-        r.ifaces.join(",")
+        r.ifaces.iter().collect()
     };
-    if r.startup_qu {
-        format!("{joined} QU")
-    } else {
-        joined
-    }
+    names
+        .iter()
+        .map(|n| {
+            if r.qu_ifaces.iter().any(|q| q == *n) {
+                format!("{n}(QU)")
+            } else {
+                (*n).clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }

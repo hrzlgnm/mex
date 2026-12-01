@@ -654,7 +654,7 @@ impl App {
                         .map(|d| d.saturating_duration_since(now).as_secs()),
                     attempt,
                     ifaces: view.continuous_ifaces.clone(),
-                    startup_qu: view.startup_qu,
+                    qu_ifaces: view.startup_qu_ifaces.clone(),
                     last_event_secs: view
                         .last_at()
                         .map(|t| now.saturating_duration_since(t).as_secs()),
@@ -1308,12 +1308,25 @@ impl App {
     /// provenance-folded. Passive mode projects nothing: it never
     /// transmits.
     pub(super) fn build_interest_index(&self) -> InterestIndex<'_> {
-        let maintenance = self
-            .scheduler
-            .maintenance
-            .iter()
-            .map(|(k, v)| (Scheduler::provenance_key(&k.0, k.1), *v))
-            .collect();
+        let maintenance = self.scheduler.maintenance.iter().fold(
+            HashMap::new(),
+            |mut acc: HashMap<(String, u16), (Instant, u8)>, (k, v)| {
+                // Wire-case variants of one interest (if the map ever
+                // holds them) fold to the earliest due and the highest
+                // attempts, not whichever iterates last.
+                let key = Scheduler::provenance_key(&k.0, k.1);
+                match acc.get_mut(&key) {
+                    Some((due, count)) => {
+                        *due = (*due).min(v.0);
+                        *count = (*count).max(v.1);
+                    }
+                    None => {
+                        acc.insert(key, *v);
+                    }
+                }
+                acc
+            },
+        );
         let continuous = self
             .scheduler
             .continuous
@@ -1496,29 +1509,35 @@ impl App {
                 let due = ticks.iter().map(|(at, _, _)| *at).min()?;
                 // The interfaces the earliest tick asks, across the ticks
                 // due then (interface startups share their first delay),
-                // and whether one of those ticks is a startup whose next
-                // send asks QU (RFC 6762 §5.4, #533): the QU mark rides
-                // the row only with the interfaces that send.
+                // and which of those sends ask QU: a startup's first
+                // send after the interface became usable (§5.4, #533),
+                // or the startup batch's own tick — never a QM tick due
+                // beside them.
                 let mut ifaces = BTreeSet::new();
-                let mut qu = false;
+                let mut qu_ifaces: Vec<String> = Vec::new();
                 for (_, tick, tick_qu) in ticks.iter().filter(|(at, _, _)| *at == due) {
                     if tick.is_empty() {
                         ifaces.extend(usable.iter().cloned());
+                        if *tick_qu {
+                            qu_ifaces.extend(usable.iter().cloned());
+                        }
                     } else {
                         ifaces.extend(tick.iter().cloned());
+                        if *tick_qu {
+                            qu_ifaces.extend(tick.iter().cloned());
+                        }
                     }
-                    qu = qu || *tick_qu;
                 }
-                Some((due, ifaces, qu))
+                Some((due, ifaces, qu_ifaces))
             });
         // The interfaces a partial continuous query asks (#510): named only when they
         // are fewer than every usable interface.
-        let (continuous_due, mut continuous_ifaces, mut startup_qu) = match browse {
+        let (continuous_due, mut continuous_ifaces, mut startup_qu_ifaces) = match browse {
             Some((due, ifaces, qu)) if ifaces.len() < usable.len() => {
                 (Some(due), ifaces.into_iter().collect(), qu)
             }
             Some((due, _, qu)) => (Some(due), Vec::new(), qu),
-            None => (None, Vec::new(), false),
+            None => (None, Vec::new(), Vec::new()),
         };
         let (timer, next_due) = match (maintenance_due, continuous_due) {
             // A continuous query due before the pending maintenance query (an interface startup,
@@ -1562,7 +1581,7 @@ impl App {
         if timer != TimerKind::Continuous {
             continuous_ifaces.clear();
             // Only a continuous DUE can be a startup's send.
-            startup_qu = false;
+            startup_qu_ifaces.clear();
         }
         InterestView {
             state,
@@ -1571,7 +1590,7 @@ impl App {
             timer,
             status,
             continuous_ifaces,
-            startup_qu,
+            startup_qu_ifaces,
         }
     }
 

@@ -511,8 +511,10 @@ impl App {
     }
 
     pub(super) fn mouse_moved(&mut self, col: u16, row: u16) {
-        // The diagnostics overlay owns all input while open (closed via d/Esc).
-        if self.view_state.show_diagnostics {
+        // An overlay owns all input while open (closed via d/Esc, or
+        // s/Esc for the scheduler): pointer motion must not light the
+        // dividers behind it, or the glow outlives the overlay.
+        if self.overlay_open() {
             return;
         }
         // Some terminals report drags as Moved; keep following the active
