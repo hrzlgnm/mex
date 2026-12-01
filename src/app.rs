@@ -340,6 +340,10 @@ struct InterestView {
     /// The interfaces a continuous DUE asks, when fewer than every usable interface
     /// (#510); empty for a continuous query on every interface, or no continuous DUE.
     continuous_ifaces: Vec<String>,
+    /// An interface startup's next send asks QU (RFC 6762 §5.4, #533):
+    /// the first enumeration or browse send on an interface that became
+    /// usable. Cleared with `continuous_ifaces` when no continuous DUE.
+    startup_qu: bool,
 }
 
 impl InterestView {
@@ -375,19 +379,12 @@ struct ObservedQuery {
     iface: String,
 }
 
-/// Render-ready per-interest query summary for the Questions pane.
-/// ui.rs stays rendering-only: all schedule lookups happen here.
+/// Render-ready per-interest LAST summary for the Questions pane: when
+/// mex last acted on the question. The schedule itself (which timer
+/// owns it, when it next sends, on which interfaces) lives in the
+/// scheduler overlay's rows (#548); ui.rs stays rendering-only.
 #[derive(Clone, Debug)]
 pub struct InterestSummary {
-    pub timer: TimerKind,
-    /// The interfaces a continuous DUE asks, when fewer than every usable interface
-    /// (#510); empty otherwise.
-    pub continuous_ifaces: Vec<String>,
-    pub next_due_in_secs: Option<u64>,
-    /// Whether we ever transmitted or stood down for this interest.
-    /// Distinguishes a lapsed local demand ("expired") from a
-    /// foreign-only interest we never scheduled (blank DUE).
-    pub had_local_demand: bool,
     /// Instant of our last transmitted query for this interest, if any.
     pub last_transmitted_at: Option<Instant>,
     /// Instant of our last §7.3-suppressed query for this interest, if any.
@@ -396,6 +393,46 @@ pub struct InterestSummary {
     /// also a transmit: when it equals `last_transmitted_at`, the
     /// latest transmit was the manual one.
     pub last_manual_at: Option<Instant>,
+}
+
+/// One render-ready row of the scheduler overlay (#548): an interest
+/// with the schedule that asks it. All schedule lookups happen on
+/// `App`; the UI only lays the cells out.
+#[derive(Clone, Debug)]
+pub struct SchedulerRow {
+    /// Record type label (PTR, SRV, …).
+    pub rtype_str: String,
+    /// Display name, unescaped with the root dot: wire case where the
+    /// continuous query keeps it, the scheduler's ASCII-folded key
+    /// otherwise.
+    pub name: String,
+    /// Owning timer word: the continuous query, cache maintenance, or
+    /// neither (terminal).
+    pub timer: TimerKind,
+    /// Seconds until the next send, when a schedule owns the row.
+    pub due_in_secs: Option<u64>,
+    /// Cache-maintenance attempts already spent on the row's interest
+    /// (RFC 6762 §5.2: four, then expiry).
+    pub attempt: u8,
+    /// The interfaces the next send asks, when fewer than every usable
+    /// one (#510); empty when it asks them all, or asks nothing.
+    pub ifaces: Vec<String>,
+    /// An interface startup's next send asks QU (RFC 6762 §5.4, #533).
+    pub startup_qu: bool,
+    /// Age of the interest's last query event, ours or observed; orders
+    /// rows with no schedule, and is not shown.
+    pub last_event_secs: Option<u64>,
+}
+
+/// Live scheduler summary for the overlay's title (#548).
+#[derive(Clone, Copy, Debug)]
+pub struct SchedulerSummary {
+    /// Interests under a continuous query.
+    pub continuous: usize,
+    /// Interests with a pending cache-maintenance query.
+    pub maintenance_pending: usize,
+    /// No IP family can send: both schedules hold.
+    pub transmit_hold: bool,
 }
 
 /// Per-interest query provenance: when we last transmitted, last stood
@@ -600,7 +637,8 @@ struct RowMaintenance {
 }
 
 /// Maintenance queries per row before it is left to expire (RFC 6762 §5.2).
-const MAINTENANCE_ATTEMPTS: u8 = 4;
+/// `pub(crate)`: the scheduler overlay renders its attempt cells from it.
+pub(crate) const MAINTENANCE_ATTEMPTS: u8 = 4;
 
 fn maintenance_row(rec: &browse::RawRecord) -> MaintenanceRow {
     (

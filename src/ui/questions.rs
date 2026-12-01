@@ -43,83 +43,55 @@ pub(super) fn draw_questions_tab(
     let per_question = app.question_findings(&target, found);
     let shown = worst_of(per_question.iter().flatten());
     let identity_count = crate::anomalies::identity_counts(per_question.iter().flatten());
-    // Cells plus row style first: LAST/DUE widths size to content
-    // (like SOURCE below) instead of clipping long states. Each row also
+    // Cells plus row style first: LAST's width sizes to content (like
+    // SOURCE below) instead of clipping long states. Each row also
     // keeps its question's identity: the drawn rows own it, not a list
     // position that a newer question would shift (#413).
     let mut body: Vec<(Vec<String>, Style, crate::app::DetailCursorKey)> = Vec::new();
     let mut marks = Vec::new();
     for (q, (name, rtype, source, seen_at, _)) in target.ordered_questions().into_iter().enumerate()
     {
-        // Latest event and owning timer for this interest, from the
-        // authoritative per-interest state (app.rs): rows stay dumb.
+        // Latest event for this interest, from the authoritative
+        // per-interest state (app.rs): rows stay dumb. DUE moved to the
+        // scheduler overlay (#548), so the pane keeps only what it is:
+        // who asked, when.
         let self_row = *source == crate::app::SELF_SOURCE;
-        let (last_txt, due_txt) = match crate::browse::rtype_from_str(rtype) {
-            Some(t) => {
+        let last_txt = match crate::browse::rtype_from_str(rtype) {
+            Some(t) if self_row => {
+                // Our own send or §7.3 suppression: never "observed".
+                // Compare the original instants (not rounded ages) so
+                // the newer event wins even within the same second.
+                // A transmit stamped by a manual send (#394) reads
+                // `manual` until a later scheduled send replaces it.
                 let s = app.interest_summary(name, t);
-                let now = std::time::Instant::now();
-                let last = if self_row {
-                    // Our own send or §7.3 suppression: never "observed".
-                    // Compare the original instants (not rounded ages) so
-                    // the newer event wins even within the same second.
-                    // A transmit stamped by a manual send (#394) reads
-                    // `manual` until a later scheduled send replaces it.
-                    let transmit_origin = if s.last_manual_at.is_some()
-                        && s.last_manual_at == s.last_transmitted_at
-                    {
+                let transmit_origin =
+                    if s.last_manual_at.is_some() && s.last_manual_at == s.last_transmitted_at {
                         crate::app::QueryOrigin::Manual
                     } else {
                         crate::app::QueryOrigin::Transmitted
                     };
-                    let selected = match (s.last_transmitted_at, s.last_suppressed_at) {
-                        (Some(t), Some(u)) if u > t => {
-                            Some((crate::app::QueryOrigin::Suppressed, u))
-                        }
-                        (Some(t), _) => Some((transmit_origin, t)),
-                        (None, Some(u)) => Some((crate::app::QueryOrigin::Suppressed, u)),
-                        (None, None) => None,
-                    };
-                    match selected {
-                        Some((origin, at)) => {
-                            let age = now.saturating_duration_since(at).as_secs();
-                            format!("{} {}", fmt_qage(age), origin.as_str())
-                        }
-                        None => "—".to_string(),
-                    }
-                } else {
-                    // Foreign querier: this row is an observation.
-                    let age = now.saturating_duration_since(*seen_at).as_secs();
-                    format!("{} observed", fmt_qage(age))
+                let selected = match (s.last_transmitted_at, s.last_suppressed_at) {
+                    (Some(at), Some(u)) if u > at => Some((crate::app::QueryOrigin::Suppressed, u)),
+                    (Some(at), _) => Some((transmit_origin, at)),
+                    (None, Some(u)) => Some((crate::app::QueryOrigin::Suppressed, u)),
+                    (None, None) => None,
                 };
-                // DUE is schedule ownership: only our own inferred sends
-                // (self rows) own a timer. A foreign querier's row never
-                // claims our maintenance/continuous/expired schedule, even when
-                // the interest itself is one we maintain.
-                let due = if self_row {
-                    use crate::app::TimerKind;
-                    match (s.timer, s.next_due_in_secs) {
-                        // A partial continuous query names its interfaces (#510).
-                        (TimerKind::Continuous, Some(d)) if !s.continuous_ifaces.is_empty() => {
-                            format!(
-                                "{} {} {}",
-                                fmt_qage(d),
-                                s.timer.as_str(),
-                                s.continuous_ifaces.join(",")
-                            )
-                        }
-                        (TimerKind::Maintenance | TimerKind::Continuous, Some(d)) => {
-                            format!("{} {}", fmt_qage(d), s.timer.as_str())
-                        }
-                        // No schedule: "expired" only for lapsed local demand.
-                        _ if s.had_local_demand => TimerKind::Expired.as_str().to_string(),
-                        _ => "—".to_string(),
+                match selected {
+                    Some((origin, at)) => {
+                        let now = std::time::Instant::now();
+                        let age = now.saturating_duration_since(at).as_secs();
+                        format!("{} {}", fmt_qage(age), origin.as_str())
                     }
-                } else {
-                    "—".to_string()
-                };
-                (last, due)
+                    None => "—".to_string(),
+                }
             }
-            None => ("—".to_string(), "—".to_string()),
+            // Foreign querier: this row is an observation.
+            Some(_) => {
+                let now = std::time::Instant::now();
+                let age = now.saturating_duration_since(*seen_at).as_secs();
+                format!("{} observed", fmt_qage(age))
+            }
+            None => "—".to_string(),
         };
         // Questions asked from this host's own addresses (including our
         // own looped-back queries) get the same highlight as local answers.
@@ -136,7 +108,6 @@ pub(super) fn draw_questions_tab(
             vec![
                 rtype.clone(),
                 last_txt,
-                due_txt,
                 question_source_label(source, &book),
                 crate::browse::unescape_name(name),
             ],
@@ -153,18 +124,9 @@ pub(super) fn draw_questions_tab(
         .max()
         .unwrap_or(4)
         .clamp(8, 20) as u16;
-    // DUE may name the interfaces a partial continuous query asks (#510): room for a
-    // couple of interface names before the cap.
-    let due_w = body
-        .iter()
-        .map(|(cells, _, _)| cells[2].chars().count())
-        .max()
-        .unwrap_or(3)
-        .clamp(8, 40) as u16;
     let widths = [
         Constraint::Length(8),
         Constraint::Length(last_w),
-        Constraint::Length(due_w),
         Constraint::Length(
             target
                 .ordered_questions()
@@ -200,7 +162,7 @@ pub(super) fn draw_questions_tab(
         owners.push(Some(q));
         heights.push(1);
         for a in &per_question[q] {
-            let (row, height) = finding_row(a, &identity_count, &book, 3, 4, true, &fit);
+            let (row, height) = finding_row(a, &identity_count, &book, 2, 3, true, &fit);
             rows.push(row);
             owners.push(Some(q));
             heights.push(height);
@@ -222,7 +184,7 @@ pub(super) fn draw_questions_tab(
 
     let table = Table::new(rows, widths)
         .header(
-            Row::new(vec!["TYPE", "LAST", "DUE", "SOURCE", "QUESTION"]).style(
+            Row::new(vec!["TYPE", "LAST", "SOURCE", "QUESTION"]).style(
                 Style::default()
                     .add_modifier(Modifier::BOLD)
                     .fg(Color::Cyan),

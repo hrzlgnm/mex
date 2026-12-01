@@ -1213,4 +1213,11 @@ impl App {
     pub fn is_passive(&self) -> bool {
         self.passive
     }
+
+    /// Whether a modal overlay (diagnostics, or the scheduler #548) owns
+    /// all input. While one is open, mouse and resize events leave the
+    /// panes alone, and panes never glow behind it.
+    pub fn overlay_open(&self) -> bool {
+        self.view_state.show_diagnostics || self.view_state.show_scheduler
+    }
 }

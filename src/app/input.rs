@@ -113,12 +113,33 @@ impl App {
         if no_ctrl_alt && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D')) {
             self.view_state.show_diagnostics = !self.view_state.show_diagnostics;
             if self.view_state.show_diagnostics {
+                // Mutually exclusive: each overlay owns all input while
+                // open (#548).
+                self.view_state.show_scheduler = false;
                 self.layout.diagnostics_scroll.set(0);
                 self.layout.diagnostics_hscroll.set(0);
                 // The overlay owns all input while open: drop any active
                 // resize so borders behind it never glow.
                 self.view_state.drag = DragMode::None;
                 self.view_state.hover.set(DragMode::None);
+            }
+            return;
+        }
+        // `s` toggles the scheduler overlay from anywhere (#548): every
+        // interest with the schedule that asks it. Nothing is ever
+        // scheduled in passive mode or capture replay (both passive), so
+        // the key does nothing there rather than opening an all-blank
+        // popup.
+        if no_ctrl_alt && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')) {
+            if !self.passive {
+                self.view_state.show_scheduler = !self.view_state.show_scheduler;
+                if self.view_state.show_scheduler {
+                    self.view_state.show_diagnostics = false;
+                    self.layout.scheduler_scroll.set(0);
+                    self.layout.scheduler_hscroll.set(0);
+                    self.view_state.drag = DragMode::None;
+                    self.view_state.hover.set(DragMode::None);
+                }
             }
             return;
         }
@@ -156,6 +177,41 @@ impl App {
                         1
                     }),
                 KeyCode::Char('0') => self.layout.diagnostics_hscroll.set(0),
+                _ => {}
+            }
+            return;
+        }
+        // The scheduler overlay owns its keys the same way (#548): `s`/`Esc`
+        // closes (the toggle above already handled `s`), `q` quits, the
+        // rest scrolls or pans the question names.
+        if self.view_state.show_scheduler {
+            match key.code {
+                KeyCode::Esc => self.view_state.show_scheduler = false,
+                KeyCode::Char('q') => self.running = false,
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => self.scroll_scheduler(-1),
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => self.scroll_scheduler(1),
+                KeyCode::Home => self.scroll_scheduler_edge(true),
+                KeyCode::End => self.scroll_scheduler_edge(false),
+                KeyCode::PageUp | KeyCode::Char('b') => self.page_scheduler(-1),
+                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => {
+                    self.page_scheduler(1)
+                }
+                // Horizontal pan over long names (every other column
+                // stays frozen): Ctrl jumps ten chars, `0` jumps back.
+                KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('H') => {
+                    self.scroll_scheduler_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        -10
+                    } else {
+                        -1
+                    })
+                }
+                KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('L') => self
+                    .scroll_scheduler_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        10
+                    } else {
+                        1
+                    }),
+                KeyCode::Char('0') => self.layout.scheduler_hscroll.set(0),
                 _ => {}
             }
             return;
@@ -335,9 +391,9 @@ impl App {
                 self.mouse_moved(mouse.column, mouse.row);
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                // The overlay owns all input while open: a release
+                // An overlay owns all input while open: a release
                 // behind it is inert (no drag can be active there).
-                if self.view_state.show_diagnostics {
+                if self.overlay_open() {
                     return;
                 }
                 // Release ends the drag entirely: recompute the hover
@@ -358,10 +414,14 @@ impl App {
 
     /// Wheel notch: exactly one j/k press in the focused pane. Cursor panes
     /// move the cursor (the hex dump follows); free-scroll panes nudge the
-    /// viewport. The diagnostics overlay owns the wheel while open.
+    /// viewport. An open overlay owns the wheel.
     pub(super) fn mouse_wheel(&mut self, delta: isize) {
         if self.view_state.show_diagnostics {
             self.scroll_diagnostics(delta);
+            return;
+        }
+        if self.view_state.show_scheduler {
+            self.scroll_scheduler(delta);
             return;
         }
         match self.view_state.focus {
@@ -371,17 +431,20 @@ impl App {
         }
     }
 
-    /// Horizontal wheel notch: pans diagnostics values while the overlay is
-    /// open, ignored everywhere else.
+    /// Horizontal wheel notch: pans diagnostics or scheduler rows while an
+    /// overlay is open, ignored everywhere else.
     pub(super) fn mouse_hwheel(&mut self, delta: isize) {
         if self.view_state.show_diagnostics {
             self.scroll_diagnostics_h(delta);
+        } else if self.view_state.show_scheduler {
+            self.scroll_scheduler_h(delta);
         }
     }
 
     pub(super) fn mouse_down(&mut self, col: u16, row: u16) {
-        // The diagnostics overlay owns all input while open (closed via d/Esc).
-        if self.view_state.show_diagnostics {
+        // An overlay owns all input while open (closed via d/Esc, or
+        // s/Esc for the scheduler).
+        if self.overlay_open() {
             return;
         }
         match self.divider_at(col, row) {
@@ -419,8 +482,9 @@ impl App {
     }
 
     pub(super) fn mouse_drag(&mut self, col: u16, row: u16) {
-        // The diagnostics overlay owns all input while open (closed via d/Esc).
-        if self.view_state.show_diagnostics {
+        // An overlay owns all input while open (closed via d/Esc, or
+        // s/Esc for the scheduler).
+        if self.overlay_open() {
             return;
         }
         match self.view_state.drag {
@@ -1075,6 +1139,31 @@ impl App {
     /// happens at render time against the longest value.
     pub(super) fn scroll_diagnostics_h(&mut self, delta: isize) {
         Self::bump_offset(&self.layout.diagnostics_hscroll, delta);
+    }
+
+    /// Scroll the scheduler overlay (#548); upper clamping happens at
+    /// render time.
+    pub(super) fn scroll_scheduler(&mut self, delta: isize) {
+        Self::bump_offset(&self.layout.scheduler_scroll, delta);
+    }
+
+    pub(super) fn scroll_scheduler_edge(&mut self, first: bool) {
+        if first {
+            self.layout.scheduler_scroll.set(0);
+        } else {
+            self.layout.scheduler_scroll.set(usize::MAX / 2);
+        }
+    }
+
+    pub(super) fn page_scheduler(&mut self, pages: isize) {
+        let steps = Self::page_offset(&self.layout.scheduler_viewport, pages);
+        self.scroll_scheduler(steps);
+    }
+
+    /// Pan the scheduler overlay's question names horizontally (chars);
+    /// upper clamping happens at render time against the longest name.
+    pub(super) fn scroll_scheduler_h(&mut self, delta: isize) {
+        Self::bump_offset(&self.layout.scheduler_hscroll, delta);
     }
 
     /// Identity of the table row at an index (raw answers first, then

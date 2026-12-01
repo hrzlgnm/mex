@@ -6,6 +6,7 @@
 
 use super::per_iface::pin_ifaces;
 use super::*;
+use crossterm::event::KeyCode;
 
 const INSTANCE: &str = "test._http._tcp.local";
 
@@ -217,24 +218,28 @@ fn the_state_dump_carries_a_partial_continuous_query_s_ifaces() {
 }
 
 #[test]
-fn the_due_cell_names_a_partial_continuous_query_s_ifaces() {
+fn the_overlay_row_names_a_partial_continuous_query_s_ifaces() {
     let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
-    // Send once, so both questions have self rows.
+    // Send once, so both questions have provenance rows.
     every_stream_due(&mut app);
     app.send_queries();
     app.evict_expired();
-    select_instance(&mut app, "Test");
-    let buf = render_to_buffer(&app, 160, 40);
-    let text = rect_text(&buf, app.layout.questions_rect.get());
-    let row = |rtype: &str| {
-        text.lines()
-            .map(|l| l.trim_matches('│'))
-            .find(|l| l.starts_with(&format!("{rtype} ")))
-            .unwrap_or_else(|| panic!("no {rtype} row:\n{text}"))
-            .to_string()
-    };
-    assert!(row("SRV").contains(" continuous wlan0 "), "{}", row("SRV"));
-    assert!(row("PTR").contains(" continuous  "), "{}", row("PTR"));
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    let srv = text
+        .lines()
+        .find(|l| l.contains("SRV") && l.contains("Test._http._tcp.local"))
+        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
+    assert!(
+        srv.contains(" continuous ") && srv.contains("wlan0"),
+        "{srv}"
+    );
+    let ptr = text
+        .lines()
+        .find(|l| l.contains("PTR") && l.contains("_http._tcp.local") && !l.contains("Test"))
+        .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
+    assert!(ptr.contains(" continuous "), "{ptr}");
+    assert!(!ptr.contains("wlan0"), "{ptr}");
 }
 
 #[test]
@@ -246,7 +251,7 @@ fn an_interface_startup_s_due_names_its_iface() {
 }
 
 #[test]
-fn the_due_cell_shows_long_iface_names_in_full() {
+fn the_overlay_shows_long_iface_names_in_full() {
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["enp12s0", "wlp13s0"]);
     ingest(&mut app, &ptr_record(120));
@@ -255,21 +260,19 @@ fn the_due_cell_shows_long_iface_names_in_full() {
     every_stream_due(&mut app);
     app.send_queries();
     app.evict_expired();
-    select_instance(&mut app, "Test");
-    let buf = render_to_buffer(&app, 160, 40);
-    let text = rect_text(&buf, app.layout.questions_rect.get());
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
     let row = text
         .lines()
-        .map(|l| l.trim_matches('│'))
-        .find(|l| l.starts_with("SRV "))
+        .find(|l| l.contains("SRV") && l.contains("wlp13s0"))
         .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
-    assert!(row.contains(" continuous wlp13s0 "), "{row}");
+    assert!(row.contains(" continuous "), "{row}");
 }
 
 // --- #520: DUE speaks RFC 6762 §5.2's words ---
 
 #[test]
-fn due_cells_read_continuous_and_maintenance_never_browse_or_refresh() {
+fn overlay_rows_read_continuous_and_maintenance_never_browse_or_refresh() {
     let (mut app, _rx) = srv_on_eth0(&["eth0"], 120);
     every_stream_due(&mut app);
     app.send_queries();
@@ -278,19 +281,19 @@ fn due_cells_read_continuous_and_maintenance_never_browse_or_refresh() {
     app.maintain_expiring();
     app.flush_outbox();
     app.evict_expired();
-    select_instance(&mut app, "Test");
-    let buf = render_to_buffer(&app, 160, 40);
-    let text = rect_text(&buf, app.layout.questions_rect.get());
-    let row = |rtype: &str| {
-        text.lines()
-            .map(|l| l.trim_matches('│'))
-            .find(|l| l.starts_with(&format!("{rtype} ")))
-            .unwrap_or_else(|| panic!("no {rtype} row:\n{text}"))
-            .to_string()
-    };
-    assert!(row("PTR").contains(" continuous "), "{}", row("PTR"));
-    assert!(row("SRV").contains(" maintenance "), "{}", row("SRV"));
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    let srv = text
+        .lines()
+        .find(|l| l.contains("SRV") && l.contains("maintenance"))
+        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
+    assert!(srv.contains(" maintenance "), "{srv}");
+    let ptr = text
+        .lines()
+        .find(|l| l.contains("PTR") && l.contains(" continuous ") && !l.contains("dns-sd"))
+        .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
+    assert!(ptr.contains(" continuous "), "{ptr}");
     for old in [" browse", " refresh"] {
-        assert!(!text.contains(old), "{old:?} in the pane:\n{text}");
+        assert!(!text.contains(old), "{old:?} in the overlay:\n{text}");
     }
 }

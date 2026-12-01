@@ -225,11 +225,9 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   Queriers asking from an ephemeral port ([RFC 6762 §5.1](https://www.rfc-editor.org/rfc/rfc6762#section-5.1)) are tagged
   `(one-shot)`: stub resolvers, not full continuous queriers.
   On mex's own (`self`) rows, LAST is mex's latest query event (`transmitted`,
-  `manual`, `suppressed` by a duplicate question, RFC 6762 §7.3) and DUE
-  when mex asks next and which schedule asks: `continuous` for the
-  continuous query (naming the interfaces when it asks fewer than every
-  usable one, `4s continuous wlan0`), `maintenance` for cache
-  maintenance at 80–95% of a record's TTL, or `expired`.
+  `manual`, `suppressed` by a duplicate question, RFC 6762 §7.3). When
+  mex asks next, and which schedule asks, lives in the scheduler
+  overlay (`s`).
 - **Device names.** A source address is named after the device that
   announces it: `192.168.178.109:5353 (FritzBoxRepeater)`. The name
   comes from a live A/AAAA record carrying that address (the device's
@@ -267,14 +265,16 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
 | `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
 | `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |
+| `s` | scheduler overlay: every interest mex holds with the schedule that asks it — continuous query or cache maintenance, next-due age, maintenance attempt (`n/4`), the interfaces a partial query or interface startup asks (a startup's QU next send marked), the transmit hold in the title; does nothing in passive/capture mode, where nothing is ever scheduled |
 | `q` / `Esc` / `Ctrl+C` | quit (`d` / `Esc` closes the overlay first) |
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |
 | mouse drag on pane borders | resize panes |
 | mouse click | focus pane + move cursor (host header folds) |
 | mouse wheel | move cursor one row / scroll one line (focused pane; overlay when open) |
 
-The header always shows the live hints. In the diagnostics overlay, `j`/`k`
-and paging keys scroll instead, and `Tab`/`Enter` do nothing.
+The header always shows the live hints. In the diagnostics and scheduler
+overlays, `j`/`k` and paging keys scroll instead, and `Tab`/`Enter` do
+nothing.
 
 ## Anomalies
 

@@ -510,25 +510,100 @@ impl Scheduler {
 }
 
 impl App {
-    /// Per-interest summary for the TUI: latest event age/kind,
-    /// owning timer and deadline, plus whether local demand ever
-    /// existed. Unknown names yield an empty summary with blank cells.
+    /// Per-interest LAST summary for the Questions pane: when mex last
+    /// acted on the question. The schedule fields DUE carried moved to
+    /// the scheduler overlay's rows (#548). Unknown names yield an empty
+    /// summary.
     pub fn interest_summary(&self, name: &str, rtype: u16) -> InterestSummary {
-        let now = Instant::now();
-        let view = self.interest_view(&Scheduler::provenance_key(name, rtype));
+        let key = Scheduler::provenance_key(name, rtype);
+        let state = self.scheduler.query_history.get(&key);
         InterestSummary {
-            continuous_ifaces: view.continuous_ifaces.clone(),
-            timer: view.timer,
-            next_due_in_secs: view
-                .next_due
-                .map(|d| d.saturating_duration_since(now).as_secs()),
-            had_local_demand: view
-                .state
-                .as_ref()
-                .is_some_and(|s| s.transmitted.is_some() || s.suppressed.is_some()),
-            last_transmitted_at: view.at(QueryOrigin::Transmitted),
-            last_suppressed_at: view.at(QueryOrigin::Suppressed),
-            last_manual_at: view.at(QueryOrigin::Manual),
+            last_transmitted_at: state.and_then(|s| s.transmitted),
+            last_suppressed_at: state.and_then(|s| s.suppressed),
+            last_manual_at: state.and_then(|s| s.manual),
+        }
+    }
+
+    /// Render-ready rows for the scheduler overlay (#548): every interest
+    /// the session holds — the union the state dump's `interests` section
+    /// lists (the continuous schedule, the maintenance summary and the
+    /// query provenance) — with the schedule that asks it. Scheduled
+    /// rows come first, soonest on top; unscheduled ones (expired, or
+    /// never scheduled) follow by their last query event, newest first.
+    /// The UI stays rendering-only.
+    pub fn scheduler_rows(&self) -> Vec<SchedulerRow> {
+        let now = Instant::now();
+        // Wire case for the display name where the continuous query keeps
+        // it (`qname`); the scheduler's keys are ASCII-folded otherwise.
+        let wire_names: HashMap<(String, u16), &str> = self
+            .scheduler
+            .continuous
+            .iter()
+            .map(|(k, e)| (Scheduler::provenance_key(&k.0, k.1), e.qname.as_str()))
+            .collect();
+        let mut keys: HashSet<(String, u16)> =
+            self.scheduler.query_history.keys().cloned().collect();
+        for (name, rtype) in self.scheduler.maintenance.keys() {
+            keys.insert(Scheduler::provenance_key(name, *rtype));
+        }
+        for (name, rtype) in self.scheduler.continuous.keys() {
+            keys.insert(Scheduler::provenance_key(name, *rtype));
+        }
+        let mut rows: Vec<SchedulerRow> = keys
+            .into_iter()
+            .map(|key| {
+                let view = self.interest_view(&key);
+                let name = wire_names
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(key.0.as_str())
+                    .to_string();
+                SchedulerRow {
+                    rtype_str: browse::rtype_label(key.1),
+                    name: format!("{}.", browse::unescape_name(&name)),
+                    timer: view.timer,
+                    due_in_secs: view
+                        .next_due
+                        .map(|d| d.saturating_duration_since(now).as_secs()),
+                    attempt: view.attempt,
+                    ifaces: view.continuous_ifaces.clone(),
+                    startup_qu: view.startup_qu,
+                    last_event_secs: view
+                        .last_at()
+                        .map(|t| now.saturating_duration_since(t).as_secs()),
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            // Scheduled soonest first, then terminal interests by their
+            // last event; name and type keep the order stable and
+            // deterministic when everything else ties.
+            let by_due = match (a.due_in_secs, b.due_in_secs) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => b.last_event_secs.cmp(&a.last_event_secs),
+            };
+            by_due
+                .then_with(|| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.name.to_ascii_lowercase())
+                })
+                .then_with(|| a.rtype_str.cmp(&b.rtype_str))
+        });
+        rows
+    }
+
+    /// Live scheduler summary for the overlay's title (#548): how many
+    /// interests are under a continuous query, how many have a pending
+    /// cache-maintenance query, and whether the transmit hold keeps both
+    /// schedules from sending.
+    pub fn scheduler_summary(&self) -> SchedulerSummary {
+        SchedulerSummary {
+            continuous: self.scheduler.continuous.len(),
+            maintenance_pending: self.scheduler.maintenance.len(),
+            transmit_hold: !self.passive && !self.query_tx.transmit().any(),
         }
     }
 
@@ -1196,16 +1271,24 @@ impl App {
                         ifaces.extend(tick.iter().cloned());
                     }
                 }
-                Some((due, ifaces))
+                // A startup's next send asks QU when the interface became
+                // usable (RFC 6762 §5.4, #533); the overlay marks it.
+                let qu = self
+                    .scheduler
+                    .interface_startups
+                    .iter()
+                    .filter(|((lk, _), _)| lk == k)
+                    .any(|(_, ls)| ls.qu);
+                Some((due, ifaces, qu))
             });
         // The interfaces a partial continuous query asks (#510): named only when they
         // are fewer than every usable interface.
-        let (continuous_due, mut continuous_ifaces) = match browse {
-            Some((due, ifaces)) if ifaces.len() < usable.len() => {
-                (Some(due), ifaces.into_iter().collect())
+        let (continuous_due, mut continuous_ifaces, mut startup_qu) = match browse {
+            Some((due, ifaces, qu)) if ifaces.len() < usable.len() => {
+                (Some(due), ifaces.into_iter().collect(), qu)
             }
-            Some((due, _)) => (Some(due), Vec::new()),
-            None => (None, Vec::new()),
+            Some((due, _, qu)) => (Some(due), Vec::new(), qu),
+            None => (None, Vec::new(), false),
         };
         let (timer, next_due) = match (maintenance_due, continuous_due) {
             // A continuous query due before the pending maintenance query (an interface startup,
@@ -1248,6 +1331,8 @@ impl App {
         };
         if timer != TimerKind::Continuous {
             continuous_ifaces.clear();
+            // Only a continuous DUE can be a startup's send.
+            startup_qu = false;
         }
         InterestView {
             state,
@@ -1256,6 +1341,7 @@ impl App {
             timer,
             status,
             continuous_ifaces,
+            startup_qu,
         }
     }
 

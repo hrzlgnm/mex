@@ -230,9 +230,11 @@ The state where no IP family can send (no usable interface on either).
 Both schedules pause, and discovery restarts when sending resumes.
 
 **DUE**:
-The Questions pane column saying when mex next asks a question and
-which schedule owns it: `continuous` for the continuous query (naming
-the interfaces when fewer than every usable one), `maintenance` for
-cache maintenance, or `expired`. The state dump's interest `timer`
-uses the same words, and its `interfaces` the same names.
+The scheduler overlay's column (`s`, #548) saying when mex next asks a
+question and which schedule owns it: `continuous` for the continuous
+query (naming the interfaces when fewer than every usable one),
+`maintenance` for cache maintenance, or `expired`. The Questions pane
+showed it until #548 moved it there, keeping only LAST (who asked
+when). The state dump's interest `timer` uses the same words, and its
+`interfaces` the same names.
 _Avoid_: `browse`, `refresh` (the labels before #520)

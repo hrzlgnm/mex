@@ -217,7 +217,6 @@ fn r_postpones_a_due_continuous_query_and_keeps_the_maintenance_timer() {
     );
     let entry = &app.scheduler.continuous()[&("_http._tcp.local".to_string(), rtype::PTR)];
     assert_eq!(entry.interval, Duration::from_secs(32), "backoff unchanged");
-    let maintenance_after = app.interest_summary("_http._tcp.local", rtype::PTR);
     assert_eq!(
         app.scheduler.maintenance()[&("_http._tcp.local".to_string(), rtype::PTR)].1,
         1,
@@ -227,6 +226,7 @@ fn r_postpones_a_due_continuous_query_and_keeps_the_maintenance_timer() {
     // its 32 s interval past the pending maintenance query (due 6-8.4 s after
     // the first, 5% of the TTL plus up to 2% jitter), cache maintenance owns
     // DUE again.
+    let maintenance_after = app.interest_view(&("_http._tcp.local".to_string(), rtype::PTR));
     assert_eq!(maintenance_after.timer, TimerKind::Maintenance);
 }
 

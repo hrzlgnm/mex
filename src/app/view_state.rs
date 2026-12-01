@@ -42,6 +42,11 @@ pub struct ViewState {
     pub hover: Cell<DragMode>,
     /// Diagnostics overlay popup (`d` toggles, `d`/`Esc` closes).
     pub show_diagnostics: bool,
+    /// Scheduler overlay popup (#548: `s` toggles, `s`/`Esc` closes;
+    /// `s` does nothing in passive/capture mode, where nothing is ever
+    /// scheduled). The two overlays are mutually exclusive: each owns
+    /// all input while open.
+    pub show_scheduler: bool,
 }
 
 impl Default for ViewState {
@@ -58,6 +63,7 @@ impl Default for ViewState {
             drag: DragMode::None,
             hover: Cell::new(DragMode::None),
             show_diagnostics: false,
+            show_scheduler: false,
         }
     }
 }
