@@ -29,13 +29,16 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     let offset = clamp_scroll(app.layout().scheduler_scroll.get(), total, viewport);
     app.layout().scheduler_scroll.set(offset);
 
+    // The usable interfaces: what a row asking everywhere really is,
+    // spelled out in each cell and named once in the title.
+    let usable = app.usable_ifaces();
     // MISSED sized to its header (the clipped "ATTEM" of the first cut
-    // is why), IFACES to a couple of interface names before the cap (as
-    // DUE's cells were, #510). The question name takes the rest.
+    // is why), IFACES to the longest interface list before the cap. The
+    // question name takes the rest.
     let attempt_w = "MISSED".chars().count() as u16;
     let ifaces_w = rows
         .iter()
-        .map(|r| ifaces_text(r).chars().count())
+        .map(|r| ifaces_text(r, &usable).chars().count())
         .max()
         .unwrap_or(1)
         .clamp(6, 24) as u16;
@@ -84,7 +87,7 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
                 .style(section_style),
             );
         }
-        let ifaces = Cell::from(ifaces_text(r)).style(Style::default().fg(Color::Gray));
+        let ifaces = Cell::from(ifaces_text(r, &usable)).style(Style::default().fg(Color::Gray));
         body.push(
             Row::new(vec![
                 Cell::from(r.rtype_str.clone()),
@@ -111,6 +114,12 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     );
     if sum.transmit_hold {
         title.push_str(" · transmit hold");
+    }
+    // The plan's stage, so every row's interfaces read against it: a
+    // row naming a subset of these asks partially, one naming them all
+    // asks everywhere.
+    if !usable.is_empty() {
+        title.push_str(&format!(" · on {}", usable.join(",")));
     }
     // Where the viewport sits, whenever the list scrolls (#548): the
     // first and last visible line of the whole, so a long plan never
@@ -164,19 +173,22 @@ fn due_text(r: &SchedulerRow) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-/// The IFACES cell: the interfaces the next send asks — named when
-/// fewer than every usable one (#510), `all` when it asks them all
-/// (said, not blank), `—` when nothing asks (a row without a due).
-/// An interface startup's QU next send is marked (RFC 6762 §5.4,
-/// #533).
-fn ifaces_text(r: &SchedulerRow) -> String {
+/// The IFACES cell: the interfaces the next send asks, spelled out —
+/// the row's own names when fewer than every usable one (#510), the
+/// whole usable set when it asks everywhere (so `how many` needs no
+/// outside knowledge, and the title's `on …` anchors the comparison),
+/// `—` when nothing asks (a row without a due). An interface startup's
+/// QU next send is marked (RFC 6762 §5.4, #533).
+fn ifaces_text(r: &SchedulerRow, usable: &[String]) -> String {
     if r.due_in_secs.is_none() {
         return "—".to_string();
     }
-    let joined = r.ifaces.join(",");
-    if joined.is_empty() {
-        "all".to_string()
-    } else if r.startup_qu {
+    let joined = if r.ifaces.is_empty() {
+        usable.join(",")
+    } else {
+        r.ifaces.join(",")
+    };
+    if r.startup_qu {
         format!("{joined} QU")
     } else {
         joined

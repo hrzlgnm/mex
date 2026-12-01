@@ -231,11 +231,15 @@ fn the_overlay_row_names_a_partial_continuous_query_s_ifaces() {
         .find(|l| l.contains("SRV") && l.contains("Test._http._tcp.local"))
         .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
     assert!(srv.contains("wlan0"), "{srv}");
+    assert!(!srv.contains("eth0"), "a partial ask names its part: {srv}");
     let ptr = text
         .lines()
         .find(|l| l.contains("PTR") && l.contains("_http._tcp.local") && !l.contains("Test"))
         .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
-    assert!(!ptr.contains("wlan0"), "{ptr}");
+    assert!(
+        ptr.contains("eth0,wlan0"),
+        "a browse asks the whole usable set: {ptr}"
+    );
 }
 
 #[test]

@@ -1214,6 +1214,13 @@ impl App {
         self.passive
     }
 
+    /// The usable interfaces by name, in the order the scheduler keeps
+    /// them: read by the scheduler overlay (#548), which fills a row's
+    /// interfaces cell from them when the next send asks every one.
+    pub fn usable_ifaces(&self) -> Vec<String> {
+        self.query_ifaces().into_iter().collect()
+    }
+
     /// Whether a modal overlay (diagnostics, or the scheduler #548) owns
     /// all input. While one is open, mouse and resize events leave the
     /// panes alone, and panes never glow behind it.

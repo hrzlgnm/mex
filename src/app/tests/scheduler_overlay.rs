@@ -363,10 +363,11 @@ fn the_title_shows_where_the_viewport_sits_when_it_scrolls() {
 }
 
 #[test]
-fn the_overlay_reads_missed_and_all_in_plain_words() {
+fn the_overlay_spells_out_the_interfaces_it_asks() {
     // "ATTEMPT 2/4" said nothing (and clipped to "ATTEM"); the columns
-    // now read as what they count, and a send on every interface says
-    // so instead of sitting blank.
+    // now read as what they count. A send on every interface names the
+    // whole usable set, and the title anchors it, so a partial row
+    // reads as partial against it.
     let mut app = scheduler_app(&["eth0", "wlan0"], 120);
     press(&mut app, KeyCode::Char('s'));
     let text = screen(&app, 160, 40).join("\n");
@@ -375,13 +376,32 @@ fn the_overlay_reads_missed_and_all_in_plain_words() {
         "the misses column says what it counts:\n{text}"
     );
     assert!(!text.contains("ATTEM"), "no clipped header:\n{text}");
+    let title = text
+        .lines()
+        .find(|l| l.contains(" Scheduler: "))
+        .unwrap_or_else(|| panic!("no title:\n{text}"));
+    assert!(
+        title.contains("on eth0,wlan0"),
+        "the title names the stage:\n{title}"
+    );
+    // A shared browse asks the whole set, said in full.
     let ptr = text
         .lines()
         .find(|l| l.contains("PTR") && l.contains("_http._tcp.local") && !l.contains("Test"))
         .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
     assert!(
-        ptr.contains(" all "),
-        "a shared browse asks every usable interface:\n{ptr}"
+        ptr.contains("eth0,wlan0"),
+        "a browse asks every usable interface:\n{ptr}"
+    );
+    // The SRV still discovering on one of them names just that one.
+    let srv = text
+        .lines()
+        .find(|l| l.contains("SRV") && l.contains("Test._http._tcp.local"))
+        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
+    assert!(srv.contains("wlan0"), "{srv}");
+    assert!(
+        !srv.contains("eth0"),
+        "a partial ask names its part:\n{srv}"
     );
 }
 
