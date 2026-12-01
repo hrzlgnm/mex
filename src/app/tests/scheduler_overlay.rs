@@ -307,12 +307,12 @@ fn section_headers_carry_their_row_counts_and_the_title_the_hold() {
     let text = screen(&app, 160, 40).join("\n");
     assert!(
         text.lines()
-            .any(|l| l.contains(&format!("continuous · {}", count_of("continuous")))),
+            .any(|l| l.contains(&format!("continuous ({})", count_of("continuous")))),
         "the continuous section names its rows:\n{text}"
     );
     assert!(
         text.lines()
-            .any(|l| l.contains(&format!("cache refresh · {}", count_of("cache refresh")))),
+            .any(|l| l.contains(&format!("cache refresh ({})", count_of("cache refresh")))),
         "the cache-refresh section names its rows:\n{text}"
     );
     // The transmit hold is the title's own.

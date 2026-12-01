@@ -251,8 +251,9 @@ sighting no longer creates it.
   `diagnostics` (overlay), `scheduler` (overlay, #548: every interest
   with the schedule that asks it, one section per timer word —
   continuous, cache refresh, expired; never-scheduled interests stay
-  out; each header carries its row count in the panes' `· N`
-  convention, the title never the internal maps' sizes — the home of
+  out; each header carries its row count in the Hosts pane's
+  group-header notation (`continuous (4)`), the title never the
+  internal maps' sizes — the home of
   what the Questions pane's
   DUE column used to show); `ui.rs` keeps terminal
   init/restore/suspend, the frame layout and shared cell/finding

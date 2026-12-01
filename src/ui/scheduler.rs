@@ -186,9 +186,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
 }
 
 /// A section header: the timer word with the count of rows listed
-/// under it, in the words DUE used.
+/// under it, in the Hosts pane's group-header notion (`test (1)`).
 fn section_label(timer: &str, count: usize) -> String {
-    format!("{timer} · {count}")
+    format!("{timer} ({count})")
 }
 
 /// Display-cell width of a name: what the terminal actually shows, so a
