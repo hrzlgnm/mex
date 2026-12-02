@@ -209,12 +209,16 @@ impl App {
         let host_rows = self.host_rows_views(&reverse, &claimed);
         let book = self.address_book();
         // Responders behind the address records, and every querier in the
-        // retained packets (a rate finding names what its repeats answered).
+        // retained packets (a storm finding names what drove it).
         let queriers = self
             .raw_events
             .iter()
             .filter(|ev| !ev.questions.is_empty() && !ev.is_ignored())
-            .map(|ev| ev.source.ip());
+            .flat_map(|ev| {
+                ev.questions
+                    .iter()
+                    .map(|q| (q.source.ip(), q.iface.clone(), q.ifindex))
+            });
         // Live host rows only: a gone row's source may since belong to
         // another device, and its finding is better left with the raw
         // address than labelled with that device.
@@ -227,17 +231,17 @@ impl App {
                     .flat_map(|v| v.records.iter())
                     .filter(|r| record_liveness(r) == RecordLiveness::Live),
             )
-            .map(|r| r.source.ip())
+            .map(|r| (r.source.ip(), r.iface.clone(), r.ifindex))
             .chain(queriers)
             .collect::<HashSet<_>>()
             .into_iter()
-            .filter_map(|ip| {
-                book.resolve(ip).map(|d| {
+            .filter_map(|(ip, iface, ifindex)| {
+                book.resolve(ip, &iface, ifindex).map(|d| {
                     let label = anomalies::DeviceLabel {
                         id: d.host_id(),
                         name: d.display(),
                     };
-                    (ip, label)
+                    ((ip, iface, ifindex), label)
                 })
             })
             .collect();

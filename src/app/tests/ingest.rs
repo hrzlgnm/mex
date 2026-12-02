@@ -1888,16 +1888,16 @@ fn a_nonzero_rcode_alone_is_not_counted_as_ignored_opcode() {
 
 // --- #452: ignored packets keep their own cap ---
 
-/// A record repeated 300 ms apart, unsolicited: a multicast-rate-limit
+/// A storm (41 responses over 10 s), unsolicited: a multicast-storm
 /// finding, then `flood` ignored packets built by `ignored`.
 fn repeat_then_flood(flood: usize, ignored: impl Fn() -> browse::Event) -> App {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     let srv = srv_record(120);
-    let base = Instant::now() - Duration::from_secs(2);
-    for i in 0..2u32 {
+    let base = Instant::now() - Duration::from_secs(15);
+    for i in 0..41u32 {
         let mut ev = event_for(&srv);
-        ev.received_at = base + Duration::from_millis(300) * i;
+        ev.received_at = base + Duration::from_millis(250) * i;
         ingest_packet(&mut app, ev);
     }
     let (tx, rx) = mpsc::channel();
@@ -1937,21 +1937,21 @@ fn opcode_update_reply() -> browse::Event {
 #[test]
 fn a_flood_of_nonzero_rcode_replies_keeps_the_rate_finding() {
     let app = repeat_then_flood(2100, rcode_3_reply);
-    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
-    assert_eq!(app.raw_events.len(), 2, "valid packets untouched");
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastStorm).is_empty());
+    assert_eq!(app.raw_events.len(), 41, "valid packets untouched");
 }
 
 #[test]
 fn a_flood_of_nonzero_opcode_packets_keeps_the_rate_finding() {
     let app = repeat_then_flood(2100, opcode_update_reply);
-    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastStorm).is_empty());
 }
 
 #[test]
 fn ignored_packets_are_capped_on_their_own() {
     let app = repeat_then_flood(250, rcode_3_reply);
     assert_eq!(app.ignored_events.len(), 200);
-    assert_eq!(app.raw_events.len(), 2);
+    assert_eq!(app.raw_events.len(), 41);
 }
 
 #[test]
@@ -1977,26 +1977,26 @@ fn the_hex_pane_shows_an_ignored_reply_when_it_is_the_source_s_newest() {
 }
 
 #[test]
-fn multicast_rate_findings_are_on_by_default_and_can_be_disabled() {
-    // On by default; `--no-multicast-rate-limit` drops them from every
+fn multicast_storm_findings_are_on_by_default_and_can_be_disabled() {
+    // On by default; `--no-multicast-storm` drops them from every
     // view, other kinds stay.
     let mut app = repeat_then_flood(0, rcode_3_reply);
     // A TXT below the TTL floor: a `ttl-low` finding that must stay.
     let mut txt = txt_record("k=v");
     txt.ttl = 5;
     ingest(&mut app, &txt);
-    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastStorm).is_empty());
     let others: Vec<_> = app
         .anomalies()
         .into_iter()
-        .filter(|a| a.kind != anomalies::AnomalyKind::MulticastRateLimit)
+        .filter(|a| a.kind != anomalies::AnomalyKind::MulticastStorm)
         .collect();
     assert!(!others.is_empty(), "the fixture raises other kinds too");
-    app.set_disabled_findings([anomalies::AnomalyKind::MulticastRateLimit].into());
-    assert!(findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    app.set_disabled_findings([anomalies::AnomalyKind::MulticastStorm].into());
+    assert!(findings_of(&app, anomalies::AnomalyKind::MulticastStorm).is_empty());
     assert_eq!(app.anomalies(), others, "other kinds unchanged");
     app.set_disabled_findings(Default::default());
-    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit).is_empty());
+    assert!(!findings_of(&app, anomalies::AnomalyKind::MulticastStorm).is_empty());
 }
 
 #[test]

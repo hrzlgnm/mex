@@ -122,47 +122,45 @@ fn a_unique_reverse_ptr_at_120_s_is_no_shared_ptr_finding() {
 }
 
 #[test]
-fn a_repeated_reverse_ptr_is_flagged_once_on_its_host_under_its_row() {
+fn a_repeated_reverse_ptr_storms_once_on_its_host_in_its_block() {
     let reverse = || response(vec![reverse_ptr(HOST_V4, "host.local", 120)]);
-    let mut app = replay(
-        &[
-            (0, HOST, two_services()),
-            (10, HOST, reverse()),
-            (110, HOST, reverse()),
-        ],
-        true,
-    );
-    assert_eq!(
-        owners(&app),
-        [("host.local".into(), format!("{HOST_V4}."), "PTR".into())]
-    );
+    let mut packets = vec![(0, HOST, two_services())];
+    packets.extend((1..42).map(|i| (i * 250, HOST, reverse())));
+    let mut app = replay(&packets, true);
+    assert_eq!(owners(&app), [("host.local".into(), "".into(), "".into())]);
     for instance in ["A", "B"] {
         select_instance(&mut app, instance);
         let target = app.display_detail().unwrap();
         let rows = app.detail_ordered_answers(&target);
-        let flagged: Vec<u16> = shown(&app)
+        let flagged: Vec<Option<u16>> = shown(&app)
             .into_iter()
-            .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastRateLimit)
-            .filter_map(|(_, row)| row.map(|r| rows[r].rtype))
+            .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastStorm)
+            .map(|(_, row)| row.map(|r| rows[r].rtype))
             .collect();
-        assert_eq!(flagged, [rtype::PTR], "{instance}: under the reverse row");
+        assert_eq!(
+            flagged,
+            [None],
+            "{instance}: in the host block, not under a row"
+        );
     }
 }
 
 #[test]
 fn a_reverse_nsec_without_a_ptr_finds_its_host_by_address() {
     let reverse = || response(vec![reverse_nsec(HOST_V4)]);
-    let app = replay(
-        &[
-            (0, HOST, two_services()),
-            (10, HOST, reverse()),
-            (110, HOST, reverse()),
-        ],
-        true,
-    );
-    assert_eq!(
-        owners(&app),
-        [("host.local".into(), format!("{HOST_V4}."), "NSEC".into())]
+    let mut packets = vec![(0, HOST, two_services())];
+    packets.extend((1..42).map(|i| (i * 250, HOST, reverse())));
+    let mut app = replay(&packets, true);
+    assert_eq!(owners(&app), [("host.local".into(), "".into(), "".into())]);
+    // Reverse ownership still resolves by address: the NSEC shows with
+    // host.local's rows in A's pane.
+    select_instance(&mut app, "A");
+    let target = app.display_detail().unwrap();
+    let rows = app.detail_ordered_answers(&target);
+    assert!(
+        rows.iter()
+            .any(|r| r.rtype == rtype::NSEC && r.name.trim_end_matches('.') == HOST_V4),
+        "reverse NSEC with host.local's rows: {rows:#?}"
     );
 }
 
@@ -170,36 +168,40 @@ fn a_reverse_nsec_without_a_ptr_finds_its_host_by_address() {
 fn an_ipv6_reverse_name_resolves_like_an_ipv4_one() {
     let name = v6_reverse("fe80::20");
     let reverse = || response(vec![reverse_nsec(name)]);
-    let app = replay(
-        &[
-            (0, HOST, two_services()),
-            (10, HOST, reverse()),
-            (110, HOST, reverse()),
-        ],
-        true,
-    );
-    assert_eq!(
-        owners(&app),
-        [("host.local".into(), format!("{name}."), "NSEC".into())]
+    let mut packets = vec![(0, HOST, two_services())];
+    packets.extend((1..42).map(|i| (i * 250, HOST, reverse())));
+    let mut app = replay(&packets, true);
+    assert_eq!(owners(&app), [("host.local".into(), "".into(), "".into())]);
+    select_instance(&mut app, "A");
+    let target = app.display_detail().unwrap();
+    let rows = app.detail_ordered_answers(&target);
+    assert!(
+        rows.iter().any(|r| r.rtype == rtype::NSEC
+            && r.name.trim_end_matches('.') == name.trim_end_matches('.')),
+        "v6 reverse NSEC with host.local's rows: {rows:#?}"
     );
 }
 
 #[test]
 fn the_ptr_target_wins_over_the_address() {
     // host.local holds 192.168.1.7, but the reverse PTR names
-    // phone.local, which no service claims: the record's claim decides.
+    // phone.local, which no service claims. A storm still files on the
+    // responder's host (host.local), not on the PTR target; the reverse
+    // row itself follows the live PTR target, so it stays out of A's
+    // host.local rows.
     let reverse = || response(vec![reverse_ptr(HOST_V4, "phone.local", 120)]);
-    let app = replay(
-        &[
-            (0, HOST, two_services()),
-            (10, HOST, reverse()),
-            (110, HOST, reverse()),
-        ],
-        true,
-    );
-    assert_eq!(
-        owners(&app),
-        [("unattributed".into(), format!("{HOST_V4}."), "PTR".into())]
+    let mut packets = vec![(0, HOST, two_services())];
+    packets.extend((1..42).map(|i| (i * 250, HOST, reverse())));
+    let mut app = replay(&packets, true);
+    assert_eq!(owners(&app), [("host.local".into(), "".into(), "".into())]);
+    select_instance(&mut app, "A");
+    let target = app.display_detail().unwrap();
+    let rows = app.detail_ordered_answers(&target);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.rtype == rtype::PTR && r.name.trim_end_matches('.') == HOST_V4),
+        "live PTR target wins: reverse PTR not with host.local: {rows:#?}"
     );
 }
 
@@ -215,30 +217,22 @@ fn a_claimed_ptr_target_wins_over_a_newer_unclaimed_one() {
                 reverse_ptr(HOST_V4, last, 120),
             ])
         };
-        let app = replay(
-            &[
-                (0, HOST, two_services()),
-                (10, HOST, both()),
-                (110, HOST, both()),
-            ],
-            true,
-        );
+        let mut packets = vec![(0, HOST, two_services())];
+        packets.extend((1..42).map(|i| (i * 250, HOST, both())));
+        let app = replay(&packets, true);
         let owned: Vec<String> = owners(&app).into_iter().map(|(owner, ..)| owner).collect();
-        assert_eq!(owned, ["host.local", "host.local"], "{first} then {last}");
+        assert_eq!(owned, ["host.local"], "{first} then {last}");
     }
 }
 
 #[test]
 fn a_reverse_name_matching_no_host_goes_under_unattributed() {
     let reverse = || response(vec![reverse_nsec("20.1.168.192.in-addr.arpa")]);
-    let app = replay(&[(0, PHONE, reverse()), (100, PHONE, reverse())], true);
+    let packets: Vec<_> = (0..41).map(|i| (i * 250, PHONE, reverse())).collect();
+    let app = replay(&packets, true);
     assert_eq!(
         owners(&app),
-        [(
-            "unattributed".into(),
-            "20.1.168.192.in-addr.arpa.".into(),
-            "NSEC".into()
-        )]
+        [("unattributed".into(), "".into(), "".into())]
     );
     assert!(app.has_unattributed());
 }

@@ -604,41 +604,63 @@ fn app_with_unattributed() -> (App, usize) {
 
 #[test]
 fn flooded_host_addresses_are_flagged_in_every_sibling_service() {
-    // #407: the host's responder multicasts its A/AAAA as additionals
-    // several times a second (RFC 6762 §6); both services on the host
-    // show the finding on those rows.
+    // #572: the host's responder floods the link with its A/AAAA (a storm);
+    // both services on the host show the storm in their host block.
     let mut app = knulp_app();
-    for _ in 0..3 {
-        ingest_packet(&mut app, packet(vec![a_knulp(), aaaa_knulp()]));
+    let responder: std::net::SocketAddr = "192.168.178.27:5353".parse().unwrap();
+    let base = Instant::now() - Duration::from_secs(15);
+    for i in 0..41u32 {
+        let mut a = a_knulp();
+        a.source = responder;
+        let mut aaaa = aaaa_knulp();
+        aaaa.source = responder;
+        let mut ev = packet(vec![a, aaaa]);
+        ev.source = responder;
+        ev.received_at = base + Duration::from_millis(250) * i;
+        for r in &mut ev.answers {
+            r.received_at = ev.received_at;
+        }
+        ingest_packet(&mut app, ev);
     }
+    let storms: Vec<_> = app
+        .anomalies()
+        .into_iter()
+        .filter(|a| a.kind == anomalies::AnomalyKind::MulticastStorm)
+        .collect();
+    assert_eq!(storms.len(), 1, "{storms:#?}");
     for instance in ["iTunes_Ctrl", "KNULP"] {
         select_instance(&mut app, instance);
         let target = app.display_detail().unwrap();
-        let rows = app.detail_ordered_answers(&target);
-        let flagged: Vec<u16> = shown(&app)
-            .into_iter()
-            .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastRateLimit)
-            .filter_map(|(_, row)| row.map(|r| rows[r].rtype))
-            .collect();
-        assert!(
-            flagged.contains(&rtype::A),
-            "{instance}: A row flagged: {flagged:?}"
-        );
-        assert!(
-            flagged.contains(&rtype::AAAA),
-            "{instance}: AAAA row flagged: {flagged:?}"
+        let mut block = String::new();
+        let mut found = Vec::new();
+        for line in app.answers_layout(&target, &app.anomalies()) {
+            match line {
+                AnswerLine::Block(label) => block = label,
+                AnswerLine::Record(_) => block.clear(),
+                AnswerLine::Finding { anomaly, record }
+                    if anomaly.kind == anomalies::AnomalyKind::MulticastStorm =>
+                {
+                    found.push((block.clone(), record.is_some()));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            found,
+            [("host knulp".to_string(), false)],
+            "{instance}: storm in knulp's host block"
         );
     }
 }
 
 #[test]
-fn unattributed_entry_shows_a_bursting_responder_with_no_host() {
-    // #442: a responder that heads no host and sends each answer twice
-    // per query is filed under `(unattributed)` without any sighting
-    // there; the entry still appears once a frame has analyzed it.
+fn unattributed_entry_shows_a_storming_responder_with_no_host() {
+    // #572: a responder that heads no host and floods the link is filed
+    // under `(unattributed)` without any sighting there; the entry still
+    // appears once a frame has analyzed it.
     let mut app = App::new().unwrap();
     let responder: std::net::SocketAddr = "192.168.1.200:5353".parse().unwrap();
-    let base = Instant::now() - Duration::from_secs(2);
+    let base = Instant::now() - Duration::from_secs(15);
     let mut query = query_event(
         "ghost.local.",
         rtype::A,
@@ -649,13 +671,16 @@ fn unattributed_entry_shows_a_bursting_responder_with_no_host() {
     );
     query.received_at = base;
     ingest_packet(&mut app, query);
-    for ms in [5, 12] {
+    for i in 0..41u32 {
         let mut a = raw_record("ghost.local.", rtype::A, "A", "192.168.1.200", 120);
         a.source = responder;
         a.dst_is_multicast = true;
         let mut ev = event_for(&a);
         ev.source = responder;
-        ev.received_at = base + Duration::from_millis(ms);
+        ev.received_at = base + Duration::from_millis(250) * i + Duration::from_millis(5);
+        for r in &mut ev.answers {
+            r.received_at = ev.received_at;
+        }
         ingest_packet(&mut app, ev);
     }
     render_to_buffer(&app, 160, 40);
@@ -667,4 +692,52 @@ fn unattributed_entry_shows_a_bursting_responder_with_no_host() {
         .display_items()
         .iter()
         .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
+
+#[test]
+fn unattributed_nameless_findings_list_without_an_empty_block() {
+    // Storms (like known answers) carry no record name: the
+    // `(unattributed)` pane lists them directly instead of under an
+    // empty block heading.
+    let mut app = App::new().unwrap();
+    let responder: std::net::SocketAddr = "192.168.1.200:5353".parse().unwrap();
+    let base = Instant::now() - Duration::from_secs(15);
+    for i in 0..41u32 {
+        let mut a = raw_record("ghost.local.", rtype::A, "A", "192.168.1.200", 120);
+        a.source = responder;
+        a.dst_is_multicast = true;
+        let mut ev = event_for(&a);
+        ev.source = responder;
+        ev.received_at = base + Duration::from_millis(250) * i;
+        for r in &mut ev.answers {
+            r.received_at = ev.received_at;
+        }
+        ingest_packet(&mut app, ev);
+    }
+    render_to_buffer(&app, 160, 40);
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Unattributed))
+        .expect("(unattributed) entry");
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+    let target = app.display_detail().expect("unattributed detail");
+    let found = app.anomalies();
+    let lines = app.answers_layout(&target, &found);
+    assert!(
+        lines.iter().any(|l| matches!(
+            l,
+            AnswerLine::Finding { anomaly, .. }
+            if anomaly.kind == anomalies::AnomalyKind::MulticastStorm
+        )),
+        "storm listed: {lines:#?}"
+    );
+    assert!(
+        !lines.iter().any(|l| matches!(
+            l,
+            AnswerLine::Block(name) if name.is_empty()
+        )),
+        "no empty block: {lines:#?}"
+    );
 }

@@ -96,7 +96,7 @@ Options:
 Findings:
       --no-findings        Don't report any finding
       --no-<KIND>          Don't report findings of KIND, one flag per finding
-                           kind (e.g. --no-multicast-rate-limit, --no-ttl-low)
+                           kind (e.g. --no-multicast-storm, --no-ttl-low)
 ```
 
 `--help` lists every `--no-<kind>` flag; the block above abridges them.
@@ -107,7 +107,7 @@ decaying by TTL instead of actively maintained state.
 
 Every finding kind is reported by default. `--no-<kind>`, named by the
 kind's identifier from the [anomalies table](#anomalies) (`--no-ttl-low`,
-`--no-multicast-rate-limit`, ...), keeps that kind out of every pane and
+`--no-multicast-storm`, ...), keeps that kind out of every pane and
 dump; repeat it to hide several. Only what is reported changes: queries,
 the cache and the packet and cache diagnostics stay the same; the
 Diagnostics overlay's Anomalies summary and the dump's anomaly totals
@@ -346,7 +346,7 @@ info for inconclusive lookups).
 | `nsec-inverted-bitmap` (info) | an NSEC owned by a service instance whose bitmap lists only the *missing* address types (older python-zeroconf); RFC 6762 §6.1 has the bitmap list the types that exist ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)); mex still honours it as an address denial |
 | `unsupported-question` (info) | multicast question for an out-of-scope type: SOA never exists in mDNS ([RFC 6762 §12](https://www.rfc-editor.org/rfc/rfc6762#section-12)), others are outside mDNS scope ([RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)); asking is compliant, since [RFC 6762 §3](https://www.rfc-editor.org/rfc/rfc6762#section-3) requires `.local` queries on multicast; ANY questions are ownership probes and stay quiet; ephemeral-port queriers are tagged one-shot |
 | `query-rate-limit` (warning) | a querier on port 5353 asked the same question on one link again less than a second later, within the retained packets; the message gives the count and the shortest gap ([RFC 6762 §5.2](https://www.rfc-editor.org/rfc/rfc6762#section-5.2), MUST: at least 1 s, then doubling; only the 1 s floor is checked); probes and one-shot queriers stay quiet. A question for a name no service here names yet (a storm for some other device's host) goes on `(unattributed)` until a service claims it |
-| `multicast-rate-limit` (warning) | a responder multicast the same record on one link again less than a second later, within the retained packets ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT); each repeat renews the cached row, so its TTL never counts down and its cache maintenance never fires. Sits on the record's Answers row in every service it is filed under (an out-of-scope record, which has no row, files it under the name it was seen for, like its other findings); the message gives the count, the shortest gap and, when one was seen just before, the question and querier the repeats most likely answered (a querier known as a device is named as that device with every address it asked from, so one host asking over IPv4 and IPv6 reads the same; an unknown one by the copy's own address family first). mex's own queries count too: when mex asked last, the trigger reads `mex (this host) asking <name> <TYPE>`, and the message says how many of the copies came within a second after one of mex's own queries on that link (`13 of 15 after mex's own queries`), so a responder that repeats only because mex asked is told apart from one that repeats on its own. Copies answering one query round (queries no more than 120 ms after the round's first, the reply delay §6 allows, and copies within a second of the round's first) count as one burst: a responder whose repeats are only such bursts (it sends each answer several times per query, e.g. a mesh repeater sending once per radio) gets one finding on its host header (or `(unattributed)`) saying how many copies per query and within how long, instead of one per record row. A row keeps its finding when the record is also multicast again within a second for another query or unsolicited, measured from the first copy of the burst before it and shorter than 1 s minus that 120 ms when both answer queries (a full second for unsolicited copies and after a probe answer), then naming the shortest such gap and `up to N copies per query`. Both tolerances are deliberate: a responder may delay each reply by 20–120 ms, so answers to queries a second apart can land closer than a second, and strictly §6 counts from a burst's last copy, whose duplicates the responder finding already reports. "The same record" folds the case of names, name-valued rdata included, and compares out-of-scope records by a digest of their content. Only copies sent as answers are judged, as Apple's mDNSResponder applies the floor (it multicasts an answer only a second after it last multicast the record, while "additional records are an optimization anyway" and go out with any answer): a record repeated as an additional record, such as a host's addresses attached to each instance's SRV answer, is not flagged, though an answer within a second of an additional copy is, and additional copies make no copies-per-query burst. Unicast replies and goodbyes stay quiet; an answer to a probe may come early, but the next copy must still wait a second after it |
+| `multicast-storm` (warning) | a responder flooding the link with multicast responses: its responses keep coming, each within a second of the previous one, for at least 10 s, regardless of what they carry ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT). It judges §6 by its stated purpose (protecting the network against flooding) rather than its per-record wording, which a single link cannot apply reliably: a bridge sending once per port looks like repeats, and short bursts that stop (mesh repeaters, stacks answering twice) flood nothing yet made up every per-record finding. Every response packet to the multicast group that carries at least one record counts, one per packet (probe answers, goodbyes and additional-only packets included; unicast replies and empty/OPT-only packets left out). One finding per responder on its host header (or `(unattributed)`); the message gives how many responses in how long, at what rate and with what shortest gap, and names the question that triggered most of the run when one did |
 | `query-aa-bit` (warning) | a querier set the Authoritative Answer bit in a query, within the retained packets; the message gives how many of that question's queries carried it ([RFC 6762 §18.4](https://www.rfc-editor.org/rfc/rfc6762#section-18.4), MUST be zero in queries; receivers ignore it). Probes and one-shot queriers are held to it too; responses never raise it |
 | `misplaced-known-answer` (warning) | a querier put known answers (records answering its question) in its query's Additional section, within the retained packets; known answers belong in the Answer section, so responders don't suppress on them and answer anyway ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1)). The message names the record and counts the queries; EDNS0 OPT and probes never raise it |
 | `known-answer-ignored` (warning) | a responder multicast a record although every query asking it on that link in the second before already listed it as a known answer with at least half its TTL ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1), MUST NOT). Our own queries' known answers count as well as other queriers'; a query that didn't list it excuses the copy. Like the burst finding, one per responder, on its host header (or `(unattributed)`), with how many answers and records; probe answers, unicast replies and goodbyes stay quiet |
@@ -369,19 +369,18 @@ Every other type is out of scope. Such a record or question (including
 a known answer carried in a query, whose finding names the Known-Answer
 section and stays info) never becomes an Answers or Questions row; it
 is kept only as evidence for a `unicast-style-response`,
-`unsupported-type`, `unsupported-question` or `multicast-rate-limit`
-finding (a live one multicast again within a second, compared by a
-digest of its content), owned by the name
+`unsupported-type` or `unsupported-question`
+finding, owned by the name
 it was seen for: a service instance, or a hostname (any live SRV target)
 once for all services on that host, or `enumeration` for the Service
 Type Enumeration name (`_services._dns-sd._udp.local.`), or
 `unattributed` when nothing
 matches (e.g. a router's `fritz.box.` SOA before any service points at
-it). The one exception: a record that repeats only because its responder
-sends each answer several times per query joins that responder's single
-`multicast-rate-limit` finding on its host header (or `unattributed`),
-as in-scope records do. Ownership is resolved live, so a service that appears later claims
-its host's earlier sightings for that host. Out-of-scope types are named only by number
+it). Ownership is resolved live, so a service that appears later claims
+its host's earlier sightings for that host. A `multicast-storm` finding
+is never owned by a record's name: every response packet counts toward
+its responder's run, whatever section or type it carries, and the
+finding files on the responder's host header (or `(unattributed)`). Out-of-scope types are named only by number
 (`TYPE6` for SOA, `TYPE15` for MX), and their rdata is never decoded,
 so a malformed one cannot drop the rest of its packet: mex keeps only
 its length (`rdlength=<n>`). A record finding lives for its TTL and is

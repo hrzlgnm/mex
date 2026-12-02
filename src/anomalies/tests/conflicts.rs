@@ -23,7 +23,7 @@ fn conflicts(records: &[RawRecord]) -> Vec<Anomaly> {
             host: "h.local".to_string(),
             records: records.iter().collect(),
         }],
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     analyze(&snap)
         .into_iter()

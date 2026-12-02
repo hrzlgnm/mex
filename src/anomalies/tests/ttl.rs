@@ -42,7 +42,7 @@ fn enumeration_ttl_mismatch_names_type_and_source() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     let item = analyze(&snap)
         .iter()
@@ -175,7 +175,7 @@ fn analyze_reverse(row: &RawRecord) -> Vec<Anomaly> {
         }],
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     analyze(&snap)
 }

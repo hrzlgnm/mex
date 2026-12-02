@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::browse::rtype;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -145,7 +145,7 @@ pub enum AnomalyKind {
     EnumSubtype,
     ConflictingAnswers,
     QueryRateLimit,
-    MulticastRateLimit,
+    MulticastStorm,
     QueryAaBit,
     MisplacedKnownAnswer,
     KnownAnswerIgnored,
@@ -173,7 +173,7 @@ impl AnomalyKind {
         AnomalyKind::EnumSubtype,
         AnomalyKind::ConflictingAnswers,
         AnomalyKind::QueryRateLimit,
-        AnomalyKind::MulticastRateLimit,
+        AnomalyKind::MulticastStorm,
         AnomalyKind::QueryAaBit,
         AnomalyKind::MisplacedKnownAnswer,
         AnomalyKind::KnownAnswerIgnored,
@@ -199,7 +199,7 @@ impl AnomalyKind {
             AnomalyKind::EnumSubtype => "enum-subtype",
             AnomalyKind::ConflictingAnswers => "conflicting-answers",
             AnomalyKind::QueryRateLimit => "query-rate-limit",
-            AnomalyKind::MulticastRateLimit => "multicast-rate-limit",
+            AnomalyKind::MulticastStorm => "multicast-storm",
             AnomalyKind::QueryAaBit => "query-aa-bit",
             AnomalyKind::MisplacedKnownAnswer => "misplaced-known-answer",
             AnomalyKind::KnownAnswerIgnored => "known-answer-ignored",
@@ -342,9 +342,10 @@ pub struct Snapshot<'a> {
     /// hostname), host id form: who may own a per-responder finding
     /// (bursts, known answers) instead of `unattributed` (#489).
     pub claimed_hosts: HashSet<String>,
-    /// Devices behind responder and querier IPs (#246), for finding
-    /// messages only: never part of a finding's identity.
-    pub device_names: HashMap<std::net::IpAddr, DeviceLabel>,
+    /// Devices behind responder and querier sources (#246), keyed by
+    /// address plus ingress interface: for finding messages only, never
+    /// part of a finding's identity.
+    pub device_names: BTreeMap<(std::net::IpAddr, String, u32), DeviceLabel>,
 }
 
 /// The device behind a source address, as finding messages name it.
@@ -424,7 +425,7 @@ fn is_live(rec: &RawRecord, now: Instant) -> bool {
 /// (e.g. `fritz.box` from a mesh: an observation, not a violation).
 fn check_conflicting_answers(
     view: &HostAddressView<'_>,
-    names: &HashMap<std::net::IpAddr, DeviceLabel>,
+    names: &BTreeMap<(std::net::IpAddr, String, u32), DeviceLabel>,
     now: Instant,
     out: &mut Vec<Anomaly>,
 ) {
@@ -490,9 +491,11 @@ fn check_conflicting_answers(
         let responders: Vec<Responder> = by_set
             .into_iter()
             .map(|(addrs, sources)| Responder {
-                name: sources
-                    .iter()
-                    .find_map(|(s, _)| names.get(&s.ip()).map(|d| d.name.clone())),
+                name: sources.iter().find_map(|(s, _)| {
+                    names
+                        .get(&(s.ip(), iface.clone(), ifindex))
+                        .map(|d| d.name.clone())
+                }),
                 sources: sources.into_iter().map(|(_, label)| label).collect(),
                 addresses: addrs.into_iter().collect(),
             })
@@ -605,31 +608,30 @@ pub fn analyze_observations(
         now,
     };
 
-    // Multicast sends per record identity, indexed once for every row.
+    // Multicast responses per responder, indexed once for the storm check.
     let multicasts = rate::MulticastIndex::new(events, own_sends, &snap.device_names);
-    // Responders that send each answer several times per query: one
-    // finding each, on their host header (#442): any host a service
-    // claims, the last-known hostname included (#489).
+    // A responder flooding the link with multicast responses: one finding
+    // on its host header (#572): any host a service claims, the
+    // last-known hostname included (#489).
     let hosts: HashSet<&str> = snap
         .host_addresses
         .iter()
         .map(|v| v.host.as_str())
         .chain(snap.claimed_hosts.iter().map(String::as_str))
         .collect();
-    multicasts.check_bursts(&hosts, &mut out);
+    multicasts.check_storms(&hosts, &mut out);
     // Likewise responders that answer what the query already listed (#443).
     multicasts.check_known_answers(&hosts, &mut out);
 
     // Host-owned records are checked once per host, from the host store
-    // (rate #478, every other per-record check #490): a host with several
-    // services isn't reported once per service, and a host with none is
-    // still checked. Findings name the host when a service claims it
-    // (the app files them on its header, #489), else `unattributed`.
-    // The services' views hold the same rows by reference and skip them.
+    // (every per-record check #490): a host with several services isn't
+    // reported once per service, and a host with none is still checked.
+    // Findings name the host when a service claims it (the app files them
+    // on its header, #489), else `unattributed`. The services' views hold
+    // the same rows by reference and skip them.
     //
-    // The rate check judges packets already seen, so it covers every row
-    // still shown (#481): live rows, and goodbye or expired rows until
-    // their entry goes. Every other check reads live rows only.
+    // Every check reads live rows only; the storm check judges packets
+    // already seen, so it needs no row at all.
     let mut host_store_rows: HashSet<*const RawRecord> = HashSet::new();
     for view in &snap.host_rows {
         let owner = if view.claimed {
@@ -639,7 +641,6 @@ pub fn analyze_observations(
         };
         for &rec in &view.records {
             host_store_rows.insert(std::ptr::from_ref(rec));
-            multicasts.check(owner, rec, &mut out);
             if is_live(rec, now) {
                 check_host_record(owner, rec, &mut out);
             }
@@ -668,7 +669,6 @@ pub fn analyze_observations(
             })
             .collect();
         for &rec in &own_rows {
-            multicasts.check(&service_id, rec, &mut out);
             if is_live(rec, now) {
                 check_record(&service_id, rec, &mut out);
             }
@@ -679,12 +679,10 @@ pub fn analyze_observations(
     for (service, rec) in &snap.sightings {
         if is_live(rec, now) {
             check_record(service, rec, &mut out);
-            multicasts.check(service, rec, &mut out);
         }
     }
 
     for rec in &snap.enum_answers {
-        multicasts.check(ENUMERATION_SERVICE, rec, &mut out);
         if !is_live(rec, now) {
             continue;
         }

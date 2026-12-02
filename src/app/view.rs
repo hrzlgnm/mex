@@ -930,8 +930,7 @@ impl App {
     /// of their own), one `host <name>` block per host the service shows
     /// (live SRV targets and the last-known hostname) with host-owned
     /// findings no row carries, then every record row followed by its
-    /// findings and (expanded) TXT pairs. Gone rows carry only their
-    /// `multicast-rate-limit` findings (#481).
+    /// findings and (expanded) TXT pairs.
     /// The unattributed view groups its findings by name instead.
     pub fn answers_layout(
         &self,
@@ -969,6 +968,21 @@ impl App {
                 }
                 names.sort_by_key(|n| n.to_lowercase());
                 for name in names {
+                    // Nameless findings (storms, known answers) have no
+                    // sub-block of their own: list them directly instead
+                    // of under an empty heading.
+                    if name.is_empty() {
+                        for a in own
+                            .iter()
+                            .filter(|a| a.record_name.as_deref().unwrap_or_default().is_empty())
+                        {
+                            lines.push(AnswerLine::Finding {
+                                anomaly: Box::new((*a).clone()),
+                                record: None,
+                            });
+                        }
+                        continue;
+                    }
                     lines.push(AnswerLine::Block(name.clone()));
                     for a in own.iter().filter(|a| {
                         a.record_name
@@ -1013,14 +1027,10 @@ impl App {
         let mut host_placed = vec![false; host_owned.len()];
         let mut row_findings: Vec<Vec<anomalies::Anomaly>> = vec![Vec::new(); answers.len()];
         for (i, rec) in answers.iter().enumerate() {
-            // A gone row (goodbye, expired) carries only its rate
-            // findings (#481): those judge packets already seen, every
-            // other verdict is about the live record.
+            // Every verdict is about the live record.
             let live = record_liveness(rec) == RecordLiveness::Live;
             let fits = |a: &anomalies::Anomaly| {
-                !a.kind.is_question()
-                    && (live || a.kind == anomalies::AnomalyKind::MulticastRateLimit)
-                    && finding_matches_record(a, rec)
+                !a.kind.is_question() && live && finding_matches_record(a, rec)
             };
             for (j, a) in own.iter().enumerate() {
                 if fits(a) {

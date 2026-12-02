@@ -558,7 +558,7 @@ fn record_source_label(
     own: &HashSet<String>,
 ) -> String {
     let device = book
-        .resolve(rec.source.ip())
+        .resolve(rec.source.ip(), &rec.iface, rec.ifindex)
         .filter(|d| !own.contains(&d.host_id()));
     named(source_label(rec), device)
 }

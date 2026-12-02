@@ -248,3 +248,15 @@ showed it until #548 moved it there, keeping only LAST (who asked
 when). The state dump's interest `timer` uses the same words, and its
 `interfaces` the same names.
 _Avoid_: `browse` (the label before #520)
+
+## Findings
+
+**Multicast storm** (_mex_):
+A responder flooding the link with multicast responses: its responses
+keep coming, each within a second of the previous one, for at least
+10 s, regardless of what they carry. It judges RFC 6762 §6 by its
+stated purpose (protecting the network against flooding) rather than
+its per-record wording, which a single link cannot apply reliably.
+_Avoid_: rate limit (for this), flood (as a verb for a single burst)
+_Elsewhere_: no direct equivalent; the per-record one-second floor it
+replaces.

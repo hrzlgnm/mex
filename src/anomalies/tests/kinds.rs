@@ -27,7 +27,7 @@ fn declared_index(kind: AnomalyKind) -> usize {
         AnomalyKind::EnumSubtype => 15,
         AnomalyKind::ConflictingAnswers => 16,
         AnomalyKind::QueryRateLimit => 17,
-        AnomalyKind::MulticastRateLimit => 18,
+        AnomalyKind::MulticastStorm => 18,
         AnomalyKind::QueryAaBit => 19,
         AnomalyKind::MisplacedKnownAnswer => 20,
         AnomalyKind::KnownAnswerIgnored => 21,

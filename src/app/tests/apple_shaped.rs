@@ -326,24 +326,13 @@ fn an_iphone_announcing_only_its_host_draws_no_finding() {
 }
 
 #[test]
-fn an_iphone_re_announcing_too_soon_is_flagged_once_per_record() {
+fn an_iphone_re_announcing_too_soon_draws_no_storm() {
     // The second announcement 0.107 s after the first, as an iPad in a
-    // real capture did: every answer it repeats is flagged once, under
-    // unattributed (no service claims the host), reverse rows included.
-    // The NSECs ride along as additional records, which the one-second
-    // floor doesn't judge (#567).
+    // real capture did: a short burst that stops, not a storm (#572), so
+    // no finding, under unattributed or elsewhere.
     let app = replay(
         &probe_then_announce(PHONE, &phone(), phone_announcement, 107),
         true,
     );
-    let reverse4 = v4_reverse(PHONE);
-    let reverse6 = v6_reverse("fe80::da9e:3fff:fe65:955a");
-    let mut expected = vec![
-        "multicast-rate-limit unattributed Cs-iPhone.local. A".to_string(),
-        "multicast-rate-limit unattributed Cs-iPhone.local. AAAA".to_string(),
-        format!("multicast-rate-limit unattributed {reverse4}. PTR"),
-        format!("multicast-rate-limit unattributed {reverse6}. PTR"),
-    ];
-    expected.sort();
-    assert_eq!(all_findings(&app), expected);
+    assert_eq!(all_findings(&app), Vec::<String>::new());
 }
