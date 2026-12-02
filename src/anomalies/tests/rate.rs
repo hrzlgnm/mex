@@ -2181,3 +2181,59 @@ fn additional_copies_sent_several_times_per_query_make_no_burst() {
     );
     assert!(multicast_findings(&found).is_empty(), "{found:#?}");
 }
+
+#[test]
+fn an_answer_soon_after_an_additional_copy_for_a_packed_query_is_flagged() {
+    // A querier asks PTR and A in packets 50 ms apart: the responder
+    // attaches A to its PTR answer, then answers the A question with A
+    // 200 ms later. Both copies answer one round of questions, but the
+    // answer went out within a second of the additional copy.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let ptr = |ms| {
+        query_at(
+            at,
+            ms,
+            vec![question(
+                "_http._tcp.local.",
+                rtype::PTR,
+                "PTR",
+                querier(),
+                "eth0",
+            )],
+        )
+    };
+    let mut browse_answer = rec_with(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "Inst._http._tcp.local.",
+        4500,
+        false,
+        true,
+        RecordSection::Answer,
+    );
+    browse_answer.source = responder();
+    browse_answer.iface = "eth0".to_string();
+    browse_answer.ifindex = 2;
+    let events = vec![
+        ptr(0),
+        query_at(
+            at,
+            50,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
+        response_at(at, 20, vec![browse_answer, additional(&a)]),
+        response_at(at, 220, vec![a.clone()]),
+    ];
+    let mut events = events;
+    events.sort_by_key(|e| e.received_at);
+    let found = analyze_answers(&[cached(&a)], &events);
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "{found:#?}");
+    assert!(
+        flood[0].message.contains("as little as 200 ms apart"),
+        "{}",
+        flood[0].message
+    );
+}

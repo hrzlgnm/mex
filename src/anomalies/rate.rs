@@ -730,20 +730,28 @@ impl<'a> MulticastIndex<'a> {
         // trigger (a querier sending several questions in packets a few ms
         // apart is one round; measured from the first, so rounds can't
         // chain), and it was sent within a second of the round's first
-        // copy (only then is it a repeat at all).
+        // copy (only then is it a repeat at all). An answer copy doesn't
+        // join a round of additional copies only (#567): it went out
+        // after the record was already multicast for that round, so it
+        // starts its own round and its gap from them is judged.
         let mut rounds: Vec<(usize, usize)> = Vec::new();
         let mut first = 0;
+        let mut round_answered = answered.first().copied().unwrap_or(false);
         for k in 1..copies.len() {
             let joins = !probed[k]
                 && !probed[first]
                 && copies[k].0 - copies[first].0 < MIN_GAP
+                && (round_answered || !answered[k])
                 && match (triggers[k], triggers[first]) {
                     (Some(a), Some(b)) => a.max(b) - a.min(b) <= REPLY_DELAY,
                     _ => false,
                 };
-            if !joins {
+            if joins {
+                round_answered |= answered[k];
+            } else {
                 rounds.push((first, k));
                 first = k;
+                round_answered = answered[k];
             }
         }
         rounds.push((first, copies.len()));
