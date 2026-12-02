@@ -238,3 +238,30 @@ fn a_duplicate_question_stands_in_for_one_pulled_question_only() {
         "{states:?}"
     );
 }
+
+#[test]
+fn an_instance_on_two_hosts_brings_the_second_host_s_round_along() {
+    let mut app = app_with_host();
+    // `Test` also names alt.local (an alternate SRV target).
+    let mut alt_srv = raw_record(
+        "Test._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 81 alt.local.",
+        120,
+    );
+    alt_srv.flush_bit = true;
+    ingest(&mut app, &alt_srv);
+    let mut alt_a = raw_record("alt.local.", rtype::A, "A", "192.168.1.4", 120);
+    alt_a.flush_bit = true;
+    ingest(&mut app, &alt_a);
+    // test.local's addresses fall due now; the SRV/TXT, and alt.local's
+    // address, within the lead.
+    host_received(&mut app, HOST, Duration::from_millis(96_100));
+    instance_received(&mut app, INSTANCE, Duration::from_millis(95_800));
+    host_received(&mut app, "alt.local", Duration::from_millis(95_800));
+    let mut expected = whole_round();
+    expected.push(("alt.local".to_string(), rtype::A));
+    expected.sort();
+    assert_eq!(maintenance_pass(&mut app), expected);
+}

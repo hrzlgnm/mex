@@ -986,8 +986,10 @@ impl App {
     /// with a row due within the grouping lead (`near`) fires in the same
     /// tick, its rows marked due, so the responder answers the host's
     /// round once instead of attaching its addresses to several answers
-    /// within a second (RFC 6762 §6). A question held by a manual query
-    /// stays held.
+    /// within a second (RFC 6762 §6). A question pulled in fires the other
+    /// groups it belongs to as well (an instance whose live SRVs name two
+    /// hosts), until no group gains a question. A question held by a
+    /// manual query stays held.
     fn pull_in_host_rounds(
         &self,
         fired: &mut Vec<(String, u16)>,
@@ -997,38 +999,48 @@ impl App {
     ) {
         let lower = |key: &(String, u16)| (key.0.to_ascii_lowercase(), key.1);
         let groups = self.maintenance_groups();
-        let firing: HashSet<(String, u16)> = fired.iter().map(lower).collect();
+        let mut firing: HashSet<(String, u16)> = fired.iter().map(lower).collect();
+        let mut done = vec![false; groups.len()];
         let mut joined: Vec<(String, u16)> = Vec::new();
-        for (host, members) in &groups {
-            if !members.iter().any(|m| firing.contains(m)) {
-                continue;
-            }
-            let mut pulled: Vec<&(String, u16)> = near
-                .keys()
-                .filter(|key| members.contains(&lower(key)))
-                .filter(|key| !fired.contains(key) && !joined.contains(key) && !held(key))
-                .collect();
-            pulled.sort();
-            if pulled.is_empty() {
-                continue;
-            }
-            log::debug!(
-                "mex: cache maintenance for {host} pulls in {}",
-                pulled
-                    .iter()
-                    .map(|(name, rtype)| format!("{name} {}", browse::rtype_label(*rtype)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-            for key in pulled {
-                let rows = pending.entry(key.clone()).or_default();
-                for (row, ttl) in &near[key] {
-                    match rows.iter_mut().find(|(r, _, _)| r == row) {
-                        Some(pending_row) => pending_row.2 = true,
-                        None => rows.push((row.clone(), *ttl, true)),
-                    }
+        loop {
+            let mut grew = false;
+            for (g, (host, members)) in groups.iter().enumerate() {
+                if done[g] || !members.iter().any(|m| firing.contains(m)) {
+                    continue;
                 }
-                joined.push(key.clone());
+                done[g] = true;
+                let mut pulled: Vec<&(String, u16)> = near
+                    .keys()
+                    .filter(|key| members.contains(&lower(key)))
+                    .filter(|key| !fired.contains(key) && !joined.contains(key) && !held(key))
+                    .collect();
+                pulled.sort();
+                if pulled.is_empty() {
+                    continue;
+                }
+                log::debug!(
+                    "mex: cache maintenance for {host} pulls in {}",
+                    pulled
+                        .iter()
+                        .map(|(name, rtype)| format!("{name} {}", browse::rtype_label(*rtype)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                for key in pulled {
+                    let rows = pending.entry(key.clone()).or_default();
+                    for (row, ttl) in &near[key] {
+                        match rows.iter_mut().find(|(r, _, _)| r == row) {
+                            Some(pending_row) => pending_row.2 = true,
+                            None => rows.push((row.clone(), *ttl, true)),
+                        }
+                    }
+                    firing.insert(lower(key));
+                    joined.push(key.clone());
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
             }
         }
         fired.extend(joined);
