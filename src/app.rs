@@ -666,9 +666,11 @@ fn first_maintenance_at(rec: &browse::RawRecord) -> Instant {
 }
 
 /// How far ahead a host's refresh round pulls in its other questions
-/// (#559): 2% of the TTL (the §5.2 variation), at least a second.
+/// (#559): 2% of the TTL, the §5.2 variation. No floor: a lead longer
+/// than the 5% between attempts would let a short-TTL row be pulled in
+/// again and again and spend its attempts before its own 80% point.
 fn group_lead(ttl: u32) -> Duration {
-    Duration::from_millis((u64::from(ttl) * 20).max(1000))
+    Duration::from_millis(u64::from(ttl) * 20)
 }
 
 /// Cache-maintenance spacing: 5% of the TTL plus 0-2% random variation, so

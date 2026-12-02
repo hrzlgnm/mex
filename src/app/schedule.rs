@@ -835,7 +835,10 @@ impl App {
             if state.is_some_and(|s| s.attempts >= MAINTENANCE_ATTEMPTS) {
                 return;
             }
-            let in_window = in_maintenance_window(elapsed, rec.ttl);
+            // A row whose first attempt a host's round pulled in early
+            // (#559) is in maintenance from then on, so its saved next due
+            // shows before its own 80% point.
+            let in_window = in_maintenance_window(elapsed, rec.ttl) || state.is_some();
             let due = in_window && state.is_none_or(|s| now >= s.next_due);
             if !due && rec.rtype != rtype::PTR {
                 // Its own next attempt, or before the first its 80% point

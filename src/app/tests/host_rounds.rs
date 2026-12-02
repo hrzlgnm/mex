@@ -265,3 +265,108 @@ fn an_instance_on_two_hosts_brings_the_second_host_s_round_along() {
     expected.sort();
     assert_eq!(maintenance_pass(&mut app), expected);
 }
+
+#[test]
+fn a_short_ttl_row_is_pulled_in_at_most_two_percent_early() {
+    // With a 5 s TTL, 2% is 100 ms: an address due 500 ms after the SRV
+    // keeps its own tick, so a short-TTL row can't be pulled in again and
+    // again until its attempts are spent before its 80% point.
+    let mut app = app_with_host();
+    for r in app.records.instance_rows_mut(INSTANCE) {
+        r.ttl = 5;
+        r.received_at = Instant::now() - Duration::from_millis(4_050);
+    }
+    for r in app.records.host_rows_mut(HOST) {
+        r.ttl = 5;
+        r.received_at = Instant::now() - Duration::from_millis(3_550);
+    }
+    assert_eq!(
+        maintenance_pass(&mut app),
+        round(&[(INSTANCE, rtype::SRV), (INSTANCE, rtype::TXT)])
+    );
+}
+
+#[test]
+fn a_row_pulled_in_before_its_80_percent_keeps_its_next_due_in_view() {
+    let mut app = app_with_host();
+    // The addresses' 80% point is 1.5 s away (within the 2.4 s lead).
+    srv_due_host_later(&mut app, Duration::from_millis(1_500));
+    assert_eq!(maintenance_pass(&mut app), whole_round());
+    // A later pass still lists the addresses' questions with the next
+    // due their pulled-in attempt set, not the 80% point.
+    maintenance_pass(&mut app);
+    let next = row_states(&app)
+        .into_iter()
+        .find(|(key, _, _)| *key == (HOST.to_string(), rtype::A))
+        .map(|(_, due, _)| due)
+        .expect("tracked");
+    let shown = app
+        .scheduler
+        .maintenance()
+        .iter()
+        .find(|((name, rtype), _)| name.eq_ignore_ascii_case(HOST) && *rtype == rtype::A)
+        .map(|(_, (due, attempts))| (*due, *attempts));
+    assert_eq!(shown, Some((next, 1)));
+}
+
+#[test]
+fn a_group_with_nothing_near_pulls_in_nothing_from_another() {
+    // test.local's whole round falls due together, other.local's address
+    // within the lead: test.local's group has nothing to pull in, and
+    // other.local's group doesn't fire.
+    let mut app = app_with_host();
+    let mut other = raw_record("other.local.", rtype::A, "A", "192.168.1.3", 120);
+    other.flush_bit = true;
+    ingest(&mut app, &other);
+    let mut srv = raw_record(
+        "Other._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 80 other.local.",
+        120,
+    );
+    srv.flush_bit = true;
+    ingest(
+        &mut app,
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Other._http._tcp.local.",
+            4500,
+        ),
+    );
+    ingest(&mut app, &srv);
+    srv_due_host_later(&mut app, Duration::ZERO);
+    instance_received(&mut app, "Other._http._tcp.local", Duration::from_secs(80));
+    host_received(&mut app, "other.local", Duration::from_millis(95_800));
+    assert_eq!(maintenance_pass(&mut app), whole_round());
+}
+
+#[test]
+fn a_tracked_row_due_within_the_lead_joins_the_next_round() {
+    let mut app = app_with_host();
+    srv_due_host_later(&mut app, Duration::from_millis(300));
+    maintenance_pass(&mut app);
+    // The SRV's next attempt falls due now, the address's 500 ms later:
+    // the address joins the SRV's round although its row is already
+    // tracked and waiting.
+    let now = Instant::now();
+    for (row, state) in app.scheduler.maintenance_rows_mut().iter_mut() {
+        state.next_due = if row.1 == rtype::A {
+            now + Duration::from_millis(500)
+        } else if row.1 == rtype::AAAA {
+            now + Duration::from_secs(30)
+        } else {
+            now - Duration::from_millis(1)
+        };
+    }
+    assert_eq!(
+        maintenance_pass(&mut app),
+        round(&[
+            (INSTANCE, rtype::SRV),
+            (INSTANCE, rtype::TXT),
+            (HOST, rtype::A)
+        ])
+    );
+}

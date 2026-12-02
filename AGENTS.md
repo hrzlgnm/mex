@@ -298,9 +298,11 @@ terms where they exist, mex's own marked there.
   each instance's SRV/TXT rows once (#461). A host's refresh round
   (#559): when a question of a host group fires (the host's A/AAAA and
   the SRV/TXT of the instances a live SRV places on it), the group's
-  other questions with a row due within the lead (2% of its TTL, at
-  least 1 s; before the first attempt, its 80% point) fire in the same
-  tick, those rows spending their attempt, so the responder answers the
+  other questions with a row due within the lead (2% of its TTL, no
+  floor, so a short-TTL row can't spend its attempts early; before the
+  first attempt, its 80% point) fire in the same tick, those rows
+  spending their attempt (and counting as in maintenance from then on),
+  so the responder answers the
   round once instead of attaching its addresses to several answers
   within a second. One 0–2% jitter draw per tick keeps the round
   together; PTR rows join no group; a question held by a manual query
