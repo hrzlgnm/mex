@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/hrzlgnm/mex/compare/v2.3.0...v3.0.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* replace multicast-rate-limit with multicast-storm ([#573](https://github.com/hrzlgnm/mex/issues/573))
+
+### Features
+
+* replace multicast-rate-limit with multicast-storm ([#573](https://github.com/hrzlgnm/mex/issues/573)) ([d990dc0](https://github.com/hrzlgnm/mex/commit/d990dc050ca9449ca664246740e50ba7ff182f64))
+
 ## [2.3.0](https://github.com/hrzlgnm/mex/compare/v2.2.1...v2.3.0) (2026-12-02)
 
 
