@@ -175,7 +175,14 @@ sighting no longer creates it.
   query, cache maintenance, known answers, §7.3 Duplicate Question Suppression; its state and
   the cache-independent rules (backoff, maintenance postponing, §7.3
   duplicate suppression, provenance, response triggers) live on
-  `Scheduler`, unit-tested without an `App` in `app/tests/scheduler.rs`), `ingest`
+  `Scheduler`, unit-tested without an `App` in `app/tests/scheduler.rs`;
+  it also renders the scheduler overlay's rows, `App::scheduler_rows`,
+  #548, over the same per-interest snapshot the dump reads — both
+  through one pass index, `App::build_interest_index`, so a snapshot
+  costs one walk of the maps and the cache, not one per interest;
+  the view reads the poll's own candidates map; the row set includes
+  projected cache refreshes so a held row missing from every map (an
+  address, since #550) still gets one), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
   `questions` (question routing), `input` (keys, mouse, selection),
   `view` (read-only accessors for `ui`, the service views over the
@@ -241,8 +248,19 @@ sighting no longer creates it.
   wrapped findings take several lines), hex hit boxes and the scroll
   offsets it clamps.
   Child modules per pane: `services`, `records`, `questions`, `hex`,
-  `diagnostics` (overlay); `ui.rs` keeps terminal init/restore/suspend, the
-  frame layout and shared cell/finding helpers.
+  `diagnostics` (overlay), `scheduler` (overlay, #548: every interest
+  with the schedule that asks it, one section per timer word —
+  continuous, paused, cache refresh, expired; never-scheduled interests
+  stay out; each header carries its row count in the Hosts pane's
+  group-header notation (`continuous (4)`), the title never the
+  internal maps' sizes — the home of
+  what the Questions pane's
+  DUE column used to show; the title offers `j/k ↕` and `h/l ↔` only
+  when the list scrolls or a cell clips, and the pan walks the question
+  names first, then the third-width-capped IFACES list); `ui.rs` keeps
+  terminal
+  init/restore/suspend, the frame layout and shared cell/finding
+  helpers.
 
 ## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 
@@ -349,14 +367,18 @@ terms where they exist, mex's own marked there.
   maintenance takes over.
 * `Scheduler::continuous_ifaces` decides the interfaces a continuous
   query's next tick asks, for both the poll and the interest view
-  (#509): DUE shows the continuous query (`continuous`) only when that
+  (#509): DUE (now the scheduler overlay's sections and rows, `s`,
+  #548; the timer word for cache maintenance is `cache refresh`) shows
+  the continuous query (`continuous`) only when that
   tick, or one of the question's interface startups, sends on some
-  interface (never in passive mode or while
-  transmission is on hold), and comes before any pending cache
-  maintenance; otherwise the cache maintenance (`maintenance`, pending
-  or projected), or none. One on fewer than every usable interface
-  names them (`… continuous wlan0`, #510), in the Questions pane and
-  the dump's `interfaces`.
+  interface (never in passive mode), and comes before any pending cache
+  maintenance; otherwise the cache maintenance (`cache refresh`,
+  pending or projected), or none. While transmission is on hold the
+  continuous interest keeps its word as `paused` with no due, rather
+  than reading `expired`: the hold lapses nothing. One on fewer than
+  every usable interface names them (a row under the `continuous`
+  section, `… wlan0`, #510), in the scheduler overlay and the dump's
+  `interfaces`.
 * Unique records' continuous queries ask only on their candidate
   interfaces, where their interest was seen (#511,
   `App::candidate_ifaces`): an instance's SRV/TXT on the interfaces its

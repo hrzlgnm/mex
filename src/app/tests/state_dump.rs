@@ -215,7 +215,7 @@ fn dump_reports_interest_query_state_and_truncation() {
         .iter()
         .find(|i| i.rtype == rtype::SRV)
         .expect("srv interest");
-    assert_eq!(srv.timer, "maintenance");
+    assert_eq!(srv.timer, "cache refresh");
     assert_eq!(srv.status, "transmitted");
     assert!(srv.attempt >= 1);
     assert!(srv.next_due_in_secs.is_some());
@@ -323,12 +323,12 @@ fn the_dump_names_schedules_counters_and_sections_in_rfc_words() {
         .collect();
     for t in &timers {
         assert!(
-            ["continuous", "maintenance", "expired"].contains(t),
+            ["continuous", "cache refresh", "expired"].contains(t),
             "timer {t:?}"
         );
     }
     assert!(timers.contains(&"continuous"), "{timers:?}");
-    assert!(timers.contains(&"maintenance"), "{timers:?}");
+    assert!(timers.contains(&"cache refresh"), "{timers:?}");
     for i in interests {
         assert!(i["interfaces"].is_array(), "{i}");
         assert!(i.get("browse_links").is_none(), "{i}");

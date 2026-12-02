@@ -167,9 +167,11 @@ Ctrl+J                 - Dump mex state to JSON (experimental)
 .br
 d                      - Diagnostics overlay (traffic, discovery, queries, links, process)
 .br
+s                      - Scheduler overlay (every interest with the schedule that asks it, grouped into sections: continuous, paused, cache refresh, expired; interests never scheduled stay out, and a continuous interest a transmit hold stops reads paused, not expired; each header carries its row count in the Hosts pane's group-header notation, e.g. continuous (4); next-due age, missed cache-refresh count (n/4), the interfaces the next send asks, spelled out (the whole usable set when it asks everywhere; a QU send marked on its own interface); the title names the usable interfaces, the transmit hold and the visible-line range when it scrolls, and offers only the hints it can honour (j/k when it scrolls, h/l when a cell clips; the pan walks the question names first, then the third-width-capped interfaces list, so a docker host's many bridges stay reachable); nothing in passive/capture mode)
+.br
 j/k or Up/Down, h/l or \(<-/\(->, 0 - Scroll the overlay while open (vertical, horizontal, reset)
 .br
-q or Esc or Ctrl+C     - Quit (d / Esc closes the overlay first)
+q or Esc or Ctrl+C     - Quit (d / s / Esc closes the overlay first)
 .br
 Ctrl+Z (unix)          - Suspend to shell (fg resumes)
 .br

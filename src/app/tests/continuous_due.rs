@@ -6,6 +6,7 @@
 
 use super::per_iface::pin_ifaces;
 use super::*;
+use crossterm::event::KeyCode;
 
 const INSTANCE: &str = "test._http._tcp.local";
 
@@ -143,6 +144,47 @@ fn no_continuous_due_while_transmission_is_on_hold() {
     assert_ne!(srv_view(&app).timer, TimerKind::Continuous);
 }
 
+#[test]
+fn a_transmit_hold_pauses_the_continuous_interest_instead_of_expiring_it() {
+    // The hold stops every send, but it lapses nothing: the interest
+    // still owns its continuous query, so it reads paused, not expired
+    // (the word the glossary reserves for a lapsed local demand).
+    let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    let enum_ = app.interest_view(&(ENUM_SERVICE.to_string(), rtype::PTR));
+    assert_eq!(enum_.timer, TimerKind::Paused);
+    assert!(enum_.next_due.is_none());
+}
+
+#[test]
+fn a_projected_cache_refresh_tied_with_the_continuous_due_owns_it() {
+    // `maintain_expiring` runs before the poll and postpones the
+    // continuous query, so at equal instants the maintenance query is
+    // the next send — not the continuous one the display would name.
+    let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
+    let key = (INSTANCE.to_string(), rtype::SRV);
+    let ckey = Scheduler::continuous_key(&key.0, key.1);
+    // Read the projection alone: without the continuous entry, the view
+    // shows the projected cache refresh.
+    let continuous = app
+        .scheduler
+        .continuous_mut()
+        .remove(&ckey)
+        .expect("continuous entry");
+    let projected = app.interest_view(&key).next_due.expect("projected refresh");
+    app.scheduler.continuous_mut().insert(
+        ckey,
+        ContinuousQuery {
+            next_due: projected,
+            ..continuous
+        },
+    );
+    let view = app.interest_view(&key);
+    assert_eq!(view.timer, TimerKind::Maintenance);
+    assert_eq!(view.next_due, Some(projected));
+}
+
 // --- #510: a partial continuous query names its interfaces ---
 
 fn ptr_view(app: &App) -> InterestView {
@@ -217,24 +259,28 @@ fn the_state_dump_carries_a_partial_continuous_query_s_ifaces() {
 }
 
 #[test]
-fn the_due_cell_names_a_partial_continuous_query_s_ifaces() {
+fn the_overlay_row_names_a_partial_continuous_query_s_ifaces() {
     let (mut app, _rx) = srv_on_eth0(&["eth0", "wlan0"], 120);
-    // Send once, so both questions have self rows.
+    // Send once, so both questions have provenance rows.
     every_stream_due(&mut app);
     app.send_queries();
     app.evict_expired();
-    select_instance(&mut app, "Test");
-    let buf = render_to_buffer(&app, 160, 40);
-    let text = rect_text(&buf, app.layout.questions_rect.get());
-    let row = |rtype: &str| {
-        text.lines()
-            .map(|l| l.trim_matches('│'))
-            .find(|l| l.starts_with(&format!("{rtype} ")))
-            .unwrap_or_else(|| panic!("no {rtype} row:\n{text}"))
-            .to_string()
-    };
-    assert!(row("SRV").contains(" continuous wlan0 "), "{}", row("SRV"));
-    assert!(row("PTR").contains(" continuous  "), "{}", row("PTR"));
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    let srv = text
+        .lines()
+        .find(|l| l.contains("SRV") && l.contains("Test._http._tcp.local"))
+        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
+    assert!(srv.contains("wlan0"), "{srv}");
+    assert!(!srv.contains("eth0"), "a partial ask names its part: {srv}");
+    let ptr = text
+        .lines()
+        .find(|l| l.contains("PTR") && l.contains("_http._tcp.local") && !l.contains("Test"))
+        .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
+    assert!(
+        ptr.contains("eth0,wlan0"),
+        "a browse asks the whole usable set: {ptr}"
+    );
 }
 
 #[test]
@@ -246,7 +292,7 @@ fn an_interface_startup_s_due_names_its_iface() {
 }
 
 #[test]
-fn the_due_cell_shows_long_iface_names_in_full() {
+fn the_overlay_shows_long_iface_names_in_full() {
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["enp12s0", "wlp13s0"]);
     ingest(&mut app, &ptr_record(120));
@@ -255,21 +301,19 @@ fn the_due_cell_shows_long_iface_names_in_full() {
     every_stream_due(&mut app);
     app.send_queries();
     app.evict_expired();
-    select_instance(&mut app, "Test");
-    let buf = render_to_buffer(&app, 160, 40);
-    let text = rect_text(&buf, app.layout.questions_rect.get());
-    let row = text
-        .lines()
-        .map(|l| l.trim_matches('│'))
-        .find(|l| l.starts_with("SRV "))
-        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
-    assert!(row.contains(" continuous wlp13s0 "), "{row}");
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    assert!(
+        text.lines()
+            .any(|l| l.contains("SRV") && l.contains("wlp13s0")),
+        "the long interface name in full:\n{text}"
+    );
 }
 
-// --- #520: DUE speaks RFC 6762 §5.2's words ---
+// --- #520: DUE speaks RFC 6762 §5.2's words, #548's among them ---
 
 #[test]
-fn due_cells_read_continuous_and_maintenance_never_browse_or_refresh() {
+fn overlay_sections_read_continuous_and_cache_refresh_never_browse_or_maintenance() {
     let (mut app, _rx) = srv_on_eth0(&["eth0"], 120);
     every_stream_due(&mut app);
     app.send_queries();
@@ -278,19 +322,29 @@ fn due_cells_read_continuous_and_maintenance_never_browse_or_refresh() {
     app.maintain_expiring();
     app.flush_outbox();
     app.evict_expired();
-    select_instance(&mut app, "Test");
-    let buf = render_to_buffer(&app, 160, 40);
-    let text = rect_text(&buf, app.layout.questions_rect.get());
-    let row = |rtype: &str| {
-        text.lines()
-            .map(|l| l.trim_matches('│'))
-            .find(|l| l.starts_with(&format!("{rtype} ")))
-            .unwrap_or_else(|| panic!("no {rtype} row:\n{text}"))
-            .to_string()
-    };
-    assert!(row("PTR").contains(" continuous "), "{}", row("PTR"));
-    assert!(row("SRV").contains(" maintenance "), "{}", row("SRV"));
-    for old in [" browse", " refresh"] {
-        assert!(!text.contains(old), "{old:?} in the pane:\n{text}");
-    }
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    // The timer words are section headers now (#548): cache refresh is
+    // the display name of cache maintenance.
+    assert!(
+        text.lines().any(|l| l.contains("cache refresh")),
+        "cache refresh section:\n{text}"
+    );
+    assert!(
+        text.lines().any(|l| l.contains("continuous")),
+        "continuous section:\n{text}"
+    );
+    let srv = text
+        .lines()
+        .find(|l| l.contains("SRV") && l.contains("Test._http._tcp.local"))
+        .unwrap_or_else(|| panic!("no SRV row:\n{text}"));
+    assert!(srv.contains("1/4"), "attempt cell: {srv}");
+    assert!(
+        !text.contains(" maintenance "),
+        "the jargon word stays out of the overlay:\n{text}"
+    );
+    assert!(
+        !text.contains(" browse"),
+        "the pre-#520 label never returns"
+    );
 }

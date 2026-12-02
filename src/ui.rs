@@ -21,7 +21,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use crate::anomalies::Anomaly;
-use crate::app::{App, DisplayItem, DragMode, Focus};
+use crate::app::{App, DisplayItem, DragMode, Focus, SchedulerRow};
 use crate::devices::{AddressBook, DeviceName};
 use std::collections::HashSet;
 
@@ -29,11 +29,13 @@ mod diagnostics;
 mod hex;
 mod questions;
 mod records;
+mod scheduler;
 mod services;
 use diagnostics::*;
 use hex::*;
 use questions::*;
 use records::*;
+use scheduler::*;
 use services::*;
 
 pub type Terminal = ratatui::Terminal<CrosstermBackend<io::Stdout>>;
@@ -129,6 +131,11 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
     if app.view_state().show_diagnostics {
         draw_diagnostics_overlay(frame, app, found);
     }
+    // Mutually exclusive with the diagnostics overlay: each owns all
+    // input while open (#548).
+    if app.view_state().show_scheduler {
+        draw_scheduler_overlay(frame, app);
+    }
     if let Some(text) = app.status_popup() {
         draw_status_popup(frame, text);
     }
@@ -143,6 +150,11 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
         uptime.num_seconds() % 60
     );
 
+    // An open overlay owns every key, so the pane hints would name moves
+    // it never makes (`j`/`k` scroll it, Tab and Enter do nothing). Keep
+    // the global keys: `q`, `d` and `s` still work from an overlay, and
+    // the popup's own title carries its scroll keys.
+    let overlay_open = app.view_state().show_diagnostics || app.view_state().show_scheduler;
     let line = Line::from(vec![
         Span::styled(
             " mex ",
@@ -151,14 +163,29 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
                 .fg(Color::Cyan),
         ),
         Span::raw(format!(
-            "│ {} pkts │ {} svcs │ uptime {}{}  [q] quit [tab] pane [j/k] move [enter] fold [*] all [d] diagnostics{}",
+            "│ {} pkts │ {} svcs │ uptime {}{} {}{}{}{}",
             app.packet_count(),
             app.services().len(),
             uptime_str,
             if app.is_passive() { " │ passive" } else { "" },
+            if overlay_open {
+                "[q] quit"
+            } else {
+                "[q] quit [tab] pane [j/k] move [enter] fold [*] all"
+            },
+            " [d] diagnostics",
+            // The scheduler overlay schedules nothing in passive mode
+            // (#548): hint `s` only where it works.
+            if app.is_passive() {
+                ""
+            } else {
+                " [s] scheduler"
+            },
             // `r` acts only on a `self` question in the Questions pane
-            // (#394): hint it only there.
-            if app.view_state().focus == Focus::Questions
+            // (#394): hint it only there, and never while an overlay
+            // owns the key.
+            if !overlay_open
+                && app.view_state().focus == Focus::Questions
                 && matches!(
                     app.selected_detail_entry(),
                     Some(crate::app::DetailEntry::Question { source, .. })
@@ -628,9 +655,8 @@ fn border_color(focused: bool, resizing: bool) -> Style {
 }
 
 fn resize_active(app: &App, mode: DragMode) -> bool {
-    // Never glow behind the diagnostics overlay: it owns all input while open.
-    !app.view_state().show_diagnostics
-        && (app.view_state().drag == mode || app.view_state().hover.get() == mode)
+    // Never glow behind an overlay: it owns all input while open.
+    !app.overlay_open() && (app.view_state().drag == mode || app.view_state().hover.get() == mode)
 }
 
 /// Source cell for the Records table (`RawRecord::source_label`).

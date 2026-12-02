@@ -118,8 +118,9 @@ fn settled_address_rows_are_maintained_not_queried() {
     let s = app.interest_summary("test.local", rtype::A);
     assert!(s.last_transmitted_at.is_none());
     assert!(s.last_suppressed_at.is_none());
-    assert_eq!(s.timer, TimerKind::Maintenance);
-    assert!(s.next_due_in_secs.is_some());
+    let view = app.interest_view(&("test.local".to_string(), rtype::A));
+    assert_eq!(view.timer, TimerKind::Maintenance);
+    assert!(view.next_due.is_some());
 }
 
 #[test]

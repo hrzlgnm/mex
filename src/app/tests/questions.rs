@@ -168,7 +168,7 @@ fn passive_mode_files_no_self_questions() {
 }
 
 #[test]
-fn questions_pane_shows_last_and_due() {
+fn questions_pane_shows_last() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));
     ingest(&mut app, &srv_record(120));
@@ -189,8 +189,7 @@ fn questions_pane_shows_last_and_due() {
         remote_source(),
     );
     app.ingest_event(&ev);
-    // An observed-only question for a type we never schedule: no
-    // local demand exists, so DUE must stay blank, not "expired".
+    // An observed-only question for a type we never schedule.
     let mut soa = raw_record("test.local.", rtype::SOA, "TYPE6", "", 120);
     soa.source = remote_source();
     app.ingest_event(&browse::Event {
@@ -204,34 +203,71 @@ fn questions_pane_shows_last_and_due() {
         raw_bytes: vec![0x01, 0x02],
         source: remote_source(),
     });
-    // Backdate the last transmit past the old fixed column width:
-    // the full kind word must survive, not clip.
+    // Backdate the last transmit a week: `10080m00s transmitted` (21
+    // cells) must survive whole — the full kind word, and within the
+    // LAST column's 24-cell cap.
     if let Some(s) = app
         .scheduler
         .query_history_mut()
         .get_mut(&("test._http._tcp.local".to_string(), rtype::SRV))
     {
-        s.transmitted = Some(Instant::now() - Duration::from_secs(4000));
+        s.transmitted = Some(Instant::now() - Duration::from_secs(7 * 24 * 3600));
     }
     let text = questions_pane_text(&app);
     assert!(text.contains("LAST"), "header shows LAST:\n{text}");
-    assert!(text.contains("DUE"), "header shows DUE:\n{text}");
+    assert!(!text.contains("DUE"), "DUE column removed (#548):\n{text}");
     assert!(!text.contains("AGE"), "AGE column removed:\n{text}");
     assert!(text.contains("observed"), "observed kind shown:\n{text}");
     assert!(
-        text.contains("transmitted"),
-        "full kind word shown:\n{text}"
+        text.contains("10080m00s transmitted"),
+        "the week-old kind word survives whole:\n{text}"
+    );
+    // The schedule lives in the scheduler overlay (#548): the pane never
+    // renders the timer words.
+    assert!(
+        !text.contains("cache refresh"),
+        "schedule words stay in the overlay:\n{text}"
+    );
+}
+
+#[test]
+fn questions_pane_last_self_suppressed_only() {
+    // A stand-in suppression without any transmit of our own: LAST
+    // reads `suppressed`, never `observed` or blank.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &srv_record(120));
+    app.poll_continuous();
+    select_instance(&mut app, "Test");
+    app.scheduler.query_history_mut().insert(
+        ("test._http._tcp.local".to_string(), rtype::SRV),
+        InterestQueryState {
+            suppressed: Some(Instant::now() - Duration::from_secs(45)),
+            ..Default::default()
+        },
+    );
+    let text = questions_pane_text(&app);
+    assert!(
+        text.contains("suppressed"),
+        "suppressed kind shown:\n{text}"
+    );
+    // With a transmit before it, the newer suppression still wins.
+    app.scheduler.query_history_mut().insert(
+        ("test._http._tcp.local".to_string(), rtype::SRV),
+        InterestQueryState {
+            transmitted: Some(Instant::now() - Duration::from_secs(90)),
+            suppressed: Some(Instant::now() - Duration::from_secs(45)),
+            ..Default::default()
+        },
+    );
+    let text = questions_pane_text(&app);
+    assert!(
+        text.contains("suppressed"),
+        "the newer suppression wins:\n{text}"
     );
     assert!(
-        text.contains("maintenance"),
-        "maintenance timer shown:\n{text}"
-    );
-    // Foreign rows no longer inherit the interest's continuous timer;
-    // only self rows are schedule-driven, and this scenario has no
-    // self PTR row, so "continuous" is not rendered here.
-    assert!(
-        !text.contains("expired"),
-        "foreign-only interest has no due:\n{text}"
+        !text.contains("transmitted"),
+        "the older transmit is not the LAST:\n{text}"
     );
 }
 
@@ -261,6 +297,14 @@ fn questions_pane_last_self_suppressed() {
         text.contains("suppressed"),
         "suppressed kind shown:\n{text}"
     );
+    // The dump's interest status reads the same suppression.
+    let dump = app.state_dump();
+    let srv = dump
+        .interests
+        .iter()
+        .find(|i| i.rtype == rtype::SRV)
+        .expect("srv interest");
+    assert_eq!(srv.status, "suppressed", "the dump agrees");
 }
 
 #[test]
