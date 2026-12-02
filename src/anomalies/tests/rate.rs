@@ -2121,3 +2121,297 @@ fn a_probe_proposing_nothing_for_the_name_still_exempts() {
     let found = analyze_answers(&[cached(&a)], &events);
     assert!(multicast_findings(&found).is_empty(), "{found:#?}");
 }
+
+// --- #555: answers to PTR questions are a browse, not a §6 repeat ---
+
+const TYPE: &str = "_http._tcp.local.";
+
+/// The resource set a responder attaches to a PTR answer for `Inst`:
+/// the PTR itself plus the instance's SRV and TXT and the host's A.
+fn browse_answer(source: SocketAddr, iface: &str) -> Vec<RawRecord> {
+    let mut ptr = rec_with(
+        TYPE,
+        rtype::PTR,
+        "PTR",
+        NAME,
+        4500,
+        false,
+        true,
+        RecordSection::Answer,
+    );
+    let mut srv = rec_with(
+        NAME,
+        rtype::SRV,
+        "SRV",
+        "0 0 80 Repeater.local.",
+        120,
+        true,
+        true,
+        RecordSection::Additional,
+    );
+    let mut txt = rec_with(
+        NAME,
+        rtype::TXT,
+        "TXT",
+        "path=/",
+        4500,
+        true,
+        true,
+        RecordSection::Additional,
+    );
+    for r in [&mut ptr, &mut srv, &mut txt] {
+        r.source = source;
+        r.iface = iface.to_string();
+        r.ifindex = if iface.is_empty() { 0 } else { 2 };
+    }
+    vec![ptr, srv, txt, host_a(source, iface)]
+}
+
+/// `from` asking `name` `rtype` on `iface` at `ms`.
+fn ask_at(at: Instant, ms: u64, name: &str, rtype: u16, from: SocketAddr, iface: &str) -> Event {
+    let label = crate::browse::rtype_label(rtype);
+    query_at(at, ms, vec![question(name, rtype, &label, from, iface)])
+}
+
+/// A browse: `ask` at each offset (ms), each answered 20 ms later with
+/// the whole resource set on eth0.
+fn browse(at: Instant, offsets: &[u64], ask: impl Fn(u64) -> Event) -> Vec<Event> {
+    offsets
+        .iter()
+        .flat_map(|&ms| {
+            [
+                ask(ms),
+                response_at(at, ms + 20, browse_answer(responder(), "eth0")),
+            ]
+        })
+        .collect()
+}
+
+fn browse_rows() -> Vec<RawRecord> {
+    browse_answer(responder(), "eth0")
+        .iter()
+        .map(cached)
+        .collect()
+}
+
+#[test]
+fn answers_to_a_ramped_ptr_browse_stay_quiet() {
+    let at = base();
+    let events = browse(at, &[0, 500, 1000], |ms| {
+        ask_at(at, ms, TYPE, rtype::PTR, querier(), "eth0")
+    });
+    let found = analyze_answers(&browse_rows(), &events);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
+
+#[test]
+fn answers_to_mex_s_own_ramped_ptr_sends_stay_quiet() {
+    let at = base();
+    let events: Vec<Event> = [0, 500, 1000]
+        .iter()
+        .map(|&ms| response_at(at, ms + 20, browse_answer(responder(), "eth0")))
+        .collect();
+    let own: Vec<OwnSend> = [0, 500, 1000]
+        .iter()
+        .map(|&ms| own_at(at, ms, TYPE, rtype::PTR, "eth0"))
+        .collect();
+    let found = analyze_answers_own(&browse_rows(), &events, &own);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
+
+/// The rows flagged, by record type, one finding per row.
+fn flagged_types(found: &[Anomaly]) -> Vec<String> {
+    let mut types: Vec<String> = multicast_findings(found)
+        .iter()
+        .filter_map(|f| f.rtype_str.clone())
+        .collect();
+    types.sort();
+    types
+}
+
+const EVERY_ROW: [&str; 4] = ["A", "PTR", "SRV", "TXT"];
+
+#[test]
+fn a_ptr_question_out_of_scope_exempts_nothing() {
+    let at = base();
+    // Asked on another interface.
+    let events = browse(at, &[0, 500], |ms| {
+        ask_at(at, ms, TYPE, rtype::PTR, querier(), "wlan0")
+    });
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), EVERY_ROW, "other iface: {found:#?}");
+    // Asked for a name the response doesn't carry.
+    let events = browse(at, &[0, 500], |ms| {
+        ask_at(at, ms, "_ipp._tcp.local.", rtype::PTR, querier(), "eth0")
+    });
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), EVERY_ROW, "other name: {found:#?}");
+    // Asked more than a second before the copies.
+    let mut events = vec![ask_at(at, 0, TYPE, rtype::PTR, querier(), "eth0")];
+    for ms in [1100, 1600] {
+        events.push(response_at(at, ms, browse_answer(responder(), "eth0")));
+    }
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), EVERY_ROW, "too early: {found:#?}");
+}
+
+#[test]
+fn answers_to_an_any_question_are_still_flagged() {
+    let at = base();
+    let events = browse(at, &[0, 500], |ms| {
+        ask_at(at, ms, TYPE, rtype::ANY, querier(), "eth0")
+    });
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), EVERY_ROW, "{found:#?}");
+}
+
+#[test]
+fn several_copies_for_one_ptr_query_stay_one_responder_finding() {
+    let at = base();
+    let mut events = Vec::new();
+    for ms in [0, 500] {
+        events.push(ask_at(at, ms, TYPE, rtype::PTR, querier(), "eth0"));
+        for copy in [20, 27] {
+            events.push(response_at(
+                at,
+                ms + copy,
+                browse_answer(responder(), "eth0"),
+            ));
+        }
+    }
+    let found = analyze_full(
+        &browse_rows(),
+        &events,
+        &[],
+        repeater_device(),
+        &["repeater"],
+    );
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "no row finding: {found:#?}");
+    assert_eq!(flood[0].service, "repeater");
+    assert_eq!(
+        flood[0].message,
+        "Repeater.local (192.168.1.109:5353@eth0) sends its answers up to 2 times per query, \
+         within 7 ms (2 queries, 4 records)"
+    );
+}
+
+#[test]
+fn an_unsolicited_copy_after_a_ptr_answer_is_still_flagged() {
+    let at = base();
+    // Answered late, then sent again more than a second after the
+    // question: that copy answers nothing.
+    let events = vec![
+        ask_at(at, 0, TYPE, rtype::PTR, querier(), "eth0"),
+        response_at(at, 700, browse_answer(responder(), "eth0")),
+        response_at(at, 1100, browse_answer(responder(), "eth0")),
+    ];
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), EVERY_ROW, "{found:#?}");
+    for f in multicast_findings(&found) {
+        assert!(
+            f.message.contains("as little as 400 ms apart"),
+            "{}",
+            f.message
+        );
+    }
+}
+
+#[test]
+fn a_ptr_answer_next_to_an_srv_answer_is_still_flagged() {
+    let at = base();
+    let srv = browse_answer(responder(), "eth0")[1].clone();
+    let events = vec![
+        ask_at(at, 0, TYPE, rtype::PTR, querier(), "eth0"),
+        response_at(at, 20, browse_answer(responder(), "eth0")),
+        ask_at(at, 500, NAME, rtype::SRV, querier(), "eth0"),
+        response_at(at, 520, vec![srv]),
+    ];
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), ["SRV"], "{found:#?}");
+}
+
+#[test]
+fn a_ptr_answer_split_over_two_packets_is_one_answer() {
+    let at = base();
+    let mut events = Vec::new();
+    for ms in [0, 500] {
+        let set = browse_answer(responder(), "eth0");
+        events.push(ask_at(at, ms, TYPE, rtype::PTR, querier(), "eth0"));
+        // Each packet leads with the PTR, so each answers the question;
+        // the rest of the set is spread over them.
+        events.push(response_at(at, ms + 20, set[..2].to_vec()));
+        events.push(response_at(
+            at,
+            ms + 25,
+            vec![set[0].clone(), set[2].clone(), set[3].clone()],
+        ));
+    }
+    let found = analyze_full(
+        &browse_rows(),
+        &events,
+        &[],
+        repeater_device(),
+        &["repeater"],
+    );
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "no row finding: {found:#?}");
+    assert_eq!(
+        flood[0].message,
+        "Repeater.local (192.168.1.109:5353@eth0) sends its answers up to 2 times per query, \
+         within 5 ms (2 queries, 1 record)"
+    );
+}
+
+#[test]
+fn a_ptr_browse_answer_ignoring_known_answers_is_still_reported() {
+    let at = base();
+    let ptr = browse_answer(responder(), "eth0")[0].clone();
+    let mut ask = ask_at(at, 0, TYPE, rtype::PTR, querier(), "eth0");
+    ask.query_kas = vec![known(&ptr, 4500)];
+    let events = vec![ask, response_at(at, 20, vec![ptr.clone()])];
+    let found = analyze_answers(&[cached(&ptr)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn a_probe_answer_inside_a_browse_keeps_today_s_floor() {
+    // The copy after a probe answer must still wait a second (§6), even
+    // when both neighbours answer PTR questions.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
+    let mut probe = query_at(
+        at,
+        200,
+        vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
+    );
+    probe.query_authority = vec![host_a_conflicting(prober, "eth0")];
+    let events = vec![
+        ask_at(at, 0, TYPE, rtype::PTR, querier(), "eth0"),
+        response_at(at, 20, browse_answer(responder(), "eth0")),
+        probe,
+        response_at(at, 220, vec![a.clone()]),
+        ask_at(at, 500, TYPE, rtype::PTR, querier(), "eth0"),
+        response_at(at, 520, browse_answer(responder(), "eth0")),
+    ];
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), ["A"], "{found:#?}");
+}
+
+#[test]
+fn goodbyes_and_unicast_replies_in_a_browse_stay_quiet() {
+    let at = base();
+    let mut events = browse(at, &[0], |ms| {
+        ask_at(at, ms, TYPE, rtype::PTR, querier(), "eth0")
+    });
+    let mut unicast = browse_answer(responder(), "eth0");
+    unicast.iter_mut().for_each(|r| r.dst_is_multicast = false);
+    let mut bye = browse_answer(responder(), "eth0");
+    bye.iter_mut().for_each(|r| r.ttl = 0);
+    events.push(ask_at(at, 500, TYPE, rtype::PTR, querier(), "eth0"));
+    events.push(response_at(at, 520, unicast));
+    events.push(response_at(at, 700, bye));
+    let found = analyze_answers(&browse_rows(), &events);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}

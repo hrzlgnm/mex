@@ -335,6 +335,14 @@ struct Asked {
     source: SocketAddr,
 }
 
+/// The query a copy most likely answered: when it was asked, and the
+/// type it asked.
+#[derive(Clone, Copy)]
+struct Trigger {
+    at: Instant,
+    rtype: u16,
+}
+
 /// One identity's copies, grouped once per analysis (#442).
 struct Grouped<'a> {
     /// The record the copies carry.
@@ -652,14 +660,16 @@ impl<'a> MulticastIndex<'a> {
         ))
     }
 
-    /// When the query a copy at `at` most likely answered was asked: the
-    /// latest asking among other queriers' questions and our own sends,
-    /// as the trigger picks them. `None` for an unsolicited copy.
-    fn trigger_at(&self, rec: &RawRecord, at: Instant, packet: usize) -> Option<Instant> {
+    /// The query a copy at `at` most likely answered, as the trigger
+    /// text picks it: the latest asking among other queriers' questions
+    /// and our own sends (ours only when strictly later), with the type
+    /// it asked. `None` for an unsolicited copy.
+    fn trigger_of(&self, rec: &RawRecord, at: Instant, packet: usize) -> Option<Trigger> {
         let names = self.packet_names(packet);
-        // The latest question for any of the packet's names, asked on the
-        // copy's interface by another source in the second before it.
-        let foreign = names
+        // The latest packet with a question for any of the packet's names,
+        // asked on the copy's interface by another source in the second
+        // before it.
+        let latest = names
             .iter()
             .filter_map(|name| {
                 let list = self
@@ -671,11 +681,31 @@ impl<'a> MulticastIndex<'a> {
                     .rev()
                     .take_while(|q| at.saturating_duration_since(q.at) <= MIN_GAP)
                     .find(|q| q.source != rec.source)
-                    .map(|q| q.at)
+                    .map(|q| q.packet)
             })
             .max();
-        let own = self.own_askings(rec, at, &names).next().map(|(t, _)| t);
-        foreign.max(own)
+        // Within it, the question `trigger` names: one packet may ask a
+        // service type's PTR and an instance's SRV together.
+        let foreign = latest.and_then(|p| {
+            let ev = &self.events[p];
+            let on_iface: Vec<&RawRecord> = ev
+                .questions
+                .iter()
+                .filter(|q| q.iface == rec.iface && q.ifindex == rec.ifindex)
+                .collect();
+            pick_question(&on_iface, rec, &names, |q| (q.name.as_str(), q.rtype)).map(|q| Trigger {
+                at: ev.received_at,
+                rtype: q.rtype,
+            })
+        });
+        let own = self
+            .own_askings(rec, at, &names)
+            .next()
+            .map(|(at, (_, rtype))| Trigger { at, rtype: *rtype });
+        match (foreign, own) {
+            (Some(f), Some(o)) if o.at <= f.at => Some(f),
+            (f, o) => o.or(f),
+        }
     }
 
     /// A record's copies (`copies`, in arrival order, `probed` marking
@@ -685,10 +715,17 @@ impl<'a> MulticastIndex<'a> {
     /// that isn't part of a burst (a new query's answer, or unsolicited)
     /// is `unexplained`.
     fn bursts(&self, rec: &RawRecord, copies: &[(Instant, usize)], probed: &[bool]) -> Bursts {
-        let triggers: Vec<Option<Instant>> = copies
+        let found: Vec<Option<Trigger>> = copies
             .iter()
-            .map(|(at, packet)| self.trigger_at(rec, *at, *packet))
+            .map(|(at, packet)| self.trigger_of(rec, *at, *packet))
             .collect();
+        let triggers: Vec<Option<Instant>> = found.iter().map(|t| t.map(|t| t.at)).collect();
+        // A round answers a browse when its first copy answered a PTR
+        // question (#555): every record of that response, additionals
+        // included, is part of the answer. A probe answer is defense, not
+        // a browse answer.
+        let browse =
+            |first: usize| !probed[first] && found[first].is_some_and(|t| t.rtype == rtype::PTR);
         // Rounds, each `(first, end)`: a copy joins the open round when it
         // and the round's first copy are judged (a probe answer stands
         // alone), its trigger is within a reply delay of the round's first
@@ -728,10 +765,12 @@ impl<'a> MulticastIndex<'a> {
         // A probe answer may come early (§6). Between two answers to
         // queries, the reply delay may bring them closer than a second;
         // an unsolicited copy, or one after a probe answer, gets no such
-        // tolerance.
+        // tolerance. Two answers to PTR questions are a browse ramping up
+        // (§5.2), each query owed a fresh answer: no repeat (#555).
         b.unexplained = rounds
             .windows(2)
             .filter(|w| !probed[w[1].0])
+            .filter(|w| !(browse(w[0].0) && browse(w[1].0)))
             .filter_map(|w| {
                 let (prev, cur) = (w[0].0, w[1].0);
                 let answers = triggers[prev].is_some() && triggers[cur].is_some() && !probed[prev];
