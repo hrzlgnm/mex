@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/hrzlgnm/mex/compare/v2.2.0...v2.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* ignore answers to PTR queries for multicast-rate-limit findings ([#556](https://github.com/hrzlgnm/mex/issues/556)) ([fea9d7f](https://github.com/hrzlgnm/mex/commit/fea9d7f6679893d5169a19e5e984369f100c9c6b))
+
 ## [2.2.0](https://github.com/hrzlgnm/mex/compare/v2.1.1...v2.2.0) (2026-12-02)
 
 
