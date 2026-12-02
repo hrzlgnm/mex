@@ -197,10 +197,21 @@ impl AddressBook {
                 if !inferred.is_empty() {
                     return Some(self.rank(ip, inferred, true));
                 }
-                // Unnamed link-local labels fall back across interfaces,
-                // like the exact case below; named ones stay strict.
+                // Unnamed link-local labels fall back across interfaces:
+                // exact addresses first, then interface-ID matches. An
+                // exact address on another link beats an IID correlation
+                // (link-local addresses like fe80::1 collide across
+                // isolated links); named ones stay strict.
                 if iface.is_empty() {
                     let any: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+                        .entries
+                        .iter()
+                        .filter(|(a, _, _, _, _)| *a == ip)
+                        .collect();
+                    if !any.is_empty() {
+                        return Some(self.rank(ip, any, false));
+                    }
+                    let any_iid: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
                         .entries
                         .iter()
                         .filter(|(a, _, _, _, _)| match a {
@@ -208,8 +219,8 @@ impl AddressBook {
                             IpAddr::V4(_) => false,
                         })
                         .collect();
-                    if !any.is_empty() {
-                        return Some(self.rank(ip, any, true));
+                    if !any_iid.is_empty() {
+                        return Some(self.rank(ip, any_iid, true));
                     }
                 }
             }
@@ -356,5 +367,57 @@ mod tests {
             Some(v6)
         );
         assert_eq!(parse_source_ip("self"), None);
+    }
+
+    /// A bare link-local label resolves to its exact owner, not to an
+    /// IID match on another link: `fe80::1` lives on `Exact.local`
+    /// (`eth0`) while `fd00::1` shares its interface ID on
+    /// `Other.local` (`eth1`).
+    #[test]
+    fn bare_link_local_label_prefers_exact_owner_over_iid_match() {
+        use crate::browse::{rtype, RawRecord, RecordSection};
+        use std::time::Instant;
+        fn aaaa(name: &str, addr: &str, source: &str, iface: &str, ifindex: u32) -> RawRecord {
+            RawRecord {
+                name: name.to_string(),
+                owner_labels: vec![],
+                ptr_target_labels: None,
+                rtype: rtype::AAAA,
+                rtype_str: "AAAA".to_string(),
+                flush_bit: false,
+                qu: false,
+                invalid_utf8: false,
+                ttl: 120,
+                rdata: addr.to_string(),
+                wire: Vec::new(),
+                source: source.parse().unwrap(),
+                iface: iface.to_string(),
+                ifindex,
+                dst_is_multicast: true,
+                section: RecordSection::Answer,
+                received_at: Instant::now(),
+                trigger: None,
+                rdata_digest: None,
+                topology_flushed_at: None,
+            }
+        }
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&aaaa(
+            "Exact.local.",
+            "fe80::1",
+            "192.168.1.9:5353",
+            "eth0",
+            3,
+        ));
+        book.add(&aaaa(
+            "Other.local.",
+            "fd00::1",
+            "192.168.1.10:5353",
+            "eth1",
+            4,
+        ));
+        let found = book.resolve_label("[fe80::1]:5353").expect("resolves");
+        assert_eq!(found.names, ["Exact.local".to_string()]);
+        assert!(!found.inferred);
     }
 }
