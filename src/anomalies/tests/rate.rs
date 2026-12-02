@@ -1484,6 +1484,21 @@ fn a_continuation_after_the_answer_at_the_same_instant_does_not_count() {
 }
 
 #[test]
+fn an_earlier_continuation_retained_after_the_answer_counts() {
+    // A merged capture can keep a continuation after the answer in file
+    // order though it arrived first: arrival time decides.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        response_at(at, 450, vec![a.clone()]),
+        continuation_at(at, 10, querier(), false, vec![known(&a, 120)]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
 fn our_own_continuation_known_answers_count() {
     // mex sends a dense PTR question as a chain (RFC 6762 §7.2): a known
     // answer only its question-less continuation lists still counts.

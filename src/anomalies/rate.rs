@@ -1135,12 +1135,12 @@ impl<'a> MulticastIndex<'a> {
                     continue;
                 }
                 asked = true;
-                // Only the known answers of chain packets before the copy,
-                // by arrival and by packet order for equal timestamps.
+                // Only the known answers of chain packets before the copy:
+                // by arrival time, which a merged capture's file order may
+                // not follow, and by packet order for equal timestamps.
                 let listed = self.chain_kas.get(&root).is_some_and(|kas| {
                     kas.iter().any(|&(ka, seen_at, ka_packet)| {
-                        seen_at <= at
-                            && ka_packet < packet
+                        (seen_at < at || (seen_at == at && ka_packet < packet))
                             && name_key(&ka.name) == name
                             && ka.rtype == rec.rtype
                             && record_content(ka) == content
