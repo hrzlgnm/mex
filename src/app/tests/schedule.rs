@@ -48,9 +48,86 @@ fn huge_ttl_enumeration_answer_is_a_known_answer_without_overflow() {
 }
 
 #[test]
-fn hostname_case_preserved_in_queries() {
+fn addresses_never_become_continuous_questions() {
+    // #550: an address record is never a continuous question, held or
+    // missing — the network delivers addresses unprompted (§6.2
+    // additionals, §8.3 announcements, overheard answers), and asking
+    // cannot discover a family the host does not offer. Held rows
+    // refresh through cache maintenance, never through this map.
     let mut app = App::new().unwrap();
-    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    // Missing: never asked, never wanted.
+    app.poll_continuous();
+    for rtype in [rtype::A, rtype::AAAA] {
+        assert!(
+            !app.desired_continuous()
+                .contains_key(&("test.local".to_string(), rtype)),
+            "a missing address is not browsed"
+        );
+        assert!(
+            app.scheduler
+                .continuous()
+                .get(&("test.local".to_string(), rtype))
+                .is_none(),
+            "no discovery stream for it"
+        );
+    }
+    // Held, fresh and unique — additionals style: still never asked.
+    ingest_srv_with_addresses(&mut app, true);
+    app.poll_continuous();
+    for rtype in [rtype::A, rtype::AAAA] {
+        assert!(
+            app.scheduler
+                .continuous()
+                .get(&("test.local".to_string(), rtype))
+                .is_none(),
+            "a held address is not browsed either"
+        );
+    }
+}
+
+#[test]
+fn settled_address_rows_are_maintained_not_queried() {
+    // Addresses that arrived with the SRV's additionals show as rows and
+    // are refreshed at 80% of their TTL (#550); no pending self row and
+    // no continuous query exist for them.
+    let mut app = App::new().unwrap();
+    ingest_srv_with_addresses(&mut app, true);
+    app.poll_continuous();
+    let svc = app
+        .services
+        .iter()
+        .find(|s| s.hostname.trim_end_matches('.') == "test.local")
+        .expect("service");
+    assert!(
+        !svc.questions
+            .iter()
+            .any(|q| q.0 == "test.local." && matches!(q.1.as_str(), "A" | "AAAA")),
+        "no pending self row for an address"
+    );
+    for rtype in [rtype::A, rtype::AAAA] {
+        assert!(app
+            .scheduler
+            .continuous()
+            .get(&("test.local".to_string(), rtype))
+            .is_none());
+    }
+    // Nothing was sent, and the held rows stay refreshed: projected
+    // cache maintenance owns the interest.
+    let s = app.interest_summary("test.local", rtype::A);
+    assert!(s.last_transmitted_at.is_none());
+    assert!(s.last_suppressed_at.is_none());
+    assert_eq!(s.timer, TimerKind::Maintenance);
+    assert!(s.next_due_in_secs.is_some());
+}
+
+#[test]
+fn hostname_case_preserved_in_maintenance_queries() {
+    // The query name keeps wire case (#550: asked by cache maintenance
+    // now, from the held row, not by a continuous query).
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
     ingest(
         &mut app,
         &raw_record(
@@ -61,32 +138,20 @@ fn hostname_case_preserved_in_queries() {
             120,
         ),
     );
-    // Dedup keys stay lowercase, but the query name keeps wire case.
-    let desired = app.desired_continuous();
-    let qname = desired
-        .get(&("myhost.local".to_string(), rtype::A))
-        .expect("A query interest for the host");
-    assert_eq!(qname.trim_end_matches('.'), "MyHost.local");
-    let qname_aaaa = desired
-        .get(&("myhost.local".to_string(), rtype::AAAA))
-        .expect("AAAA query interest for the host");
-    assert_eq!(qname_aaaa.trim_end_matches('.'), "MyHost.local");
-}
-
-#[test]
-fn cached_unique_address_skips_initial_query() {
-    let mut app = App::new().unwrap();
-    ingest_srv_with_addresses(&mut app, true);
-    app.poll_continuous();
-    for rtype in [rtype::A, rtype::AAAA] {
-        let entry = app
-            .scheduler
-            .continuous()
-            .get(&("test.local".to_string(), rtype))
-            .expect("address interest");
-        assert_eq!(entry.interval, MAX_CONTINUOUS_INTERVAL);
-        assert!(entry.next_due > Instant::now() + Duration::from_secs(3500));
-    }
+    // MyHost's A row at 83% of its 120 s TTL: maintenance due now.
+    let mut a = raw_record("MyHost.local.", rtype::A, "A", "192.168.1.10", 120);
+    a.flush_bit = true;
+    a.received_at = Instant::now() - Duration::from_secs(100);
+    ingest(&mut app, &a);
+    let rx = capture(&mut app);
+    app.maintain_expiring();
+    app.flush_outbox();
+    assert!(
+        rx.try_iter()
+            .flatten()
+            .any(|q| u16::from(q.record_type) == rtype::A && q.name == "MyHost.local"),
+        "the maintenance query keeps the row's wire case"
+    );
 }
 
 #[test]
@@ -147,68 +212,6 @@ fn unresolved_instance_rows_get_the_80_percent_maintenance() {
             .any(|k| k.1 == 16 && k.0.eq_ignore_ascii_case("Test._http._tcp.local")),
         "the unresolved TXT row gets cache maintenance"
     );
-}
-
-#[test]
-fn settled_address_interest_stays_visible() {
-    let mut app = App::new().unwrap();
-    ingest_srv_with_addresses(&mut app, true);
-    app.poll_continuous();
-    let svc = app
-        .services
-        .iter()
-        .find(|s| s.hostname.trim_end_matches('.') == "test.local")
-        .expect("service");
-    for label in ["A", "AAAA"] {
-        assert!(
-            svc.questions
-                .iter()
-                .any(|q| q.0 == "test.local." && q.1 == label && q.2 == SELF_SOURCE),
-            "{label} interest must show as a pending self row"
-        );
-    }
-    // Nothing was sent: no transmitted or suppressed event, and the
-    // cache maintenance owns DUE.
-    let s = app.interest_summary("test.local", rtype::A);
-    assert!(s.last_transmitted_at.is_none());
-    assert!(s.last_suppressed_at.is_none());
-    assert_eq!(s.timer, TimerKind::Maintenance);
-    assert!(s.next_due_in_secs.is_some());
-}
-
-#[test]
-fn missing_address_still_queried_promptly() {
-    let mut app = App::new().unwrap();
-    ingest(&mut app, &ptr_record(4500));
-    ingest(&mut app, &srv_record(120));
-    app.poll_continuous();
-    for rtype in [rtype::A, rtype::AAAA] {
-        let entry = app
-            .scheduler
-            .continuous()
-            .get(&("test.local".to_string(), rtype))
-            .expect("address interest");
-        assert_eq!(entry.interval, Duration::from_secs(1));
-        assert!(entry.next_due <= Instant::now() + Duration::from_millis(120));
-    }
-}
-
-#[test]
-fn an_address_cached_without_the_flush_bit_still_settles() {
-    // #438: A/AAAA are unique by type (RFC 6762 §7.1: the cached answer
-    // is complete), so a responder leaving off the flush bit doesn't keep
-    // mex asking for them.
-    let mut app = App::new().unwrap();
-    ingest_srv_with_addresses(&mut app, false);
-    app.poll_continuous();
-    for rtype in [rtype::A, rtype::AAAA] {
-        let entry = app
-            .scheduler
-            .continuous()
-            .get(&("test.local".to_string(), rtype))
-            .expect("address interest");
-        assert_eq!(entry.interval, MAX_CONTINUOUS_INTERVAL);
-    }
 }
 
 #[test]

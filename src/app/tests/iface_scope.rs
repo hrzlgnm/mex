@@ -1,14 +1,14 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-//! #511: SRV/TXT/A/AAAA are asked only on the interfaces where their
-//! interest was seen; PTR browsing asks every usable interface.
+//! #511: SRV/TXT are asked only on the interfaces where their interest
+//! was seen (a host's A/AAAA had candidates until #550 made addresses
+//! never continuous); PTR browsing asks every usable interface.
 
 use super::per_iface::pin_ifaces;
 use super::*;
 
 const INSTANCE: &str = "test._http._tcp.local";
-const HOST: &str = "test.local";
 
 fn app_on(ifaces: &[&str]) -> (App, mpsc::Receiver<browse::QueryBatch>) {
     let mut app = App::new().unwrap();
@@ -69,17 +69,6 @@ fn a_ptr_seen_on_one_iface_puts_srv_and_txt_there_only() {
         ifaces(&sent, "_http._tcp.local", rtype::PTR),
         Some(Vec::new())
     );
-}
-
-#[test]
-fn an_srv_seen_on_one_iface_puts_its_host_s_addresses_there_only() {
-    let (mut app, rx) = app_on(&["eth0", "wlan0"]);
-    ingest(&mut app, &on_iface(ptr_record(4500), "eth0", 2));
-    ingest(&mut app, &on_iface(srv_record(120), "eth0", 2));
-    app.send_queries();
-    let sent = send_due(&mut app, &rx);
-    assert_eq!(ifaces(&sent, HOST, rtype::A), eth0());
-    assert_eq!(ifaces(&sent, HOST, rtype::AAAA), eth0());
 }
 
 #[test]

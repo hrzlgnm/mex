@@ -1283,9 +1283,12 @@ impl App {
     }
 
     /// Desired continuous queries: enumeration plus every live PTR /
-    /// SRV / TXT / A / AAAA interest, as key -> wire-case name. Derived
-    /// from live state each tick so dead services stop costing queries
-    /// (RFC 6762 §5.2: no maintenance without active interest).
+    /// SRV / TXT interest, as key -> wire-case name. No A/AAAA (#550):
+    /// address records are harvested passively (§6.2 additionals, §8.3
+    /// announcements, overheard answers) and refreshed only as held rows
+    /// by cache maintenance. Derived from live state each tick so dead
+    /// services stop costing queries (RFC 6762 §5.2: no maintenance
+    /// without active interest).
     pub(super) fn desired_continuous(&self) -> HashMap<(String, u16), String> {
         let mut desired = HashMap::new();
         let mut want = |name: String, rtype: u16| {
@@ -1320,17 +1323,15 @@ impl App {
             let full = crate::browse::instance_name(&svc.instance, &svc.service_type);
             want(full.clone(), rtype::SRV);
             want(full, rtype::TXT);
-            let key = service_key(&svc.instance, &svc.service_type);
-            for host in &self.service_live_host_names(svc) {
-                // A denied address type is no interest of this service:
-                // only other services (or other demand) keep asking.
-                let host_key = host.to_ascii_lowercase();
-                for rtype in [rtype::A, rtype::AAAA] {
-                    if !self.address_denials.covers(&key, rtype, &host_key) {
-                        want(host.to_string(), rtype);
-                    }
-                }
-            }
+            // No A/AAAA here (#550): address records are never continuous
+            // questions. The network hands them over unprompted — any
+            // response carrying an address SHOULD carry the sibling family
+            // too (RFC 6762 §6.2), DNS-SD SRV answers carry the target's
+            // addresses as additionals, hosts announce them on startup and
+            // interface change (§8.3), and other queriers' address
+            // questions are answered multicast where mex overhears. Held
+            // rows still refresh: cache maintenance walks the host rows
+            // directly (#460), not this map.
         }
         desired
     }

@@ -121,9 +121,11 @@ sighting no longer creates it.
   (the live-SRV rule, #453, answered by the cache:
   `RecordCache::live_hosts_of`/`live_host_names_of` behind
   `App::service_live_hosts`/`service_live_host_names`) for question
-  routing, sightings and its A/AAAA cache maintenance; address queries and
-  interest pruning ask every live host (wire case kept, alternate
-  targets included). `hostname` stays the last known host for pane grouping and record
+  routing, sightings and its A/AAAA cache maintenance — the only
+  asker of addresses since #550 made them never continuous questions
+  (harvested from §6.2 additionals, §8.3 announcements and overheard
+  answers; wire case kept from the held row, alternate targets
+  included). `hostname` stays the last known host for pane grouping and record
   routing, so a device that goes quiet keeps its header and its rows.
   All in-scope records are held once in `app::cache::RecordCache`, one
   store per kind (#456): A/AAAA and host-owned records (HINFO, host
@@ -306,15 +308,24 @@ terms where they exist, mex's own marked there.
   hears those types again, while other interfaces keep theirs. Out-of-scope sightings and Questions rows keep their own
   lifetimes. One info line names the interface and how many services,
   unresolved instances and hosts went gone.
-* A/AAAA query names keep wire case.
+* A/AAAA are never continuous questions (#550): the network hands
+  addresses over unprompted — any response carrying one SHOULD carry
+  the sibling family too (RFC 6762 §6.2), DNS-SD SRV answers carry the
+  target's as additionals, hosts announce them (§8.3), and other
+  queriers' questions are answered multicast where mex overhears. Held
+  rows still refresh: cache maintenance asks them, keeping the row's
+  wire case. Nothing hunts a family the host does not offer (the
+  never-answered AAAA of an IPv4-only responder), and a §6.1 NSEC
+  denial needs no query to suppress.
 * No queries for dead interests: `evict_expired` prunes `continuous`,
   `maintenance`, `known_types` to live names (the types a live
   enumeration record names included, `App::live_enum_types`), and gone
   services and unresolved instances drive no interest (#531).
 * Records show the ingress interface (`%iface` for IPv6 link-local,
   `@iface` otherwise) from IP_PKTINFO.
-* Unique answers (flush bit, or SRV/TXT/A/AAAA, unique by type even when a
-  responder leaves the bit off; RFC 6762 §7.1, #438) settle the
+* Unique answers (flush bit, or SRV/TXT, unique by type even when a
+  responder leaves the bit off; RFC 6762 §7.1, #438 — A/AAAA have no
+  continuous query to settle since #550) settle the
   continuous query per interface (#441): an answer marks the interface it
   came in on answered (`Scheduler::answered_ifaces`, by interface name,
   or the IPv6 index when the name is unresolved), the continuous query
@@ -334,7 +345,8 @@ terms where they exist, mex's own marked there.
   when that's an interface we don't ask (`App::duplicate_scope`). One
   usable interface behaves as before: the continuous query drops to the
   steady state, also when cached before the interest appeared (e.g.
-  A/AAAA additionals); the 80%-TTL cache maintenance takes over.
+  SRV/TXT riding a PTR answer's additionals); the 80%-TTL cache
+  maintenance takes over.
 * `Scheduler::continuous_ifaces` decides the interfaces a continuous
   query's next tick asks, for both the poll and the interest view
   (#509): DUE shows the continuous query (`continuous`) only when that
@@ -348,15 +360,16 @@ terms where they exist, mex's own marked there.
 * Unique records' continuous queries ask only on their candidate
   interfaces, where their interest was seen (#511,
   `App::candidate_ifaces`): an instance's SRV/TXT on the interfaces its
-  live PTR or own SRV/TXT rows came in on, a host's A/AAAA on those of
-  the live SRVs naming it and its own live address rows; a goodbye or
+  live PTR or own SRV/TXT rows came in on; a goodbye or
   an expired row places nothing (no live row: asked nowhere), an unknown
   interface makes every usable interface a candidate. PTR and
   enumeration ask on every usable interface. A candidate interface that
   appears later, or an interface that becomes usable, gets an interface
   startup only for the questions it is a candidate of; the continuous
   query settles once every candidate is answered. Cache maintenance and
-  the manual query are unscoped.
+  the manual query are unscoped. (A host's A/AAAA had candidates once;
+  #550 removed their continuous queries, so only SRV/TXT scope this
+  way.)
 * While no family can transmit (`browse::TransmitState`, set by the
   listener's pause/resume), the transmit hold: both schedules hold,
   nothing is counted as sent, discovery doesn't back off, maintenance

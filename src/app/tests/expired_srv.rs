@@ -18,22 +18,29 @@ fn host_groups(app: &App) -> Vec<String> {
 }
 
 #[test]
-fn an_expired_srv_keeps_the_header_but_stops_address_queries() {
-    // A quiet device keeps its last known host in the pane; mex stops
-    // asking for that host's addresses until a new SRV names it.
+fn an_expired_srv_keeps_the_header_and_never_rearms_address_queries() {
+    // A quiet device keeps its last known host in the pane (#453), and
+    // #550 keeps addresses out of the continuous map for good: not even
+    // a live SRV arms an address query. The live-SRV rule still governs
+    // the held rows' refresh.
     let mut app = service_with_expired_srv();
     app.evict_expired();
     assert_eq!(app.services[0].hostname, "test.local.", "last known host");
     assert_eq!(host_groups(&app), ["test.local"], "the header stays");
-    let wanted = app.desired_continuous();
-    assert!(
-        !wanted.keys().any(|(name, _)| name == "test.local"),
-        "no address queries for the former host: {wanted:?}"
-    );
     ingest(&mut app, &srv_record(120));
-    assert!(app
-        .desired_continuous()
-        .contains_key(&("test.local".to_string(), rtype::A)));
+    for rtype in [rtype::A, rtype::AAAA] {
+        assert!(
+            !app.desired_continuous()
+                .contains_key(&("test.local".to_string(), rtype)),
+            "a live SRV never arms an address query (#550)"
+        );
+    }
+    ingest(&mut app, &address_due());
+    app.maintain_expiring();
+    assert!(
+        refreshes_address(&app),
+        "a live SRV refreshes the host's held rows again"
+    );
 }
 
 #[test]
@@ -104,9 +111,11 @@ fn a_sibling_naming_the_host_keeps_its_address_maintained() {
 }
 
 #[test]
-fn every_live_host_is_asked_for_its_addresses() {
-    // Alternate targets too, while the stored host is live and after its
-    // SRV lapses.
+fn held_rows_of_alternate_targets_are_maintained() {
+    // #550 turned "every live host is asked for its addresses" into a
+    // maintenance walk: every host a live SRV names has its held rows
+    // refreshed — alternate targets included — and a lapsed SRV stops
+    // the refresh for its host alone.
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
     let mut alt = raw_record(
@@ -120,18 +129,22 @@ fn every_live_host_is_asked_for_its_addresses() {
     ingest(&mut app, &alt);
     ingest(&mut app, &srv_record(120));
     assert_eq!(app.services[0].hostname, "test.local.");
-    let asked = |app: &App, host: &str| {
-        let wanted = app.desired_continuous();
-        [rtype::A, rtype::AAAA]
-            .iter()
-            .all(|t| wanted.contains_key(&(host.to_string(), *t)))
+    // Both hosts' A rows at 83% of their TTLs: maintenance due.
+    let mut alt_a = raw_record("Alt.local.", rtype::A, "A", "192.168.1.99", 120);
+    alt_a.flush_bit = true;
+    alt_a.received_at = Instant::now() - Duration::from_secs(100);
+    ingest(&mut app, &alt_a);
+    ingest(&mut app, &address_due());
+    app.maintain_expiring();
+    let refreshes = |app: &App, host: &str| {
+        app.scheduler
+            .maintenance_rows()
+            .keys()
+            .any(|r| r.0.eq_ignore_ascii_case(host) && r.1 == rtype::A)
     };
-    assert!(asked(&app, "test.local") && asked(&app, "alt.local"));
-    assert_eq!(
-        app.desired_continuous()[&("alt.local".to_string(), rtype::A)],
-        "Alt.local",
-        "wire case kept"
-    );
+    assert!(refreshes(&app, "test.local") && refreshes(&app, "Alt.local"));
+    // The stored host's SRV lapses: its refresh stops, the alternate's
+    // keeps going.
     for rec in app
         .records
         .instance_rows_mut("Test._http._tcp.local")
@@ -140,6 +153,10 @@ fn every_live_host_is_asked_for_its_addresses() {
     {
         rec.received_at = Instant::now() - Duration::from_secs(200);
     }
-    assert!(!asked(&app, "test.local"), "the lapsed host");
-    assert!(asked(&app, "alt.local"), "the live alternate");
+    app.maintain_expiring();
+    assert!(
+        !refreshes(&app, "test.local"),
+        "no live SRV names the lapsed host"
+    );
+    assert!(refreshes(&app, "Alt.local"), "the alternate's SRV is live");
 }
