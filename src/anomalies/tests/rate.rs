@@ -524,6 +524,7 @@ fn own_at(at: Instant, ms: u64, name: &str, rtype: u16, iface: &str) -> OwnSend 
         ifindex: if iface == "eth0" { 2 } else { 3 },
         v6: false,
         sent_at: at + Duration::from_millis(ms),
+        tc: false,
     }
 }
 

@@ -415,6 +415,9 @@ pub struct OwnSend {
     /// record left out ignored nothing, so `known-answer-ignored` must
     /// not count it.
     pub known_answers: Vec<(String, String, u32)>,
+    /// TC bit set on this packet: more Known-Answer packets follow
+    /// (RFC 6762 §7.2).
+    pub tc: bool,
 }
 
 /// The questions one scheduler tick asks (#430): they leave together, as

@@ -239,6 +239,7 @@ pub(super) fn send_on_all_interfaces(
             bytes,
             asked,
             known_answers,
+            tc,
         } in encode_batch(&on_iface, iface)
         {
             match socket.send_to(&bytes, dest) {
@@ -264,6 +265,7 @@ pub(super) fn send_on_all_interfaces(
                         // Only those the packet holds: a question too
                         // large alone has its Known-Answer list truncated.
                         known_answers,
+                        tc,
                     });
                     if failures.record_success(family, iface).is_some() {
                         log::info!("mex: {family_label} send on {iface} recovered");
@@ -345,6 +347,7 @@ pub(super) const MAX_QUERY_BYTES: usize = 1500 - 40 - 8;
 
 /// One question ready for the wire on one egress interface: its owner
 /// name, type, QU bit and its known answers scoped to that interface.
+#[derive(Clone)]
 pub(super) struct WireQuestion {
     /// The owner name as the scheduler asked it, for reporting.
     name: String,
@@ -438,12 +441,13 @@ pub(super) fn encode_query_into(
 /// to as many as fit `MAX_QUERY_BYTES` (logged), never the question.
 /// Returns the packet and the question as it went out (its known answers
 /// cut to those that fit).
+#[allow(dead_code)]
 fn encode_alone(
     sink: &mut dyn WireSink,
     mut q: WireQuestion,
     name: &str,
 ) -> Option<(Vec<u8>, WireQuestion)> {
-    let mut bytes = build_packet_into(sink, &[&q])?;
+    let mut bytes = build_packet_into(sink, &[&q], false)?;
     if bytes.len() > MAX_QUERY_BYTES {
         // Keep the longest prefix of known answers that fits, by binary
         // search: every one left out may draw an answer we already hold.
@@ -455,7 +459,7 @@ fn encode_alone(
         while over - fits > 1 {
             let mid = fits + (over - fits) / 2;
             q.kas = all[..mid].to_vec();
-            let tried = build_packet_into(sink, &[&q])?;
+            let tried = build_packet_into(sink, &[&q], false)?;
             if tried.len() <= MAX_QUERY_BYTES {
                 fits = mid;
                 fitting = Some(tried);
@@ -466,7 +470,7 @@ fn encode_alone(
         q.kas = all[..fits].to_vec();
         bytes = match fitting {
             Some(b) => b,
-            None => build_packet_into(sink, &[&q])?,
+            None => build_packet_into(sink, &[&q], false)?,
         };
         // Routine for a dense PTR question now that packets fit the MTU
         // (#542): the log file keeps it, stderr doesn't.
@@ -478,6 +482,60 @@ fn encode_alone(
     Some((bytes, q))
 }
 
+/// Encode one question whose known answers don't fit a single packet as a
+/// TC chain (#544): the root carries as many known answers as fit with
+/// TC set, followed by continuation packets carrying the rest, TC on
+/// every packet but the last. Returns one `BatchPacket` per packet.
+fn encode_chain(
+    sink: &mut dyn WireSink,
+    mut question: WireQuestion,
+    batch_index: usize,
+) -> Vec<BatchPacket> {
+    let all = std::mem::take(&mut question.kas);
+    let mut packets = Vec::new();
+    let mut remaining = all;
+    let mut first = true;
+    while !remaining.is_empty() {
+        // Largest prefix of `remaining` that fits one packet.
+        let mut k = remaining.len();
+        while k > 1 {
+            let mut q = question.clone();
+            q.kas = remaining[..k].to_vec();
+            let more = k < remaining.len();
+            if let Some(bytes) = build_packet_into(sink, &[&q], more) {
+                if bytes.len() <= MAX_QUERY_BYTES {
+                    break;
+                }
+            }
+            k -= 1;
+        }
+        if k == 0 {
+            k = 1;
+        }
+        let more = k < remaining.len();
+        let mut q = question.clone();
+        q.kas = remaining[..k].to_vec();
+        let Some(bytes) = build_packet_into(sink, &[&q], more) else {
+            return packets;
+        };
+        let asked = if first { vec![batch_index] } else { Vec::new() };
+        let known_answers = q
+            .kas
+            .iter()
+            .map(|ka| (q.name.clone(), ka.target.clone(), ka.ttl))
+            .collect();
+        packets.push(BatchPacket {
+            bytes,
+            asked,
+            known_answers,
+            tc: more,
+        });
+        remaining = remaining[k..].to_vec();
+        first = false;
+    }
+    packets
+}
+
 /// One encoded packet of a batch.
 pub(super) struct BatchPacket {
     pub(super) bytes: Vec<u8>,
@@ -487,10 +545,12 @@ pub(super) struct BatchPacket {
     /// only those that fit, so a truncated Known-Answer list reports only
     /// what went out (`known-answer-ignored` reads them).
     pub(super) known_answers: Vec<(String, String, u32)>,
+    /// TC bit set: more Known-Answer packets follow (RFC 6762 §7.2).
+    pub(super) tc: bool,
 }
 
 impl BatchPacket {
-    fn new(bytes: Vec<u8>, asked: Vec<usize>, questions: &[WireQuestion]) -> Self {
+    fn new(bytes: Vec<u8>, asked: Vec<usize>, questions: &[WireQuestion], tc: bool) -> Self {
         let known_answers = questions
             .iter()
             .flat_map(|q| {
@@ -503,6 +563,7 @@ impl BatchPacket {
             bytes,
             asked,
             known_answers,
+            tc,
         }
     }
 }
@@ -538,7 +599,7 @@ pub(super) fn encode_batch_into(
         };
         if !open.is_empty() {
             let with: Vec<&WireQuestion> = open.iter().chain([&question]).collect();
-            let Some(bytes) = build_packet_into(sink, &with) else {
+            let Some(bytes) = build_packet_into(sink, &with, false) else {
                 break;
             };
             if bytes.len() <= MAX_QUERY_BYTES {
@@ -552,9 +613,10 @@ pub(super) fn encode_batch_into(
                 std::mem::take(&mut open_bytes),
                 std::mem::take(&mut open_idx),
                 &std::mem::take(&mut open),
+                false,
             ));
         }
-        let Some(bytes) = build_packet_into(sink, &[&question]) else {
+        let Some(bytes) = build_packet_into(sink, &[&question], false) else {
             break;
         };
         if bytes.len() <= MAX_QUERY_BYTES {
@@ -562,16 +624,17 @@ pub(super) fn encode_batch_into(
             open_idx.push(i);
             open_bytes = bytes;
         } else {
-            // Too large even alone: its own packet, its Known-Answer
-            // list truncated.
-            let Some((bytes, question)) = encode_alone(sink, question, &req.name) else {
+            // Too large even alone: emit a TC chain (#544) instead of
+            // truncating the Known-Answer list.
+            let chain = encode_chain(sink, question, i);
+            if chain.is_empty() {
                 break;
-            };
-            packets.push(BatchPacket::new(bytes, vec![i], &[question]));
+            }
+            packets.extend(chain);
         }
     }
     if !open.is_empty() {
-        packets.push(BatchPacket::new(open_bytes, open_idx, &open));
+        packets.push(BatchPacket::new(open_bytes, open_idx, &open, false));
     }
     packets
 }
@@ -616,14 +679,21 @@ pub(super) fn build_query_into(
             })
             .collect(),
     };
-    build_packet_into(sink, &[&question])
+    build_packet_into(sink, &[&question], false)
 }
 
 /// One query packet asking `questions`, each one's known answers in the
 /// Answer section, names compressed across the packet. `None` only on
 /// codec failure (logged).
-fn build_packet_into(mut sink: &mut dyn WireSink, questions: &[&WireQuestion]) -> Option<Vec<u8>> {
+fn build_packet_into(
+    mut sink: &mut dyn WireSink,
+    questions: &[&WireQuestion],
+    tc: bool,
+) -> Option<Vec<u8>> {
     let mut pkt = Packet::new_query(0);
+    if tc {
+        pkt.set_flags(simple_dns::PacketFlag::TRUNCATION);
+    }
     for q in questions {
         pkt.questions.push(simple_dns::Question::new(
             q.qname.clone(),

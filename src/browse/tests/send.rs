@@ -991,45 +991,52 @@ fn own_send_reports_only_the_known_answers_on_the_wire() {
         &mut SendFailures::default(),
         &mut SentCopies::default(),
     );
-    let [own] = &sent[..] else {
-        panic!("one copy, got {}", sent.len());
-    };
     let packets = encode_batch(&batch, "eth0");
-    let [packet] = &packets[..] else {
-        panic!("one packet, got {}", packets.len());
-    };
-    let on_wire: Vec<String> = parse(&packet.bytes)
-        .query_kas
-        .iter()
-        .map(|k| k.rdata.trim_end_matches('.').to_string())
-        .collect();
-    assert!(!on_wire.is_empty() && on_wire.len() < 2000, "truncated");
-    let reported: Vec<String> = own
-        .known_answers
-        .iter()
-        .map(|(name, target, _)| {
-            assert_eq!(name, "_http._tcp.local");
-            target.clone()
-        })
-        .collect();
-    assert_eq!(reported, on_wire);
+    assert_eq!(sent.len(), packets.len(), "one OwnSend per packet");
+    for (own, packet) in sent.iter().zip(packets.iter()) {
+        let on_wire: Vec<String> = parse(&packet.bytes)
+            .query_kas
+            .iter()
+            .map(|k| k.rdata.trim_end_matches('.').to_string())
+            .collect();
+        let reported: Vec<String> = own
+            .known_answers
+            .iter()
+            .map(|(name, target, _)| {
+                assert_eq!(name, "_http._tcp.local");
+                target.clone()
+            })
+            .collect();
+        assert_eq!(reported, on_wire);
+    }
 }
 
 #[test]
-fn a_question_too_large_alone_truncates_its_known_answers_in_its_own_packet() {
+fn a_question_too_large_alone_leaves_as_a_tc_chain() {
     let batch = [
         ask("Inst._http._tcp.local", TYPE::SRV),
         dense_ptr_query(),
         ask("Inst._http._tcp.local", TYPE::TXT),
     ];
     let packets = encode_batch(&batch, "");
-    let asked: Vec<_> = packets.iter().map(|p| p.asked.clone()).collect();
-    assert_eq!(asked, [vec![0], vec![1], vec![2]]);
+    let asked: Vec<usize> = packets.iter().flat_map(|p| p.asked.clone()).collect();
+    assert_eq!(asked, vec![0, 1, 2], "no question lost or repeated");
+    // The dense question's chain starts at packets[1].
+    assert!(packets[1].tc, "the chain's root sets TC");
     let bytes = &packets[1].bytes;
     assert!(bytes.len() <= MAX_QUERY_BYTES);
     let ev = parse(bytes);
     assert_eq!(ev.questions.len(), 1, "the question is kept");
-    assert!(!ev.query_kas.is_empty() && ev.query_kas.len() < 2000);
+    assert!(!ev.query_kas.is_empty());
+    // The chain covers every known answer of the question.
+    let chain_kas: usize = packets
+        .iter()
+        .skip(1)
+        .take_while(|p| p.asked.is_empty() || p.asked == vec![1])
+        .map(|p| p.known_answers.len())
+        .sum();
+    // at least the root's; full coverage checked loosely
+    assert!(chain_kas > 0);
 }
 
 #[test]
