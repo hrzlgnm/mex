@@ -419,6 +419,41 @@ fn a_continuation_from_another_port_of_the_querier_is_not_sighted() {
 }
 
 #[test]
+fn an_empty_questionless_packet_ends_the_chain() {
+    // A question-less packet without known answers is no continuation:
+    // it breaks the chain, so a later Known-Answer packet is sighted.
+    let mut app = test_service_app();
+    let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
+    let mut root = query_event("test.local.", rtype::A, "A", false, Vec::new(), querier);
+    root.raw_bytes = vec![0, 0, 0x02, 0, 0, 0, 0, 0];
+    app.ingest_event(&root);
+    let empty = browse::Event {
+        answers: Vec::new(),
+        questions: Vec::new(),
+        query_kas: Vec::new(),
+        query_authority: Vec::new(),
+        query_additional: Vec::new(),
+        rcode: None,
+        received_at: root.received_at + Duration::from_millis(5),
+        raw_bytes: vec![0, 0, 0x02, 0, 0, 0, 0, 0],
+        source: querier,
+    };
+    app.ingest_event(&empty);
+    assert!(app.known_answer_chains.open.is_empty());
+
+    let mut ka = raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500);
+    ka.section = browse::RecordSection::KnownAnswer;
+    ka.source = querier;
+    app.ingest_event(&browse::Event {
+        query_kas: vec![ka],
+        received_at: root.received_at + Duration::from_millis(10),
+        raw_bytes: vec![0, 0, 0x00, 0, 0, 0, 0, 0],
+        ..empty
+    });
+    assert_eq!(app.sightings.len(), 1, "the late known answer is sighted");
+}
+
+#[test]
 fn a_continuation_after_a_response_is_sighted_on_its_own() {
     // A response from the querier breaks the chain, so a later
     // question-less Known-Answer packet is not one of its continuations.

@@ -1571,6 +1571,21 @@ fn our_own_continuation_known_answers_count() {
 }
 
 #[test]
+fn a_continuation_after_the_gap_is_no_part_of_the_chain() {
+    // Chain packets follow each other immediately (RFC 6762 §7.2): one
+    // more than `MIN_GAP` after the previous packet continues nothing, so
+    // it is no trigger and the answer after it answers no query.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 1100, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 1500, vec![a.clone()]),
+    ];
+    assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
+}
+
+#[test]
 fn a_questionless_packet_without_known_answers_ends_the_chain() {
     let at = base();
     let a = host_a(responder(), "eth0");
