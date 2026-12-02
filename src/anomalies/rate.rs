@@ -516,6 +516,14 @@ impl<'a> MulticastIndex<'a> {
                     .push((ev.received_at, i));
             }
         }
+        // Merged captures can arrive in file order with timestamps that go
+        // backward; measuring gaps in arrival order would split a run that
+        // is continuous in time. Order each responder's packets by receive
+        // time (stable, so equal timestamps keep file order) and keep
+        // query/response ordering consistent for the trigger lookup below.
+        for (packets, _) in responses.values_mut() {
+            packets.sort_by_key(|(at, _)| *at);
+        }
         let mut index = Self {
             events,
             own_sends,
@@ -688,19 +696,39 @@ impl<'a> MulticastIndex<'a> {
             let rate = run.count as f64 / run.span.as_secs_f64();
             // What drove the run: the question that triggered most of its
             // packets, through the existing trigger lookup (our own queries
-            // included). Unsolicited packets have no trigger.
-            let mut triggers: std::collections::HashMap<String, usize> =
-                std::collections::HashMap::new();
+            // included). Unsolicited packets have no trigger. Each vote uses
+            // the packet's own record for exact name/type matching, and
+            // votes are tallied by normalized question identity (case-folded
+            // display) so the same question asked in different case still
+            // counts together; the message names the most common display.
+            let mut votes: std::collections::HashMap<
+                String,
+                (usize, std::collections::HashMap<String, usize>),
+            > = std::collections::HashMap::new();
             for (at, packet) in &packets[start..end] {
-                if let Some(t) = self.trigger(rec, *at, *packet) {
-                    *triggers.entry(t).or_default() += 1;
+                let vote_rec = self.events[*packet]
+                    .answers
+                    .iter()
+                    .find(|r| r.dst_is_multicast)
+                    .unwrap_or(rec);
+                if let Some(t) = self.trigger(vote_rec, *at, *packet) {
+                    let e = votes.entry(t.to_ascii_lowercase()).or_default();
+                    e.0 += 1;
+                    *e.1.entry(t).or_default() += 1;
                 }
             }
-            let trigger = triggers
+            let trigger = votes
                 .into_iter()
-                .max_by_key(|(_, n)| *n)
-                .filter(|(_, n)| *n * 2 > run.count)
-                .map(|(t, _)| format!(", answering {t}"))
+                .max_by_key(|(_, (n, _))| *n)
+                .filter(|(_, (n, _))| *n * 2 > run.count)
+                .map(|(_, (_, displays))| {
+                    displays
+                        .into_iter()
+                        .max_by_key(|(_, n)| *n)
+                        .map(|(t, _)| t)
+                        .unwrap_or_default()
+                })
+                .map(|t| format!(", answering {t}"))
                 .unwrap_or_default();
             out.push(Anomaly {
                 host: None,

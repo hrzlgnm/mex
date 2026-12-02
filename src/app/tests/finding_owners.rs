@@ -631,16 +631,24 @@ fn flooded_host_addresses_are_flagged_in_every_sibling_service() {
     for instance in ["iTunes_Ctrl", "KNULP"] {
         select_instance(&mut app, instance);
         let target = app.display_detail().unwrap();
-        let rows = app.detail_ordered_answers(&target);
-        let flagged: Vec<Option<u16>> = shown(&app)
-            .into_iter()
-            .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastStorm)
-            .map(|(_, row)| row.map(|r| rows[r].rtype))
-            .collect();
+        let mut block = String::new();
+        let mut found = Vec::new();
+        for line in app.answers_layout(&target, &app.anomalies()) {
+            match line {
+                AnswerLine::Block(label) => block = label,
+                AnswerLine::Record(_) => block.clear(),
+                AnswerLine::Finding { anomaly, record }
+                    if anomaly.kind == anomalies::AnomalyKind::MulticastStorm =>
+                {
+                    found.push((block.clone(), record.is_some()));
+                }
+                _ => {}
+            }
+        }
         assert_eq!(
-            flagged,
-            [None],
-            "{instance}: storm in host block, not on rows"
+            found,
+            [("host knulp".to_string(), false)],
+            "{instance}: storm in knulp's host block"
         );
     }
 }

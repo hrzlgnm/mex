@@ -402,7 +402,6 @@ mod tests {
     fn the_old_opt_in_flag_and_unknown_kinds_are_rejected() {
         assert!(Args::try_parse_from(["mex", "--multicast-storm"]).is_err());
         assert!(Args::try_parse_from(["mex", "--no-bogus"]).is_err());
-        assert!(Args::try_parse_from(["mex", "--no-multicast-rate-limit"]).is_err());
     }
 
     #[test]

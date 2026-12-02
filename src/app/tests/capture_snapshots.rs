@@ -24,7 +24,7 @@ fn update_requested() -> bool {
 }
 
 /// Replay one capture to its end the way `--capture <path>
-/// --replay-speed 0 --multicast-storm` does, with a fixed
+/// --replay-speed 0` does (storm findings on by default), with a fixed
 /// interface name so sources don't depend on the machine.
 fn replay_fixture(path: &Path) -> App {
     let replay = capture::open(

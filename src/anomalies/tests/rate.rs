@@ -733,11 +733,12 @@ fn probe_goodbye_and_additional_only_packets_count_unicast_does_not() {
     );
     let found = analyze_answers(&[cached(&a)], &events);
     assert_eq!(storm_findings(&found).len(), 1, "additionals: {found:#?}");
-    // Probe answers count: a probe in the middle does not break the run.
+    // Probe answers count: a conflicting probe just before a response
+    // does not break the run; the probe's answer is the 41st packet.
     let prober: SocketAddr = "192.168.1.50:5353".parse().unwrap();
     let mut probe = query_at(
         at,
-        5000,
+        4995,
         vec![question(HOST, rtype::ANY, "ANY", prober, "eth0")],
     );
     probe.query_authority = vec![{
@@ -750,7 +751,13 @@ fn probe_goodbye_and_additional_only_packets_count_unicast_does_not() {
     events.push(probe);
     events.sort_by_key(|ev| ev.received_at);
     let found = analyze_answers(&[cached(&a)], &events);
-    assert_eq!(storm_findings(&found).len(), 1, "probe: {found:#?}");
+    let storms = storm_findings(&found);
+    assert_eq!(storms.len(), 1, "probe: {found:#?}");
+    assert!(
+        storms[0].message.contains("41 responses in 10 s"),
+        "probe answer counts: {}",
+        storms[0].message
+    );
     // Unicast replies do not count: packets every 600 ms alternating
     // multicast and unicast look like a storm only when the unicast
     // copies are counted; the multicast gaps alone are 1.2 s.

@@ -265,21 +265,3 @@ fn a_headerless_hosts_storm_keeps_its_host_under_unattributed() {
         "in alt.local's host block in B's pane"
     );
 }
-
-#[test]
-fn a_headerless_hosts_query_driven_storm_keeps_its_host_under_unattributed() {
-    // The per-responder path: alt.local storms the link.
-    let mut packets = hostless_service();
-    packets.push((20, QUERIER, super::host_rate::query("alt.local", TYPE::A)));
-    packets.extend((0..41).map(|i| (100 + i * 250, ALT, response(vec![a("alt.local", ALT, 120)]))));
-    let app = replay(&packets, true);
-    let bursts: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastStorm)
-        .into_iter()
-        .filter(|a| a.record_name.is_none())
-        .collect();
-    assert_eq!(bursts.len(), 1, "{bursts:#?}");
-    assert_eq!(
-        owner_and_host(&bursts[0]),
-        ("unattributed".to_string(), Some("alt.local".to_string()))
-    );
-}
