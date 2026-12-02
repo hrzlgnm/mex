@@ -784,7 +784,11 @@ impl App {
     /// and interface. The host is the target of a live SRV of the
     /// instance (#453); before one is held, the host whose live addresses
     /// hold the source of one of the instance's cached rows: the
-    /// responder that named it.
+    /// responder that named it. Every sibling instance's answer carries
+    /// these addresses as additional records; §7.1 doesn't require a
+    /// responder to drop listed records from those, so this saves the
+    /// repeat only where the responder honours it (one that doesn't costs
+    /// only bytes).
     pub(super) fn known_host_addresses(&self, instance: &str) -> Vec<browse::KnownAnswer> {
         let key = anomalies::name_key(instance);
         let mut hosts = self.records.live_hosts_of(&key);

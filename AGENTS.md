@@ -305,9 +305,14 @@ terms where they exist, mex's own marked there.
   TXT question (continuous query, interface startup) lists the
   addresses of the instance's host (`App::known_host_addresses`, #558):
   its live SRV's target, else the host whose live A/AAAA hold the
-  source of one of the instance's rows, so the responder needn't repeat
-  them as additional records within a second of its last multicast
-  (§6). Cache maintenance and the manual query list PTRs only. The
+  source of one of the instance's rows: the records every sibling
+  instance's answer on that host carries as additional records. They
+  are unique records (cache-flush bit), which §7.1 "generally" leaves
+  out, and §7.1 doesn't require a responder to drop listed records from
+  its additional records; a responder that honours them (the AV
+  receiver in #558 does) needn't repeat them within a second of its last
+  multicast (§6), one that doesn't costs only bytes. Cache maintenance
+  and the manual query list PTRs only. The
   encoder writes each distinct known answer once per packet; §7.3
   compares only known answers to the question itself, and `OwnSend`
   reports PTR known answers only.
