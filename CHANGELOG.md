@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.2.0](https://github.com/hrzlgnm/mex/compare/v2.1.1...v2.2.0) (2026-12-02)
+
+
+### Features
+
+* add a scheduler overlay and drop the Questions pane's DUE column ([#552](https://github.com/hrzlgnm/mex/issues/552)) ([e9774e3](https://github.com/hrzlgnm/mex/commit/e9774e33d554063d3dba5c87704c436a89e96f0f))
+* never make A/AAAA continuous questions ([#551](https://github.com/hrzlgnm/mex/issues/551)) ([c7cf2be](https://github.com/hrzlgnm/mex/commit/c7cf2be7f67cf1804ea824b58b75bbd5a619ec04))
+
 ## [2.1.1](https://github.com/hrzlgnm/mex/compare/v2.1.0...v2.1.1) (2026-12-01)
 
 
