@@ -101,7 +101,7 @@ fn analyze_questions(rows: Vec<QuestionView<'_>>, events: &[Event]) -> Vec<Anoma
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     analyze_observations(&snap, events, &[], &[])
 }
@@ -447,7 +447,7 @@ fn analyze_answers_own(answers: &[RawRecord], events: &[Event], own: &[OwnSend])
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     analyze_observations(&snap, events, own, &[])
 }
@@ -472,7 +472,7 @@ fn analyze_full(
     answers: &[RawRecord],
     events: &[Event],
     own: &[OwnSend],
-    device_names: HashMap<(std::net::IpAddr, String, u32), DeviceLabel>,
+    device_names: BTreeMap<(std::net::IpAddr, String, u32), DeviceLabel>,
     hosts: &[&str],
 ) -> Vec<Anomaly> {
     let rows: Vec<&RawRecord> = answers.iter().collect();
@@ -503,7 +503,7 @@ fn analyze_full(
 }
 
 /// The repeater device, its host heading the pane (on eth0, like its answers).
-fn repeater_device() -> HashMap<(std::net::IpAddr, String, u32), DeviceLabel> {
+fn repeater_device() -> BTreeMap<(std::net::IpAddr, String, u32), DeviceLabel> {
     [(
         (responder().ip(), "eth0".to_string(), 2),
         DeviceLabel {
@@ -805,14 +805,26 @@ fn two_responders_and_v4_v6_are_judged_separately() {
     let mut events = storm(at, &a, 0, 250, 41);
     events.extend(sends(at, &b, &[0, 150, 300]));
     events.sort_by_key(|ev| ev.received_at);
-    let found = analyze_full(&[cached(&a), cached(&b)], &events, &[], HashMap::new(), &[]);
+    let found = analyze_full(
+        &[cached(&a), cached(&b)],
+        &events,
+        &[],
+        BTreeMap::new(),
+        &[],
+    );
     let storms = storm_findings(&found);
     assert_eq!(storms.len(), 1, "{found:#?}");
     // Both storm: two findings.
     let mut events = storm(at, &a, 0, 250, 41);
     events.extend(storm(at, &b, 0, 250, 41));
     events.sort_by_key(|ev| ev.received_at);
-    let found = analyze_full(&[cached(&a), cached(&b)], &events, &[], HashMap::new(), &[]);
+    let found = analyze_full(
+        &[cached(&a), cached(&b)],
+        &events,
+        &[],
+        BTreeMap::new(),
+        &[],
+    );
     assert_eq!(storm_findings(&found).len(), 2, "{found:#?}");
     // One device's IPv4 and IPv6 traffic are two responders.
     let v6: SocketAddr = "[fe80::1]:5353".parse().unwrap();
@@ -894,7 +906,13 @@ fn trigger_lookup_reads_time_order_not_file_order() {
         ));
     }
     // File order scrambled on purpose: no time sort here.
-    let found = analyze_full(&[cached(&a), cached(&b)], &events, &[], HashMap::new(), &[]);
+    let found = analyze_full(
+        &[cached(&a), cached(&b)],
+        &events,
+        &[],
+        BTreeMap::new(),
+        &[],
+    );
     let storms = storm_findings(&found);
     assert_eq!(storms.len(), 2, "{found:#?}");
     let triggered = storms
@@ -915,6 +933,50 @@ fn trigger_lookup_reads_time_order_not_file_order() {
             .count(),
         1,
         "future-dated queries trigger nothing: {found:#?}"
+    );
+}
+
+#[test]
+fn device_display_prefers_the_alphabetical_exact_match() {
+    // One device identity announced under two names on two links
+    // (BTreeMap order is deterministic): the alphabetically first exact
+    // name wins the display, whichever entry was filed first.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut events = storm(at, &a, 0, 250, 41);
+    for i in 0..41u64 {
+        events.push(query_at(
+            at,
+            5 + i * 250,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ));
+    }
+    let device_names: BTreeMap<_, _> = [
+        (
+            (querier().ip(), "eth0".to_string(), 2),
+            DeviceLabel {
+                id: "q".to_string(),
+                name: "Zebra".to_string(),
+            },
+        ),
+        (
+            (querier().ip(), "wlan0".to_string(), 4),
+            DeviceLabel {
+                id: "q".to_string(),
+                name: "Apple".to_string(),
+            },
+        ),
+    ]
+    .into();
+    let found = analyze_full(&[cached(&a)], &events, &[], device_names, &[]);
+    let storms = storm_findings(&found);
+    assert_eq!(storms.len(), 1, "{found:#?}");
+    assert!(
+        storms[0]
+            .message
+            .contains("Apple (192.168.1.70:5353@eth0) asking Repeater.local. A"),
+        "{}",
+        storms[0].message
     );
 }
 

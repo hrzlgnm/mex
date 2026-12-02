@@ -105,7 +105,7 @@ fn enumeration_subtype_target_flags_new_kind() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     let found = analyze(&snap);
     let item = found
@@ -139,7 +139,7 @@ fn enumeration_subtype_target_flags_new_kind() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     assert!(
         !analyze(&snap)
@@ -168,7 +168,7 @@ fn enumeration_ptr_with_bad_type_flags_row() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     let found = analyze(&snap);
     let item = found
@@ -203,7 +203,7 @@ fn enumeration_ptr_with_good_type_stays_quiet() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     assert!(!analyze(&snap)
         .iter()
@@ -249,7 +249,7 @@ fn enumeration_subtype_validates_raw_octets_not_lossy_display() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
 
     let found = analyze(&snap);
@@ -282,7 +282,7 @@ fn enumeration_ptr_with_valid_subtype_stays_quiet() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     assert!(!analyze(&snap)
         .iter()
@@ -309,7 +309,7 @@ fn enumeration_ptr_with_overlong_subtype_flags_row() {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     assert!(analyze(&snap)
         .iter()
@@ -340,7 +340,7 @@ fn enumeration_findings(target: &str, wire: Option<Option<Vec<Vec<u8>>>>) -> Vec
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     analyze(&snap)
 }

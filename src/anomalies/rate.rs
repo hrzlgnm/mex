@@ -412,7 +412,7 @@ pub(super) struct MulticastIndex<'a> {
     ignored: Vec<(&'a RawRecord, usize)>,
     /// Device names behind sources (address plus ingress interface),
     /// for naming triggers and responders.
-    device_names: &'a HashMap<(IpAddr, String, u32), DeviceLabel>,
+    device_names: &'a BTreeMap<(IpAddr, String, u32), DeviceLabel>,
     /// Each device's display name, by identity: an exact match's name
     /// beats an inferred (`~`) one, so the name doesn't depend on which
     /// address asked last.
@@ -424,7 +424,7 @@ pub(super) struct MulticastIndex<'a> {
 
 /// One display name per device identity: an exact match's name over an
 /// inferred one (`~`-prefixed), then the alphabetically first.
-fn display_names(devices: &HashMap<(IpAddr, String, u32), DeviceLabel>) -> HashMap<&str, &str> {
+fn display_names(devices: &BTreeMap<(IpAddr, String, u32), DeviceLabel>) -> HashMap<&str, &str> {
     let mut out: HashMap<&str, &str> = HashMap::new();
     for d in devices.values() {
         out.entry(d.id.as_str())
@@ -442,7 +442,7 @@ impl<'a> MulticastIndex<'a> {
     pub fn new(
         events: &'a [Event],
         own_sends: &'a [OwnSend],
-        device_names: &'a HashMap<(IpAddr, String, u32), DeviceLabel>,
+        device_names: &'a BTreeMap<(IpAddr, String, u32), DeviceLabel>,
     ) -> Self {
         let mut sends: HashMap<SendKey, Vec<(Instant, usize)>> = HashMap::new();
         // One record per identity, for the known-answer check below.

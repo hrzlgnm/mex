@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::browse::rtype;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -345,7 +345,7 @@ pub struct Snapshot<'a> {
     /// Devices behind responder and querier sources (#246), keyed by
     /// address plus ingress interface: for finding messages only, never
     /// part of a finding's identity.
-    pub device_names: HashMap<(std::net::IpAddr, String, u32), DeviceLabel>,
+    pub device_names: BTreeMap<(std::net::IpAddr, String, u32), DeviceLabel>,
 }
 
 /// The device behind a source address, as finding messages name it.
@@ -425,7 +425,7 @@ fn is_live(rec: &RawRecord, now: Instant) -> bool {
 /// (e.g. `fritz.box` from a mesh: an observation, not a violation).
 fn check_conflicting_answers(
     view: &HostAddressView<'_>,
-    names: &HashMap<(std::net::IpAddr, String, u32), DeviceLabel>,
+    names: &BTreeMap<(std::net::IpAddr, String, u32), DeviceLabel>,
     now: Instant,
     out: &mut Vec<Anomaly>,
 ) {

@@ -90,7 +90,7 @@ fn findings(rows: Vec<QuestionView<'_>>, events: &[Event]) -> Vec<Anomaly> {
         host_rows: Vec::new(),
         claimed_hosts: HashSet::new(),
         host_addresses: Vec::new(),
-        device_names: HashMap::new(),
+        device_names: BTreeMap::new(),
     };
     analyze_observations(&snap, events, &[], &[])
         .into_iter()

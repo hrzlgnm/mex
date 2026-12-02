@@ -124,7 +124,7 @@ fn goodbye_sightings_and_enumeration_rows_are_not_checked() {
             host_rows: Vec::new(),
             claimed_hosts: HashSet::new(),
             host_addresses: Vec::new(),
-            device_names: HashMap::new(),
+            device_names: BTreeMap::new(),
         };
         let mut owners: Vec<String> = analyze(&snap)
             .into_iter()
