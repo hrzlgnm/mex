@@ -35,18 +35,18 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     let usable = app.usable_ifaces();
     // MISSED sized to its header (the clipped "ATTEM" of the first cut
     // is why), IFACES to the longest interface list, capped at a third
-    // of the popup: every interface fits on a wide terminal — the
-    // overlay spells out every one it asks — and the question name
-    // (Min(0) below) shrinks rather than the layout breaking on a narrow
-    // one.
+    // of the popup: the question name (Min(0) below) keeps its room on a
+    // narrow terminal, and a host with more interfaces than the cap
+    // pans what the cap clips (below).
     let attempt_w = "MISSED".chars().count() as u16;
     let inner = area.width.saturating_sub(2);
-    let ifaces_w = (rows
+    let ifaces_texts: Vec<String> = rows.iter().map(|r| ifaces_text(r, &usable)).collect();
+    let ifaces_w = (ifaces_texts
         .iter()
-        .map(|r| ifaces_text(r, &usable).chars().count())
+        .map(|t| name_width(t))
         .max()
         .unwrap_or(1)
-        .max(6)
+        .max("IFACES".chars().count())
         .min((inner as usize / 3).max(6))) as u16;
     // DUE sized to the longest deadline it prints, so no age clips its
     // unit (`10080m00s` is a week), and never below its own header.
@@ -63,26 +63,31 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     // fixed columns and the border outside the popup.
     // The four gaps sit between the five columns.
     let name_w = inner.saturating_sub(8 + due_w + attempt_w + ifaces_w + 4);
-    // Horizontal pan: every column but the name stays frozen while long
-    // names shift left, as diagnostics values do. The primary limit
-    // counts display cells, not characters (a wide UTF-8 name must stay
-    // pannable to its end), but the shift itself skips characters, so a
-    // characters bound keeps at least the last character in view when a
-    // narrow column would otherwise skip a wide name whole.
-    let longest_cells = rows.iter().map(|r| name_width(&r.name)).max().unwrap_or(0);
-    let longest_chars = rows
+    // Horizontal pan: the fixed columns stay put while the row's clipped
+    // text shifts left, as diagnostics values do. Question names pan
+    // first; once they reach their end, the IFACES list pans too, so the
+    // third-width cap hides nothing for good (a docker host's many
+    // bridges are otherwise unreachable, and `h/l` looked broken). Each
+    // cell stops at its own last character instead of blanking beside a
+    // longer sibling.
+    let name_pan = rows
         .iter()
-        .map(|r| r.name.chars().count())
+        .map(|r| pan_of(&r.name, name_w))
         .max()
         .unwrap_or(0);
+    let ifaces_pan = ifaces_texts
+        .iter()
+        .map(|t| pan_of(t, ifaces_w))
+        .max()
+        .unwrap_or(0);
+    let max_pan = name_pan.saturating_add(ifaces_pan);
     let hscroll = app
         .layout()
         .scheduler_hscroll
         .get()
         // No margin: at the limit the visible tail is exactly the
-        // column wide, so the name's last character stays in view.
-        .min(longest_cells.saturating_sub(name_w as usize))
-        .min(longest_chars.saturating_sub(1));
+        // column wide, so the last character stays in view.
+        .min(max_pan);
     app.layout().scheduler_hscroll.set(hscroll);
 
     let section_style = Style::default()
@@ -108,7 +113,7 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
     }
     let mut body: Vec<Row> = Vec::with_capacity(total);
     let mut run = 0usize;
-    for (i, r) in rows.iter().enumerate() {
+    for (i, (r, ifaces_text)) in rows.iter().zip(&ifaces_texts).enumerate() {
         if i == 0 || rows[i - 1].timer != r.timer {
             let (word, count) = runs[run];
             run += 1;
@@ -117,7 +122,13 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
                     .style(section_style),
             );
         }
-        let ifaces = Cell::from(ifaces_text(r, &usable)).style(Style::default().fg(Color::Gray));
+        let ifaces = Cell::from(shift_str(
+            ifaces_text,
+            hscroll
+                .saturating_sub(name_pan)
+                .min(pan_of(ifaces_text, ifaces_w)),
+        ))
+        .style(Style::default().fg(Color::Gray));
         // Green marks a deadline. A row without one (paused, lapsed, or
         // nothing scheduled) keeps the row's own dim styling and an
         // uncoloured dash, so the colour never promises a send.
@@ -128,8 +139,9 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         body.push(
             Row::new(vec![
                 Cell::from(r.rtype_str.clone()),
-                // The one column that pans.
-                Cell::from(shift_str(&r.name, hscroll)),
+                // The first column to pan; the IFACES list follows once
+                // the names reach their end.
+                Cell::from(shift_str(&r.name, hscroll.min(pan_of(&r.name, name_w)))),
                 due,
                 Cell::from(r.attempt.clone()),
                 ifaces,
@@ -171,7 +183,18 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
         let last = (offset + viewport).min(total);
         title.push_str(&format!(" · {}-{} of {}", offset + 1, last, total));
     }
-    title.push_str(" (s/Esc close · j/k ↕ · h/l ↔) ");
+    // Hints only for what the layout can actually do: a plan that fits
+    // neither scrolls nor pans, and a hint that promises a move nothing
+    // makes reads as a broken key (a docker host's clipped IFACES list
+    // did exactly that).
+    let mut hints = vec!["s/Esc close"];
+    if viewport > 0 && total > viewport {
+        hints.push("j/k ↕");
+    }
+    if viewport > 0 && max_pan > 0 {
+        hints.push("h/l ↔");
+    }
+    title.push_str(&format!(" ({}) ", hints.join(" · ")));
 
     let widths = [
         Constraint::Length(8),
@@ -216,6 +239,15 @@ fn section_label(timer: &str, count: usize) -> String {
 fn name_width(name: &str) -> usize {
     use unicode_width::UnicodeWidthStr;
     name.width()
+}
+
+/// How far a cell can pan: its overflow in display cells, bounded by the
+/// characters it can skip while keeping its last one in view (the shift
+/// skips characters, the width counts cells).
+fn pan_of(text: &str, width: u16) -> usize {
+    name_width(text)
+        .saturating_sub(width as usize)
+        .min(text.chars().count().saturating_sub(1))
 }
 
 /// The DUE cell: compact age of the next send, blank when no schedule

@@ -713,6 +713,74 @@ fn a_wide_name_never_pans_to_blank() {
 }
 
 #[test]
+fn panning_reaches_a_clipped_interface_list() {
+    // A docker host has more bridges than the third-width cap shows, while
+    // its question names all fit. The pan falls through to the IFACES list
+    // once the names are at their end, so `h/l` is never a dead key.
+    let bridges = [
+        "br-0123456789ab",
+        "br-abcdefabcdef",
+        "br-111111111111",
+        "br-222222222222",
+        "br-333333333333",
+    ];
+    let mut app = scheduler_app(&bridges, 4500);
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 100, 40).join("\n");
+    let title = text
+        .lines()
+        .find(|l| l.contains(" Scheduler"))
+        .unwrap_or_else(|| panic!("no title:\n{text}"));
+    assert!(
+        title.contains("h/l ↔"),
+        "the clipped list can pan:\n{title}"
+    );
+    let row = text
+        .lines()
+        .find(|l| l.contains("PTR") && l.contains("_http._tcp.local"))
+        .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
+    assert!(
+        row.contains("br-0123456789ab"),
+        "the first interface shows:\n{row}"
+    );
+    assert!(
+        !row.contains("br-abcdefabcdef"),
+        "the cap clips the tail:\n{row}"
+    );
+    for _ in 0..200 {
+        press(&mut app, KeyCode::Char('l'));
+    }
+    let text = screen(&app, 100, 40).join("\n");
+    let row = text
+        .lines()
+        .find(|l| l.contains("PTR") && l.contains("_http._tcp.local"))
+        .unwrap_or_else(|| panic!("no PTR row:\n{text}"));
+    assert!(
+        row.contains("br-abcdefabcdef"),
+        "the tail pans into view:\n{row}"
+    );
+    assert!(
+        !row.contains("br-0123456789ab"),
+        "the head panned away:\n{row}"
+    );
+}
+
+#[test]
+fn a_plan_that_fits_advertises_no_pan() {
+    // Nothing clips: the title must not promise a pan that cannot move
+    // (#552 review).
+    let mut app = scheduler_app(&["eth0"], 120);
+    press(&mut app, KeyCode::Char('s'));
+    let text = screen(&app, 160, 40).join("\n");
+    let title = text
+        .lines()
+        .find(|l| l.contains(" Scheduler"))
+        .unwrap_or_else(|| panic!("no title:\n{text}"));
+    assert!(title.contains("(s/Esc close"), "{title}");
+    assert!(!title.contains("h/l"), "no pan to promise:\n{title}");
+}
+
+#[test]
 fn a_many_interface_host_abbreviates_the_stage() {
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["a0", "b1", "c2", "d3", "e4"]);

@@ -255,7 +255,10 @@ sighting no longer creates it.
   group-header notation (`continuous (4)`), the title never the
   internal maps' sizes — the home of
   what the Questions pane's
-  DUE column used to show); `ui.rs` keeps terminal
+  DUE column used to show; the title offers `j/k ↕` and `h/l ↔` only
+  when the list scrolls or a cell clips, and the pan walks the question
+  names first, then the third-width-capped IFACES list); `ui.rs` keeps
+  terminal
   init/restore/suspend, the frame layout and shared cell/finding
   helpers.
 
