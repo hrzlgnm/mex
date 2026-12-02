@@ -377,7 +377,10 @@ once for all services on that host, or `enumeration` for the Service
 Type Enumeration name (`_services._dns-sd._udp.local.`), or
 `unattributed` when nothing
 matches (e.g. a router's `fritz.box.` SOA before any service points at
-it). Ownership is resolved live, so a service that appears later claims
+it). The one exception: a record that repeats only because its responder
+sends each answer several times per query joins that responder's single
+`multicast-rate-limit` finding on its host header (or `unattributed`),
+as in-scope records do. Ownership is resolved live, so a service that appears later claims
 its host's earlier sightings for that host. Out-of-scope types are named only by number
 (`TYPE6` for SOA, `TYPE15` for MX), and their rdata is never decoded,
 so a malformed one cannot drop the rest of its packet: mex keeps only
