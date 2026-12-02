@@ -981,6 +981,37 @@ fn device_display_prefers_the_alphabetical_exact_match() {
 }
 
 #[test]
+fn a_tied_display_vote_resolves_deterministically() {
+    // The same question asked in alternating case: one normalized group
+    // holds every vote, and the tied displays resolve alphabetically,
+    // so identical captures always render the same message.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut events = Vec::new();
+    for i in 0..42u64 {
+        let ms = i * 250;
+        let name = if i % 2 == 0 { HOST } else { "repeater.local." };
+        events.push(query_at(
+            at,
+            ms,
+            vec![question(name, rtype::A, "A", querier(), "eth0")],
+        ));
+        events.push(response_at(at, ms + 5, vec![a.clone()]));
+    }
+    events.sort_by_key(|ev| ev.received_at);
+    let found = analyze_answers(&[cached(&a)], &events);
+    let storms = storm_findings(&found);
+    assert_eq!(storms.len(), 1, "{found:#?}");
+    assert!(
+        storms[0]
+            .message
+            .ends_with("answering 192.168.1.70:5353@eth0 asking repeater.local. A"),
+        "{}",
+        storms[0].message
+    );
+}
+
+#[test]
 fn a_storm_without_a_majority_trigger_names_no_question() {
     // Two questions alternate as the trigger: neither triggered most of
     // the run, so the message names no question.

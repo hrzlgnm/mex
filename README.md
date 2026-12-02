@@ -371,13 +371,16 @@ section and stays info) never becomes an Answers or Questions row; it
 is kept only as evidence for a `unicast-style-response`,
 `unsupported-type`, `unsupported-question` or `multicast-storm`
 finding, owned by the name
-it was seen for: a service instance, or a hostname (any live SRV target)
+it was seen for (except `multicast-storm`, below): a service instance, or a hostname (any live SRV target)
 once for all services on that host, or `enumeration` for the Service
 Type Enumeration name (`_services._dns-sd._udp.local.`), or
 `unattributed` when nothing
 matches (e.g. a router's `fritz.box.` SOA before any service points at
 it). Ownership is resolved live, so a service that appears later claims
-its host's earlier sightings for that host. Out-of-scope types are named only by number
+its host's earlier sightings for that host. A `multicast-storm` finding
+is never owned by a record's name: every response packet counts toward
+its responder's run, whatever section or type it carries, and the
+finding files on the responder's host header (or `(unattributed)`). Out-of-scope types are named only by number
 (`TYPE6` for SOA, `TYPE15` for MX), and their rdata is never decoded,
 so a malformed one cannot drop the rest of its packet: mex keeps only
 its length (`rdlength=<n>`). A record finding lives for its TTL and is

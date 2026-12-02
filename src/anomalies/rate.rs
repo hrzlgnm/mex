@@ -705,11 +705,12 @@ impl<'a> MulticastIndex<'a> {
             // the packet's own record for exact name/type matching, and
             // votes are tallied by normalized question identity (case-folded
             // display) so the same question asked in different case still
-            // counts together; the message names the most common display.
-            let mut votes: std::collections::HashMap<
+            // counts together; the message names the most common display,
+            // ties broken alphabetically for determinism.
+            let mut votes: std::collections::BTreeMap<
                 String,
-                (usize, std::collections::HashMap<String, usize>),
-            > = std::collections::HashMap::new();
+                (usize, std::collections::BTreeMap<String, usize>),
+            > = std::collections::BTreeMap::new();
             for (at, packet) in &packets[start..end] {
                 let vote_rec = self.events[*packet]
                     .answers
