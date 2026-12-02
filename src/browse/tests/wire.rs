@@ -109,6 +109,48 @@ fn rtype_constants_carry_their_iana_codes_and_mnemonics() {
 }
 
 #[test]
+fn the_tc_bit_marks_a_query_not_a_response() {
+    // A question-less Known-Answer packet continuing a truncated query
+    // (RFC 6762 §7.2): TC set, no question, the extra answers.
+    let mut q = Packet::new_query(0);
+    q.set_flags(PacketFlag::TRUNCATION);
+    q.answers.push(known_answer(
+        "svc._http._tcp.local.",
+        "Inst.svc._http._tcp.local.",
+        120,
+    ));
+    let ev = parse_packet(
+        &q.build_bytes_vec().unwrap(),
+        test_source(),
+        std::net::IpAddr::V4(MDNS_V4),
+        "enx",
+        2,
+    )
+    .unwrap();
+    assert!(ev.questions.is_empty());
+    assert_eq!(ev.query_kas.len(), 1, "known answers are still kept");
+    assert!(ev.is_truncated_query());
+
+    // TC means nothing on a response.
+    let mut r = Packet::new_reply(0);
+    r.set_flags(PacketFlag::TRUNCATION);
+    r.answers.push(known_answer(
+        "svc._http._tcp.local.",
+        "Inst.svc._http._tcp.local.",
+        120,
+    ));
+    let ev = parse_packet(
+        &r.build_bytes_vec().unwrap(),
+        test_source(),
+        std::net::IpAddr::V4(MDNS_V4),
+        "enx",
+        2,
+    )
+    .unwrap();
+    assert!(!ev.is_truncated_query());
+}
+
+#[test]
 fn query_known_answers_are_not_filed_as_records() {
     let mut q = Packet::new_query(0);
     q.questions.push(simple_dns::Question::new(

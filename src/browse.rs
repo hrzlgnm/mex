@@ -327,6 +327,16 @@ impl Event {
             .is_some_and(|flags| flags & 0x80 == 0 && flags & 0x04 != 0)
     }
 
+    /// Whether this is a query with the TC (Truncated) bit set: its
+    /// Known-Answer list did not fit one packet, and question-less
+    /// continuation packets follow it (RFC 6762 §7.2). Read from the
+    /// header's flags byte: QR clear, TC set.
+    pub fn is_truncated_query(&self) -> bool {
+        self.raw_bytes
+            .get(2)
+            .is_some_and(|flags| flags & 0x80 == 0 && flags & 0x02 != 0)
+    }
+
     /// The header's OPCODE (bits 3–6 of the flags byte); 0 is a standard
     /// query or response.
     pub fn opcode(&self) -> u8 {

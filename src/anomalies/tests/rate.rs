@@ -1315,6 +1315,175 @@ fn our_own_known_answers_count() {
     assert!(known_answer_findings(&found).is_empty(), "{found:#?}");
 }
 
+/// Mark `ev` as a TC query: QR clear, TC set in the header flags byte.
+fn truncated(mut ev: Event) -> Event {
+    ev.raw_bytes = vec![0, 0, 0x02, 0, 0, 0, 0, 0];
+    ev
+}
+
+/// A question-less Known-Answer packet continuing a truncated query,
+/// received `ms` after `at`, from `from` on eth0, carrying `kas`. `tc`
+/// sets the TC bit for a chain that continues further.
+fn continuation_at(at: Instant, ms: u64, from: SocketAddr, tc: bool, kas: Vec<RawRecord>) -> Event {
+    let received_at = at + Duration::from_millis(ms);
+    Event {
+        answers: Vec::new(),
+        questions: Vec::new(),
+        query_kas: kas
+            .into_iter()
+            .map(|mut ka| {
+                ka.received_at = received_at;
+                ka.source = from;
+                ka
+            })
+            .collect(),
+        query_authority: Vec::new(),
+        query_additional: Vec::new(),
+        rcode: None,
+        received_at,
+        raw_bytes: if tc {
+            vec![0, 0, 0x02, 0, 0, 0, 0, 0]
+        } else {
+            vec![0, 0, 0x00, 0, 0, 0, 0, 0]
+        },
+        source: from,
+    }
+}
+
+#[test]
+fn a_known_answer_only_in_a_continuation_packet_counts() {
+    // RFC 6762 §7.2: the chain, not just its first packet, is the query.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 10, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn a_chain_accumulates_known_answers_across_continuations() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut other = a.clone();
+    other.rdata = "192.168.1.99".to_string();
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 5, querier(), true, vec![known(&other, 120)]),
+        continuation_at(at, 10, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn an_answer_no_chain_packet_listed_is_fine() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut other = a.clone();
+    other.rdata = "192.168.1.99".to_string();
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 10, querier(), false, vec![known(&other, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
+}
+
+#[test]
+fn a_later_continuation_does_not_blame_an_earlier_answer() {
+    // A responder cannot ignore a known answer it has not seen yet: only
+    // continuation packets up to the answer count.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut other = a.clone();
+    other.rdata = "192.168.1.99".to_string();
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 600, querier(), true, vec![known(&other, 120)]),
+        response_at(at, 700, vec![a.clone()]),
+        continuation_at(at, 800, querier(), false, vec![known(&a, 120)]),
+    ];
+    assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
+}
+
+#[test]
+fn a_response_after_the_last_continuation_is_judged_against_the_chain() {
+    // RFC 6762 §7.2 lets a responder defer its answer by 400–500 ms
+    // after the last Known-Answer packet. The chain's last packet is the
+    // trigger, even when the first packet is already more than a second
+    // old.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut other = a.clone();
+    other.rdata = "192.168.1.99".to_string();
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 600, querier(), true, vec![known(&other, 120)]),
+        continuation_at(at, 800, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 1250, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn a_response_from_the_querier_ends_its_chain() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        response_at(at, 5, vec![host_a(querier(), "eth0")]),
+        continuation_at(at, 10, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
+}
+
+#[test]
+fn a_questionless_packet_without_known_answers_ends_the_chain() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 5, querier(), true, Vec::new()),
+        continuation_at(at, 10, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
+}
+
+#[test]
+fn a_continuation_without_a_truncated_query_asks_nothing() {
+    // A stray question-less known-answer packet is no chain tail: it
+    // raises no question, so it cannot excuse or blame a response.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        continuation_at(at, 0, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
+}
+
+#[test]
+fn a_truncated_query_without_a_continuation_keeps_its_own_known_answers() {
+    // A chain whose continuation never arrives raises no finding of its
+    // own; the query is judged by the known answers it carried.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, vec![known(&a, 120)])),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
 #[test]
 fn a_query_on_another_iface_does_not_count() {
     let at = base();

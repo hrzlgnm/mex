@@ -5,6 +5,62 @@ use super::cache::{is_instance_owner, same_observation};
 use super::*;
 use crate::browse::rtype;
 
+/// The open Multipacket Known-Answer chain (RFC 6762 §7.2) per querier
+/// and ingress interface, as packets are ingested. A TC query opens one;
+/// each question-less Known-Answer packet continues it while the packets
+/// stay within [`anomalies::MIN_GAP`]; a question, a response from that
+/// querier or a gap ends it. Only the continuation decision is kept: the
+/// analyzer groups the retained events again for `known-answer-ignored`.
+#[derive(Default)]
+pub(super) struct KnownAnswerChains {
+    /// Arrival time of each open chain's latest packet.
+    open: HashMap<(std::net::SocketAddr, String, u32), Instant>,
+}
+
+impl KnownAnswerChains {
+    /// Whether `ev` is a question-less Known-Answer packet continuing the
+    /// chain of a TC query, updating the open chains. A response never
+    /// continues a chain, a question starts a new one, and a gap ends it,
+    /// so a stray question-less packet is not mistaken for a continuation.
+    pub(super) fn observe(&mut self, ev: &browse::Event) -> bool {
+        if ev.rcode.is_some() {
+            // A response from the querier ends its chains: the RFC sends
+            // a chain's packets back to back, so anything else from it
+            // means the rest would not belong to the same query.
+            self.open.retain(|key, _| key.0 != ev.source);
+            return false;
+        }
+        if let Some(q) = ev.questions.first() {
+            let key = (ev.source, q.iface.clone(), q.ifindex);
+            self.open.remove(&key);
+            if ev.is_truncated_query() {
+                self.open.insert(key, ev.received_at);
+            }
+            return false;
+        }
+        let Some(first) = ev.query_kas.first() else {
+            // A question-less packet without known answers is no
+            // continuation; it breaks the chain.
+            self.open.retain(|key, _| key.0 != ev.source);
+            return false;
+        };
+        let key = (ev.source, first.iface.clone(), first.ifindex);
+        let Some(&last_at) = self.open.get(&key) else {
+            return false;
+        };
+        if ev.received_at.saturating_duration_since(last_at) > anomalies::MIN_GAP {
+            self.open.remove(&key);
+            return false;
+        }
+        if ev.is_truncated_query() {
+            self.open.insert(key, ev.received_at);
+        } else {
+            self.open.remove(&key);
+        }
+        true
+    }
+}
+
 /// Whether `rec` is held once per host in the cache (#460): an address,
 /// or a host-owned record (HINFO, host NSEC, NS, CNAME) whose owner is
 /// not a service instance. Everything else is a PTR row on its service
@@ -53,6 +109,12 @@ impl App {
             ev.answers.len(),
             ev.questions.len()
         );
+        // Whether this is a Known-Answer packet continuing a truncated
+        // query: its answers belong to that query's chain, not to a
+        // statement of its own, so they are never sighted on their own
+        // (RFC 6762 §7.2). Tracked before the records are filed, since it
+        // only concerns the packet's known answers.
+        let continuation = self.known_answer_chains.observe(ev);
         // Denials first: the filing gate then keeps this packet's own
         // address additionals off a denying service, with no side effects
         // (e.g. cache-flush damping) for rows it never keeps.
@@ -99,10 +161,14 @@ impl App {
             self.route_question(q, ev);
         }
         // Out-of-scope known answers are beliefs, not facts, but still
-        // out-of-scope data on the wire: sighted, never filed as rows.
-        for ka in &ev.query_kas {
-            if !anomalies::is_mdns_answer_type(ka.rtype) {
-                self.ingest_sighting(SightingKind::KnownAnswer, ka.clone());
+        // out-of-scope data on the wire: sighted, never filed as rows. A
+        // continuation packet's answers belong to its chain's query, which
+        // carried the statement, so they are not sighted on their own.
+        if !continuation {
+            for ka in &ev.query_kas {
+                if !anomalies::is_mdns_answer_type(ka.rtype) {
+                    self.ingest_sighting(SightingKind::KnownAnswer, ka.clone());
+                }
             }
         }
     }

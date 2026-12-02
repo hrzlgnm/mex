@@ -116,7 +116,10 @@ sighting no longer creates it.
   unowned in-scope question lives as long as a Questions row), with
   owners resolved at analysis time: instance names to their service,
   hostnames once to the host (`anomalies::host_id`), shown in every
-  sibling service's pane. Questions for an unresolved instance park on it,
+  sibling service's pane. A Known-Answer packet continuing a truncated
+  query (RFC 6762 §7.2) is not sighted: its answers belong to the
+  chain's query, not to a statement of their own.
+  Questions for an unresolved instance park on it,
   ours and other queriers' alike, and move to the service on promotion.
   A service lives on a host only while a live SRV of its names it
   (the live-SRV rule, #453, answered by the cache:
@@ -209,7 +212,11 @@ sighting no longer creates it.
   listed them, `known-answer-ignored`, over the retained packets, and
   `QuestionTally`, the per-question, per-interface query count `header` and
   `placement` share; a probe exempts a copy only when it conflicts with
-  the responder's own data, RFC 6762 §6/§8.2/§9), `header`
+  the responder's own data, RFC 6762 §6/§8.2/§9; an incoming truncated
+  query's chain, the TC query and its question-less Known-Answer
+  continuations, counts as one query for `known-answer-ignored` and as
+  the trigger, so a 400–500 ms deferred answer still belongs to it,
+  #544), `header`
   (query header bits, over the retained packets), `placement` (records in
   query sections responders ignore), `scope`
   (finding display scopes). Tests live in `src/anomalies/tests/`, one file
