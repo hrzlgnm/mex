@@ -234,7 +234,7 @@ fn enum_query_kas_never_become_answers() {
     assert!(app
         .known_enum_answers()
         .iter()
-        .any(|k| k.target == "_dacp._tcp.local"));
+        .any(|k| k.ptr_target() == Some("_dacp._tcp.local")));
     assert!(app.scheduler.known_types().contains("_dacp._tcp.local"));
 }
 

@@ -354,13 +354,44 @@ impl Event {
     }
 }
 
+/// One record a query lists as a known answer (RFC 6762 §7.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KnownRecord {
+    /// A PTR answering the question: its owner is the question name.
+    Ptr { target: String },
+    /// An address of the host the question's answer names (#558): listed
+    /// so a responder can leave it out of its additional records.
+    Address { owner: String, addr: IpAddr },
+}
+
 #[derive(Debug, Clone)]
 pub struct KnownAnswer {
-    pub target: String,
+    pub record: KnownRecord,
     pub ttl: u32,
     /// Interface the answer was observed on; empty when unknown, in which
     /// case it is sent everywhere.
     pub iface: String,
+}
+
+impl KnownAnswer {
+    /// A PTR known answer for the question it is listed with.
+    pub fn ptr(target: impl Into<String>, ttl: u32, iface: impl Into<String>) -> Self {
+        Self {
+            record: KnownRecord::Ptr {
+                target: target.into(),
+            },
+            ttl,
+            iface: iface.into(),
+        }
+    }
+
+    /// The PTR target, for a known answer that answers the question.
+    pub fn ptr_target(&self) -> Option<&str> {
+        match &self.record {
+            KnownRecord::Ptr { target } => Some(target),
+            KnownRecord::Address { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

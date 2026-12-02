@@ -71,11 +71,11 @@ fn duplicate_question_suppresses_our_send_once() {
     );
     let mut s = Scheduler::default();
     s.note_duplicate(&q, std::slice::from_ref(&ka));
-    let local = [browse::KnownAnswer {
-        target: "Printer._ipp._tcp.local".to_string(),
-        ttl: 4500,
-        iface: String::new(),
-    }];
+    let local = [browse::KnownAnswer::ptr(
+        "Printer._ipp._tcp.local".to_string(),
+        4500,
+        String::new(),
+    )];
     let k = key("_ipp._tcp.local", rtype::PTR);
     assert!(s.suppressed_by_duplicate(&k, &local), "remote KAs ⊆ ours");
     assert!(
@@ -105,11 +105,11 @@ fn duplicate_question_with_extra_known_answers_does_not_suppress() {
     ];
     let mut s = Scheduler::default();
     s.note_duplicate(&q, &kas);
-    let local = [browse::KnownAnswer {
-        target: "a._ipp._tcp.local".to_string(),
-        ttl: 4500,
-        iface: String::new(),
-    }];
+    let local = [browse::KnownAnswer::ptr(
+        "a._ipp._tcp.local".to_string(),
+        4500,
+        String::new(),
+    )];
     assert!(!s.suppressed_by_duplicate(&key("_ipp._tcp.local", rtype::PTR), &local));
 }
 
@@ -268,11 +268,11 @@ fn duplicate_question_known_answers_only_count_on_their_own_iface() {
         4500,
     );
     let local = |iface: &str| {
-        vec![browse::KnownAnswer {
-            target: "P._ipp._tcp.local".to_string(),
-            ttl: 4500,
-            iface: iface.to_string(),
-        }]
+        vec![browse::KnownAnswer::ptr(
+            "P._ipp._tcp.local".to_string(),
+            4500,
+            iface.to_string(),
+        )]
     };
     let k = key("_ipp._tcp.local", rtype::PTR);
     let mut s = Scheduler::default();

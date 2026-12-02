@@ -590,7 +590,7 @@ fn enum_kas(app: &App) -> Vec<(String, String)> {
     let mut kas: Vec<(String, String)> = app
         .known_enum_answers()
         .into_iter()
-        .map(|k| (k.target.to_ascii_lowercase(), k.iface))
+        .map(|k| (k.ptr_target().unwrap().to_ascii_lowercase(), k.iface))
         .collect();
     kas.sort();
     kas

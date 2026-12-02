@@ -56,7 +56,8 @@ probing.
 **Known answer**:
 A record mex already holds, listed in its query so responders don't
 repeat it (RFC 6762 §7.1 "Known-Answer Suppression"). mex lists shared
-PTRs only.
+PTRs for PTR questions, and the host's addresses for an instance's SRV
+and TXT questions, so they aren't repeated as additional records (#558).
 _Avoid_: cached answer (in a query)
 
 **Truncated Known-Answer list** (_mex_):

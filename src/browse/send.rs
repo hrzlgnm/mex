@@ -290,10 +290,9 @@ pub(super) fn send_on_all_interfaces(
 pub(super) fn known_answers_for_iface<'a>(
     kas: &'a [KnownAnswer],
     iface: &str,
-) -> Vec<(&'a str, u32)> {
+) -> Vec<&'a KnownAnswer> {
     kas.iter()
         .filter(|ka| ka.iface.is_empty() || iface.is_empty() || ka.iface == iface)
-        .map(|ka| (ka.target.as_str(), ka.ttl))
         .collect()
 }
 
@@ -354,13 +353,23 @@ pub(super) struct WireQuestion {
     kas: Vec<WireKnownAnswer>,
 }
 
-/// One known answer ready for the wire: its PTR target encoded, the
-/// target as the scheduler listed it (reported in `OwnSend`), and its TTL.
+/// One known answer ready for the wire: its record encoded, the PTR
+/// target as the scheduler listed it (reported in `OwnSend`; none for a
+/// host address, #558), and its TTL.
 #[derive(Clone)]
 struct WireKnownAnswer {
-    rdata: simple_dns::Name<'static>,
-    target: String,
+    record: WireKnownRecord,
+    target: Option<String>,
     ttl: u32,
+}
+
+/// A known answer's record as it goes on the wire.
+#[derive(Clone)]
+enum WireKnownRecord {
+    /// A PTR target; the owner is the question name.
+    Ptr(simple_dns::Name<'static>),
+    /// A host address and its owner name, written as A or AAAA.
+    Address(simple_dns::Name<'static>, std::net::IpAddr),
 }
 
 impl WireQuestion {
@@ -378,18 +387,33 @@ impl WireQuestion {
             return None;
         };
         let mut kas = Vec::with_capacity(req.known_answers.len());
-        for (ka_target, ka_ttl) in known_answers_for_iface(&req.known_answers, egress_iface) {
-            let Some(rdata) = wire_name(ka_target) else {
-                log::warn!(
-                    "mex: cannot encode known answer {ka_target:?} for {}",
-                    req.name
-                );
-                continue;
+        for ka in known_answers_for_iface(&req.known_answers, egress_iface) {
+            let (record, target) = match &ka.record {
+                KnownRecord::Ptr { target } => {
+                    let Some(rdata) = wire_name(target) else {
+                        log::warn!(
+                            "mex: cannot encode known answer {target:?} for {}",
+                            req.name
+                        );
+                        continue;
+                    };
+                    (WireKnownRecord::Ptr(rdata), Some(target.clone()))
+                }
+                KnownRecord::Address { owner, addr } => {
+                    let Some(owner) = wire_name(owner) else {
+                        log::warn!(
+                            "mex: cannot encode known answer owner {owner:?} for {}",
+                            req.name
+                        );
+                        continue;
+                    };
+                    (WireKnownRecord::Address(owner, *addr), None)
+                }
             };
             kas.push(WireKnownAnswer {
-                rdata,
-                target: ka_target.to_string(),
-                ttl: ka_ttl,
+                record,
+                target,
+                ttl: ka.ttl,
             });
         }
         Some(Self {
@@ -496,7 +520,7 @@ impl BatchPacket {
             .flat_map(|q| {
                 q.kas
                     .iter()
-                    .map(|ka| (q.name.clone(), ka.target.clone(), ka.ttl))
+                    .filter_map(|ka| Some((q.name.clone(), ka.target.clone()?, ka.ttl)))
             })
             .collect();
         Self {
@@ -610,8 +634,8 @@ pub(super) fn build_query_into(
         kas: kas
             .iter()
             .map(|(rdata, ttl)| WireKnownAnswer {
-                rdata: rdata.clone().into_owned(),
-                target: rdata.to_string(),
+                record: WireKnownRecord::Ptr(rdata.clone().into_owned()),
+                target: Some(rdata.to_string()),
                 ttl: *ttl,
             })
             .collect(),
@@ -632,14 +656,38 @@ fn build_packet_into(mut sink: &mut dyn WireSink, questions: &[&WireQuestion]) -
             q.qu,
         ));
     }
+    // A known answer counts for every question of the packet (RFC 6762
+    // §7.1), so one that several questions list goes in once (#558): one
+    // host's addresses listed by its instances' SRV and TXT questions.
+    let mut listed: HashSet<(String, String)> = HashSet::new();
     for q in questions {
         for ka in &q.kas {
-            pkt.answers.push(ResourceRecord::new(
-                q.qname.clone(),
-                CLASS::IN,
-                ka.ttl,
-                RData::PTR(ka.rdata.clone().into()),
-            ));
+            let (owner, rdata, key) = match &ka.record {
+                WireKnownRecord::Ptr(target) => (
+                    q.qname.clone(),
+                    RData::PTR(target.clone().into()),
+                    (
+                        q.qname.to_string().to_ascii_lowercase(),
+                        target.to_string().to_ascii_lowercase(),
+                    ),
+                ),
+                WireKnownRecord::Address(owner, addr) => (
+                    owner.clone(),
+                    match addr {
+                        std::net::IpAddr::V4(a) => RData::A((*a).into()),
+                        std::net::IpAddr::V6(a) => RData::AAAA((*a).into()),
+                    },
+                    (owner.to_string().to_ascii_lowercase(), addr.to_string()),
+                ),
+            };
+            if !listed.insert(key) {
+                continue;
+            }
+            let mut rr = ResourceRecord::new(owner, CLASS::IN, ka.ttl, rdata);
+            // An address is a unique record: listed with the cache-flush
+            // bit, as its owner sent it.
+            rr.cache_flush = matches!(ka.record, WireKnownRecord::Address(..));
+            pkt.answers.push(rr);
         }
     }
     match pkt.write_compressed_to(&mut sink) {

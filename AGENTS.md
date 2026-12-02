@@ -296,13 +296,21 @@ terms where they exist, mex's own marked there.
   steady state. Each address is asked once however many services live
   on its host: the scan walks the cache's host rows directly (#460), and
   each instance's SRV/TXT rows once (#461).
-* Known-Answer Suppression is PTR-only (shared records, §7.1): only
-  answers with ≥half the original TTL remaining, sent with remaining
-  TTL, scoped to the egress interface. They come from the cache's live
-  PTR records, one per target and interface, for a type browse
-  (`App::known_ptrs`) and for Service Type Enumeration alike
-  (`App::known_enum_answers`, the records filed under the enumeration
-  name, #535).
+* Known-Answer Suppression (§7.1): only answers with ≥half the
+  original TTL remaining, sent with remaining TTL, scoped to the egress
+  interface. A PTR question lists the cache's live PTR records, one per
+  target and interface, for a type browse (`App::known_ptrs`) and for
+  Service Type Enumeration alike (`App::known_enum_answers`, the
+  records filed under the enumeration name, #535). A scheduled SRV or
+  TXT question (continuous query, interface startup) lists the
+  addresses of the instance's host (`App::known_host_addresses`, #558):
+  its live SRV's target, else the host whose live A/AAAA hold the
+  source of one of the instance's rows, so the responder needn't repeat
+  them as additional records within a second of its last multicast
+  (§6). Cache maintenance and the manual query list PTRs only. The
+  encoder writes each distinct known answer once per packet; §7.3
+  compares only known answers to the question itself, and `OwnSend`
+  reports PTR known answers only.
 * QU bit only on the startup enumeration batch, and on the first
   enumeration and browse send of an interface startup begun because the
   interface became usable (RFC 6762 §5.4, #533); everything else is QM.

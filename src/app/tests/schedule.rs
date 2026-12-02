@@ -44,7 +44,7 @@ fn huge_ttl_enumeration_answer_is_a_known_answer_without_overflow() {
     ingest(&mut app, &rec);
     let kas = app.known_enum_answers();
     assert_eq!(kas.len(), 1);
-    assert_eq!(kas[0].target, "_http._tcp.local");
+    assert_eq!(kas[0].ptr_target().unwrap(), "_http._tcp.local");
 }
 
 #[test]
@@ -1111,7 +1111,7 @@ fn known_ptrs_cover_the_type_once_per_iface_and_its_unresolved_instances() {
     let mut targets: Vec<String> = app
         .known_ptrs("_http._tcp.local")
         .into_iter()
-        .map(|ka| ka.target)
+        .map(|ka| ka.ptr_target().unwrap().to_string())
         .collect();
     targets.sort();
     assert_eq!(

@@ -293,10 +293,15 @@ impl Scheduler {
         if seen.elapsed() >= DUPLICATE_WINDOW {
             return false;
         }
+        // Only known answers to the question itself compare: the remote
+        // list holds those alone (`note_duplicate`), and a host address
+        // (#558) answers no SRV/TXT question.
         let mut local = HashSet::new();
         for ka in local_ka {
             if ka.iface.is_empty() || iface.is_empty() || ka.iface == iface {
-                local.insert(ka.target.trim_end_matches('.').to_ascii_lowercase());
+                if let Some(target) = ka.ptr_target() {
+                    local.insert(target.trim_end_matches('.').to_ascii_lowercase());
+                }
             }
         }
         if remote.iter().all(|r| local.contains(r)) {
@@ -772,6 +777,101 @@ impl App {
         known_answers(rows)
     }
 
+    /// The addresses of the host `instance` lives on, as known answers for
+    /// its SRV and TXT questions (#558): each live A/AAAA with at least
+    /// half its TTL left, with its remaining TTL and wire-case owner,
+    /// scoped to the interface it arrived on, once per owner, address
+    /// and interface. The host is the target of a live SRV of the
+    /// instance (#453); before one is held, the host whose live addresses
+    /// hold the source of one of the instance's cached rows: the
+    /// responder that named it.
+    pub(super) fn known_host_addresses(&self, instance: &str) -> Vec<browse::KnownAnswer> {
+        let key = anomalies::name_key(instance);
+        let mut hosts = self.records.live_hosts_of(&key);
+        if hosts.is_empty() {
+            hosts = self.hosts_answering_for(&key);
+        }
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for host in hosts {
+            for r in self.records.host_rows(&host) {
+                if !matches!(r.rtype, rtype::A | rtype::AAAA) || r.ttl == 0 || !r.is_live() {
+                    continue;
+                }
+                let remaining = r.remaining_ttl();
+                // u64: twice a 32-bit TTL overflows u32.
+                if u64::from(remaining) * 2 < u64::from(r.ttl) {
+                    continue;
+                }
+                let Ok(addr) = r.rdata.parse::<std::net::IpAddr>() else {
+                    continue;
+                };
+                let owner = r.name.trim_end_matches('.');
+                if seen.insert((owner.to_ascii_lowercase(), addr, r.iface.clone())) {
+                    out.push(browse::KnownAnswer {
+                        record: browse::KnownRecord::Address {
+                            owner: owner.to_string(),
+                            addr,
+                        },
+                        ttl: remaining,
+                        iface: r.iface.clone(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// The hosts whose live A/AAAA hold the source address of one of the
+    /// instance `key`'s cached rows (its PTRs, its own rows), sorted: the
+    /// responder that named the instance. An IPv6 source compares
+    /// without its zone.
+    fn hosts_answering_for(&self, key: &str) -> Vec<String> {
+        let mut sources: HashSet<std::net::IpAddr> = self
+            .records
+            .instance_rows(key)
+            .iter()
+            .map(|r| r.source.ip())
+            .collect();
+        let types = self
+            .services
+            .iter()
+            .map(|s| (&s.instance, &s.service_type))
+            .chain(
+                self.unresolved_instances
+                    .iter()
+                    .map(|p| (&p.instance, &p.service_type)),
+            )
+            .filter(|(instance, service_type)| service_key(instance, service_type) == key);
+        for (instance, service_type) in types {
+            sources.extend(
+                self.records
+                    .instance_ptrs(instance, service_type)
+                    .iter()
+                    .map(|r| r.source.ip()),
+            );
+        }
+        if sources.is_empty() {
+            return Vec::new();
+        }
+        let mut hosts: Vec<String> = self
+            .records
+            .host_owners()
+            .filter(|owner| {
+                self.records.host_rows(owner).iter().any(|r| {
+                    matches!(r.rtype, rtype::A | rtype::AAAA)
+                        && r.is_live()
+                        && r.rdata
+                            .parse::<std::net::IpAddr>()
+                            .is_ok_and(|a| sources.contains(&a))
+                })
+            })
+            .cloned()
+            .collect();
+        hosts.sort();
+        hosts
+    }
+
     /// Service Type Enumeration's known answers (RFC 6762 §7.1), from the
     /// cache's enumeration records (#535), as for a type browse: one per
     /// type and interface it was heard on, so losing one interface never
@@ -1139,7 +1239,7 @@ impl App {
             if !queued
                 .known_answers
                 .iter()
-                .any(|k| k.iface == ka.iface && k.target.eq_ignore_ascii_case(&ka.target))
+                .any(|k| k.iface == ka.iface && same_known_record(&k.record, &ka.record))
             {
                 queued.known_answers.push(ka);
             }
@@ -1946,10 +2046,14 @@ impl App {
         self.scheduler.note_duplicate(q, &ev.query_kas);
     }
 
-    /// The known answers a scheduled query for `name` carries: PTR only
-    /// (shared records, RFC 6762 §7.1), from the enumeration or the type.
+    /// The known answers a scheduled query for `name` carries (RFC 6762
+    /// §7.1): a PTR question lists the enumeration's or the type's PTRs;
+    /// an SRV or TXT question the addresses of the instance's host
+    /// (#558), so its answer needn't repeat them as additional records.
     fn scheduled_known_answers(&self, name: &str, rt: TYPE) -> Vec<browse::KnownAnswer> {
-        if rt != TYPE::PTR {
+        if matches!(rt, TYPE::SRV | TYPE::TXT) {
+            self.known_host_addresses(name)
+        } else if rt != TYPE::PTR {
             Vec::new()
         } else if is_enum_name(name) {
             self.known_enum_answers()
@@ -2374,6 +2478,26 @@ impl App {
     }
 }
 
+/// Whether two known answers list one record: names fold ASCII case
+/// (RFC 6762 §16), addresses compare exactly.
+fn same_known_record(a: &browse::KnownRecord, b: &browse::KnownRecord) -> bool {
+    use browse::KnownRecord::{Address, Ptr};
+    match (a, b) {
+        (Ptr { target: x }, Ptr { target: y }) => x.eq_ignore_ascii_case(y),
+        (
+            Address {
+                owner: o1,
+                addr: a1,
+            },
+            Address {
+                owner: o2,
+                addr: a2,
+            },
+        ) => o1.eq_ignore_ascii_case(o2) && a1 == a2,
+        _ => false,
+    }
+}
+
 /// Known answers (RFC 6762 §7.1) from cached PTR `rows`: each live one
 /// with at least half its TTL left, sent with its remaining TTL and scoped
 /// to the interface it arrived on, once per target and interface.
@@ -2393,11 +2517,11 @@ fn known_answers<'a>(
         }
         let target = rec.rdata.trim_end_matches('.').to_string();
         if seen.insert((target.to_ascii_lowercase(), rec.iface.clone())) {
-            out.push(browse::KnownAnswer {
+            out.push(browse::KnownAnswer::ptr(
                 target,
-                ttl: remaining,
-                iface: rec.iface.clone(),
-            });
+                remaining,
+                rec.iface.clone(),
+            ));
         }
     }
     out

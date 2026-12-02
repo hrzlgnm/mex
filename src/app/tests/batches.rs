@@ -99,11 +99,7 @@ fn streams_started_together_stay_aligned_as_they_double() {
 #[test]
 fn a_question_queued_twice_in_one_tick_goes_in_once() {
     let mut app = App::new().unwrap();
-    let ka = |target: &str| browse::KnownAnswer {
-        target: target.to_string(),
-        ttl: 4500,
-        iface: "eth0".to_string(),
-    };
+    let ka = |target: &str| browse::KnownAnswer::ptr(target.to_string(), 4500, "eth0".to_string());
     let ptr = |name: &str, qu, kas| browse::QueryRequest {
         name: name.to_string(),
         record_type: TYPE::PTR,
@@ -125,7 +121,11 @@ fn a_question_queued_twice_in_one_tick_goes_in_once() {
     let q = &app.outbox[0];
     assert_eq!(q.name, "_http._tcp.local", "the first keeps its name");
     assert!(q.qu, "the QU bit sticks");
-    let targets: Vec<_> = q.known_answers.iter().map(|k| k.target.as_str()).collect();
+    let targets: Vec<_> = q
+        .known_answers
+        .iter()
+        .map(|k| k.ptr_target().unwrap())
+        .collect();
     assert_eq!(targets, ["A._http._tcp.local", "B._http._tcp.local"]);
 }
 

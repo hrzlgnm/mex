@@ -7,24 +7,19 @@ use super::*;
 fn known_answers_are_scoped_to_egress_interface() {
     use super::KnownAnswer;
     let kas = vec![
-        KnownAnswer {
-            target: "a.".into(),
-            ttl: 100,
-            iface: "br0".into(),
-        },
-        KnownAnswer {
-            target: "b.".into(),
-            ttl: 100,
-            iface: "".into(),
-        },
+        KnownAnswer::ptr("a.", 100, "br0"),
+        KnownAnswer::ptr("b.", 100, ""),
     ];
-    let got = known_answers_for_iface(&kas, "br0");
-    assert_eq!(got, vec![("a.", 100), ("b.", 100)]);
-    let got = known_answers_for_iface(&kas, "enx");
-    assert_eq!(got, vec![("b.", 100)]);
+    let scoped = |iface: &str| -> Vec<(&str, u32)> {
+        known_answers_for_iface(&kas, iface)
+            .into_iter()
+            .map(|ka| (ka.ptr_target().unwrap(), ka.ttl))
+            .collect()
+    };
+    assert_eq!(scoped("br0"), vec![("a.", 100), ("b.", 100)]);
+    assert_eq!(scoped("enx"), vec![("b.", 100)]);
     // Unknown egress interface: keep everything rather than go silent.
-    let got = known_answers_for_iface(&kas, "");
-    assert_eq!(got, vec![("a.", 100), ("b.", 100)]);
+    assert_eq!(scoped(""), vec![("a.", 100), ("b.", 100)]);
 }
 
 #[test]
@@ -122,11 +117,11 @@ fn known_answers_with_spaces_are_sent() {
     let ev = roundtrip_query(&QueryRequest {
         name: "_http._tcp.local".to_string(),
         record_type: TYPE::PTR,
-        known_answers: vec![KnownAnswer {
-            target: "Denon AVR-X1400H._http._tcp.local".to_string(),
-            ttl: 4000,
-            iface: String::new(),
-        }],
+        known_answers: vec![KnownAnswer::ptr(
+            "Denon AVR-X1400H._http._tcp.local".to_string(),
+            4000,
+            String::new(),
+        )],
         qu: false,
         ifaces: Vec::new(),
     });
@@ -139,10 +134,12 @@ fn oversized_ka_list_truncates_but_keeps_question() {
     // A dense network must not EMSGSIZE the refresh into silence:
     // the Known-Answer list truncated to the packet cap, question intact.
     let kas: Vec<KnownAnswer> = (0..2000)
-        .map(|i| KnownAnswer {
-            target: format!("instance-{i:05}._http._tcp.local"),
-            ttl: 120,
-            iface: String::new(),
+        .map(|i| {
+            KnownAnswer::ptr(
+                format!("instance-{i:05}._http._tcp.local"),
+                120,
+                String::new(),
+            )
         })
         .collect();
     let bytes = encode_query(
@@ -595,11 +592,7 @@ fn encode_query_rejects_unencodable_name() {
 
 #[test]
 fn unencodable_known_answer_is_skipped_others_kept() {
-    let ka = |target: &str| KnownAnswer {
-        target: target.to_string(),
-        ttl: 120,
-        iface: String::new(),
-    };
+    let ka = |target: &str| KnownAnswer::ptr(target.to_string(), 120, String::new());
     let req = QueryRequest {
         known_answers: vec![ka(""), ka("Good._http._tcp.local")],
         ..ptr_query()
@@ -637,10 +630,12 @@ fn query_codec_failure_is_handled_not_a_panic() {
 fn dense_ptr_query() -> QueryRequest {
     QueryRequest {
         known_answers: (0..2000)
-            .map(|i| KnownAnswer {
-                target: format!("instance-{i:05}._http._tcp.local"),
-                ttl: 120,
-                iface: String::new(),
+            .map(|i| {
+                KnownAnswer::ptr(
+                    format!("instance-{i:05}._http._tcp.local"),
+                    120,
+                    String::new(),
+                )
             })
             .collect(),
         ..ptr_query()
@@ -660,7 +655,7 @@ fn encode_failure_ends_the_query_at_either_build() {
     let kas: Vec<_> = req
         .known_answers
         .iter()
-        .map(|ka| (wire_name(&ka.target).unwrap(), ka.ttl))
+        .map(|ka| (wire_name(ka.ptr_target().unwrap()).unwrap(), ka.ttl))
         .collect();
     let mut probe = LimitedSink::new(usize::MAX);
     let first = build_query_into(&mut probe, &qname, req.record_type, req.qu, &kas).unwrap();
@@ -684,7 +679,7 @@ fn a_truncated_known_answer_list_keeps_as_many_as_fit() {
     let qname = wire_name(&req.name).unwrap();
     let one_more: Vec<_> = req.known_answers[..=kept]
         .iter()
-        .map(|ka| (wire_name(&ka.target).unwrap(), ka.ttl))
+        .map(|ka| (wire_name(ka.ptr_target().unwrap()).unwrap(), ka.ttl))
         .collect();
     let over = build_query(&qname, req.record_type, req.qu, &one_more).unwrap();
     assert!(over.len() > MAX_QUERY_BYTES, "one more would not fit");
@@ -707,11 +702,11 @@ fn own_queries_keep_the_aa_bit_clear() {
     let mut req = ptr_query();
     assert!(!roundtrip_query(&req).is_authoritative_query());
     req.qu = true;
-    req.known_answers = vec![KnownAnswer {
-        target: "Inst._http._tcp.local.".into(),
-        ttl: 4500,
-        iface: String::new(),
-    }];
+    req.known_answers = vec![KnownAnswer::ptr(
+        "Inst._http._tcp.local.",
+        4500,
+        String::new(),
+    )];
     assert!(!roundtrip_query(&req).is_authoritative_query());
     let inferred = inferred_question_packet("_http._tcp.local", rtype::PTR, false).unwrap();
     assert_eq!(inferred[2] & 0x04, 0);
@@ -723,11 +718,11 @@ fn own_queries_keep_opcode_zero() {
     let mut req = ptr_query();
     assert_eq!(roundtrip_query(&req).opcode(), 0);
     req.qu = true;
-    req.known_answers = vec![KnownAnswer {
-        target: "Inst._http._tcp.local.".into(),
-        ttl: 4500,
-        iface: String::new(),
-    }];
+    req.known_answers = vec![KnownAnswer::ptr(
+        "Inst._http._tcp.local.",
+        4500,
+        String::new(),
+    )];
     assert_eq!(roundtrip_query(&req).opcode(), 0);
     let inferred = inferred_question_packet("_http._tcp.local", rtype::PTR, false).unwrap();
     assert_eq!(inferred[2] & 0x78, 0);
@@ -836,11 +831,7 @@ fn ask(name: &str, rtype: TYPE) -> QueryRequest {
 fn ptr_with_kas(name: &str, n: usize, iface: &str) -> QueryRequest {
     QueryRequest {
         known_answers: (0..n)
-            .map(|i| KnownAnswer {
-                target: format!("instance-{i:05}.{name}"),
-                ttl: 4500,
-                iface: iface.to_string(),
-            })
+            .map(|i| KnownAnswer::ptr(format!("instance-{i:05}.{name}"), 4500, iface.to_string()))
             .collect(),
         ..ask(name, TYPE::PTR)
     }
@@ -892,11 +883,11 @@ fn only_the_startup_question_carries_the_qu_bit() {
 #[test]
 fn each_ptr_question_carries_its_own_interface_scoped_known_answers() {
     let mut http = ptr_with_kas("_http._tcp.local", 2, "eth0");
-    http.known_answers.push(KnownAnswer {
-        target: "Elsewhere._http._tcp.local".to_string(),
-        ttl: 4500,
-        iface: "wlan0".to_string(),
-    });
+    http.known_answers.push(KnownAnswer::ptr(
+        "Elsewhere._http._tcp.local".to_string(),
+        4500,
+        "wlan0".to_string(),
+    ));
     let batch = [
         http,
         ask("Inst._http._tcp.local", TYPE::SRV),
@@ -1068,7 +1059,7 @@ fn a_codec_failure_ends_the_batch_without_a_panic() {
     let kas: Vec<_> = req
         .known_answers
         .iter()
-        .map(|ka| (wire_name(&ka.target).unwrap(), ka.ttl))
+        .map(|ka| (wire_name(ka.ptr_target().unwrap()).unwrap(), ka.ttl))
         .collect();
     build_query_into(&mut probe, &qname, req.record_type, req.qu, &kas).unwrap();
     let alone_writes = usize::MAX - probe.budget;
@@ -1173,11 +1164,11 @@ fn each_sent_copy_reports_the_known_answers_it_listed_on_its_iface() {
     let socket = FakeSocket::default();
     let ifaces = [("eth0".to_string(), 2u32), ("wlan0".to_string(), 3u32)];
     let mut req = ptr_with_kas("_http._tcp.local", 1, "eth0");
-    req.known_answers.push(KnownAnswer {
-        target: "Elsewhere._http._tcp.local".to_string(),
-        ttl: 4500,
-        iface: "wlan0".to_string(),
-    });
+    req.known_answers.push(KnownAnswer::ptr(
+        "Elsewhere._http._tcp.local".to_string(),
+        4500,
+        "wlan0".to_string(),
+    ));
     let sent = send_on_all_interfaces(
         &socket,
         &[req],
@@ -1199,4 +1190,88 @@ fn each_sent_copy_reports_the_known_answers_it_listed_on_its_iface() {
             ("wlan0", vec![ka("Elsewhere._http._tcp.local")]),
         ]
     );
+}
+
+// --- #558: host addresses as known answers ---
+
+/// `name` `rtype` listing `addrs` of Host.local as known answers.
+fn ask_with_addresses(name: &str, rtype: TYPE, addrs: &[&str]) -> QueryRequest {
+    QueryRequest {
+        known_answers: addrs
+            .iter()
+            .map(|a| KnownAnswer {
+                record: KnownRecord::Address {
+                    owner: "Host.local".to_string(),
+                    addr: a.parse().unwrap(),
+                },
+                ttl: 100,
+                iface: String::new(),
+            })
+            .collect(),
+        ..ask(name, rtype)
+    }
+}
+
+#[test]
+fn host_addresses_go_out_once_per_packet_as_unique_address_records() {
+    let addrs = ["192.168.1.9", "fd00::9"];
+    let batch = [
+        ask_with_addresses("Inst._http._tcp.local", TYPE::SRV, &addrs),
+        ask_with_addresses("Inst._http._tcp.local", TYPE::TXT, &addrs),
+    ];
+    let packets = encode_batch(&batch, "");
+    assert_eq!(packets.len(), 1);
+    let kas: Vec<_> = parse(&packets[0].bytes)
+        .query_kas
+        .iter()
+        .map(|k| (k.name.clone(), k.rtype, k.rdata.clone(), k.ttl, k.flush_bit))
+        .collect();
+    assert_eq!(
+        kas,
+        [
+            (
+                "Host.local.".to_string(),
+                rtype::A,
+                "192.168.1.9".to_string(),
+                100,
+                true
+            ),
+            (
+                "Host.local.".to_string(),
+                rtype::AAAA,
+                "fd00::9".to_string(),
+                100,
+                true
+            ),
+        ]
+    );
+    // `OwnSend` reports PTR known answers only.
+    assert!(packets[0].known_answers.is_empty());
+}
+
+#[test]
+fn one_host_s_addresses_listed_once_keep_its_instances_questions_together() {
+    // Three instances' SRV and TXT, each listing the host's 16 addresses:
+    // copied per question they need several packets, listed once they fit.
+    let addrs: Vec<String> = std::iter::once("192.168.1.9".to_string())
+        .chain((1..16).map(|i| format!("2001:db8::{i:x}")))
+        .collect();
+    let addrs: Vec<&str> = addrs.iter().map(String::as_str).collect();
+    let batch: Vec<QueryRequest> = [
+        "Air._airplay._tcp.local",
+        "Raop._raop._tcp.local",
+        "Spot._spotify-connect._tcp.local",
+    ]
+    .iter()
+    .flat_map(|name| {
+        [
+            ask_with_addresses(name, TYPE::SRV, &addrs),
+            ask_with_addresses(name, TYPE::TXT, &addrs),
+        ]
+    })
+    .collect();
+    let packets = encode_batch(&batch, "");
+    assert_eq!(packets.len(), 1, "{} packets", packets.len());
+    assert_eq!(packets[0].asked, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(parse(&packets[0].bytes).query_kas.len(), 16);
 }

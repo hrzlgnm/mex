@@ -25,6 +25,7 @@ mod finding_wrap;
 mod gone;
 mod hex;
 mod host_headers;
+mod host_known_answers;
 mod host_rate;
 mod host_record_checks;
 mod ingest;
