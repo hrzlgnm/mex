@@ -660,6 +660,17 @@ fn maintenance_row(rec: &browse::RawRecord) -> MaintenanceRow {
     )
 }
 
+/// When a row's first cache maintenance falls due: at 80% of its TTL.
+fn first_maintenance_at(rec: &browse::RawRecord) -> Instant {
+    rec.received_at + Duration::from_millis(u64::from(rec.ttl) * 800)
+}
+
+/// How far ahead a host's refresh round pulls in its other questions
+/// (#559): 2% of the TTL (the §5.2 variation), at least a second.
+fn group_lead(ttl: u32) -> Duration {
+    Duration::from_millis((u64::from(ttl) * 20).max(1000))
+}
+
 /// Cache-maintenance spacing: 5% of the TTL plus 0-2% random variation, so
 /// queries land at ~80/85/90/95% with 80-82/85-87/90-92/95-97% jitter
 /// (RFC 6762 §5.2). No 1s floor: the >=1s rule governs the continuous

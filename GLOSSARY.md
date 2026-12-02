@@ -218,7 +218,9 @@ The query for a held PTR, SRV, TXT, A or AAAA record at about 80, 85,
 to four times; unanswered, the record expires at 100% (RFC 6762 §5.2).
 The scheduler overlay's and the dump's timer word for it is
 `cache refresh` (#548) — a display name for the same concept, not a
-second one.
+second one. A host's addresses and its instances' SRV and TXT are
+refreshed together as one round when they fall due within a moment of
+each other (#559).
 _Avoid_: re-query, renewal
 _Elsewhere_: cache maintenance in both; mDNSResponder counts unanswered
 maintenance queries per cache record.
