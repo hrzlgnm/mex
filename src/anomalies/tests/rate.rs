@@ -365,7 +365,8 @@ fn responder() -> SocketAddr {
     "192.168.1.109:5353".parse().unwrap()
 }
 
-/// The repeater's A record as one response carries it.
+/// The repeater's A record as one response carries it: as an answer,
+/// the copies `multicast-rate-limit` judges (#567).
 fn host_a(source: SocketAddr, iface: &str) -> RawRecord {
     let mut r = rec_with(
         HOST,
@@ -375,7 +376,7 @@ fn host_a(source: SocketAddr, iface: &str) -> RawRecord {
         120,
         false,
         true,
-        RecordSection::Additional,
+        RecordSection::Answer,
     );
     r.source = source;
     r.iface = iface.to_string();
@@ -2119,5 +2120,64 @@ fn a_probe_proposing_nothing_for_the_name_still_exempts() {
         response_at(at, 250, vec![a.clone()]),
     ];
     let found = analyze_answers(&[cached(&a)], &events);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
+
+// --- #567: only answer copies are judged, as mDNSResponder does ---
+
+/// `r` as an additional record, attached to another answer.
+fn additional(r: &RawRecord) -> RawRecord {
+    let mut r = r.clone();
+    r.section = RecordSection::Additional;
+    r
+}
+
+#[test]
+fn a_record_repeated_only_as_an_additional_stays_quiet() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = sends(at, &additional(&a), &[0, 300]);
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
+
+#[test]
+fn an_answer_soon_after_an_additional_copy_is_flagged() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut events = sends(at, &additional(&a), &[0]);
+    events.extend(sends(at, &a, &[300]));
+    let found = analyze_answers(&[cached(&a)], &events);
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "{found:#?}");
+    assert!(
+        flood[0].message.contains("as little as 300 ms apart"),
+        "{}",
+        flood[0].message
+    );
+}
+
+#[test]
+fn a_record_in_both_sections_of_a_packet_is_an_answer() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let both = |ms| response_at(at, ms, vec![a.clone(), additional(&a)]);
+    let events = vec![both(0), both(300)];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(multicast_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn additional_copies_sent_several_times_per_query_make_no_burst() {
+    let at = base();
+    let a = additional(&host_a(responder(), "eth0"));
+    let events = answered_in_burst(at, 0, &a, 3);
+    let found = analyze_full(
+        &[cached(&a)],
+        &events,
+        &[],
+        repeater_device(),
+        &["repeater"],
+    );
     assert!(multicast_findings(&found).is_empty(), "{found:#?}");
 }
