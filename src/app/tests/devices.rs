@@ -343,9 +343,9 @@ fn finding_line(app: &App, source: &str) -> String {
 }
 
 #[test]
-fn rate_finding_names_the_querier_device() {
+fn storm_finding_names_the_querier_device() {
     // The repeater keeps asking for Fritzel's SRV and the main box keeps
-    // multicasting it: the finding names the querier as its device, from
+    // multicasting it: the storm names the querier as its device, from
     // the retained query packets, not only from address-record sources.
     let mut app = fritz_mesh();
     let mut srv = from(
@@ -360,12 +360,10 @@ fn rate_finding_names_the_querier_device() {
     );
     srv.flush_bit = true;
     srv.dst_is_multicast = true;
-    // Three rounds 300 ms apart: each query answered once, the answers
-    // closer than a second (a burst of one round would go to the
-    // responder's host finding instead, #442).
-    let base = Instant::now() - Duration::from_secs(2);
-    for round in 0..3u32 {
-        let asked = base + Duration::from_millis(300) * round;
+    // 41 rounds 250 ms apart over 10 s: a storm driven by one question.
+    let base = Instant::now() - Duration::from_secs(15);
+    for round in 0..41u32 {
+        let asked = base + Duration::from_millis(250) * round;
         let mut query = query_event(
             "Fritzel._fbox._tcp.local.",
             rtype::SRV,
@@ -381,16 +379,16 @@ fn rate_finding_names_the_querier_device() {
         response.received_at = asked + Duration::from_millis(5);
         ingest_packet(&mut app, response);
     }
-    let flood = findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit);
-    let srv_flood = flood
-        .iter()
-        .find(|f| f.rtype == Some(rtype::SRV))
-        .unwrap_or_else(|| panic!("{flood:#?}"));
+    let flood = findings_of(&app, anomalies::AnomalyKind::MulticastStorm);
+    assert_eq!(flood.len(), 1, "{flood:#?}");
+    let f = &flood[0];
+    assert_eq!(f.record_name, None);
     assert!(
-        srv_flood.message.contains(&format!(
+        f.message.contains(&format!(
             "answering FritzBoxRepeater ({REPEATER}) asking Fritzel._fbox._tcp.local. SRV"
         )),
         "{}",
-        srv_flood.message
+        f.message
     );
+    assert!(f.message.contains("41 responses in 10 s"), "{}", f.message);
 }

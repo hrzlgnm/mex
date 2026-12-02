@@ -2,7 +2,7 @@
 
 Real mDNS captures, each with a golden snapshot of what mex reports on
 it (#482). `cargo test` replays every `*.pcap` here through the
-`--capture` path (`--replay-speed 0`, `multicast-rate-limit` findings
+`--capture` path (`--replay-speed 0`, `multicast-storm` findings
 on, interface name `capture`) and compares the replay summary and the
 sorted findings with the matching `*.snap`.
 

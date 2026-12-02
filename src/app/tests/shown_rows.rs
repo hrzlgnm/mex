@@ -1,10 +1,9 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-//! Rate findings on rows still shown (#481): a repeat within a second
-//! keeps its `multicast-rate-limit` finding after the record is
-//! withdrawn or expires, for as long as the row stays on screen; every
-//! other check still reads live rows only.
+//! Storm findings are never on rows (#572): a storm is one per-responder
+//! finding on a host header, so gone rows draw no storm finding; every
+//! check reads live rows only.
 
 use super::host_rate::{owners, ptr, replay, response, srv, unique, HOST, QUERIER};
 use super::*;
@@ -31,84 +30,77 @@ fn rate_rows(app: &mut App) -> Vec<RecordLiveness> {
     let rows = app.detail_ordered_answers(&target);
     shown(app)
         .into_iter()
-        .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastRateLimit)
+        .filter(|(a, _)| a.kind == anomalies::AnomalyKind::MulticastStorm)
         .filter_map(|(_, row)| row.map(|r| record_liveness(rows[r])))
         .collect()
 }
 
-fn srv_rate_finding() -> Vec<(String, String, String)> {
-    vec![(
-        anomalies::service_id("A", "_http._tcp.local"),
-        format!("{INSTANCE}."),
-        "SRV".into(),
-    )]
-}
-
 #[test]
-fn a_goodbye_keeps_the_repeats_finding_under_the_gone_row() {
-    let mut app = replay(
-        &[
-            (0, HOST, announce(120)),
-            (500, HOST, srv_only(120)),
-            (1000, HOST, srv_only(120)),
-            (1100, HOST, srv_only(0)),
-        ],
-        true,
+fn a_goodbye_draws_no_storm_under_the_gone_row() {
+    // A storm then a goodbye: the storm stays on its host header, never
+    // under the gone row.
+    let mut packets: Vec<(u64, [u8; 4], Vec<u8>)> =
+        [(0, HOST, announce(120))].into_iter().collect();
+    packets.extend((1..42).map(|i| (i * 250, HOST, srv_only(120))));
+    packets.push((11000, HOST, srv_only(0)));
+    let mut app = replay(&packets, true);
+    assert_eq!(
+        owners(&app),
+        [("unattributed".into(), "".into(), "".into())]
     );
-    assert_eq!(owners(&app), srv_rate_finding());
-    assert_eq!(rate_rows(&mut app), [RecordLiveness::Goodbye]);
+    assert_eq!(rate_rows(&mut app), [], "storms sit in no row");
 }
 
 #[test]
-fn an_expired_row_keeps_the_repeats_finding() {
+fn an_expired_row_draws_no_storm() {
     // TTL 2 s; the capture ends 5 s later, the row expired but shown.
-    let mut app = replay(
-        &[
-            (0, HOST, announce(2)),
-            (500, HOST, srv_only(2)),
-            (
-                5000,
-                QUERIER,
-                super::host_rate::query("other.local", TYPE::A),
-            ),
-        ],
-        true,
+    // A storm of its SRV still files on unattributed, never under the row.
+    let mut packets: Vec<(u64, [u8; 4], Vec<u8>)> = [(0, HOST, announce(2))].into_iter().collect();
+    packets.extend((1..42).map(|i| (i * 250, HOST, srv_only(2))));
+    packets.push((
+        15000,
+        QUERIER,
+        super::host_rate::query("other.local", TYPE::A),
+    ));
+    let mut app = replay(&packets, true);
+    assert_eq!(
+        owners(&app),
+        [("unattributed".into(), "".into(), "".into())]
     );
-    assert_eq!(owners(&app), srv_rate_finding());
-    assert_eq!(rate_rows(&mut app), [RecordLiveness::Expired]);
+    assert_eq!(rate_rows(&mut app), [], "storms sit in no row");
 }
 
 #[test]
-fn the_finding_stays_with_the_gone_row() {
-    // TTL 1 s, 130 s later: the row is long expired, but kept (#531), so
-    // the finding it carries stays where it is shown.
-    let app = replay(
-        &[
-            (0, HOST, announce(1)),
-            (500, HOST, srv_only(1)),
-            (
-                130_000,
-                QUERIER,
-                super::host_rate::query("other.local", TYPE::A),
-            ),
-        ],
-        true,
+fn the_storm_stays_on_its_header_when_its_row_is_gone() {
+    // TTL 1 s, 130 s later: the row is long expired, but kept (#531).
+    // The storm stays on unattributed, not with the gone row.
+    let mut packets: Vec<(u64, [u8; 4], Vec<u8>)> = [(0, HOST, announce(1))].into_iter().collect();
+    packets.extend((1..42).map(|i| (i * 250, HOST, srv_only(1))));
+    packets.push((
+        140_000,
+        QUERIER,
+        super::host_rate::query("other.local", TYPE::A),
+    ));
+    let app = replay(&packets, true);
+    assert_eq!(
+        owners(&app),
+        [("unattributed".into(), "".into(), "".into())]
     );
-    assert!(!owners(&app).is_empty(), "{:?}", owners(&app));
 }
 
 #[test]
 fn a_gone_row_draws_no_other_finding() {
-    // Live, TTL 7300 would be ttl-high; withdrawn, only the repeat stays.
-    let app = replay(
-        &[
-            (0, HOST, announce(7300)),
-            (500, HOST, srv_only(7300)),
-            (600, HOST, srv_only(0)),
-        ],
-        true,
+    // Live, TTL 7300 would be ttl-high; withdrawn, no per-row finding
+    // stays (storms never sit under rows).
+    let mut packets: Vec<(u64, [u8; 4], Vec<u8>)> =
+        [(0, HOST, announce(7300))].into_iter().collect();
+    packets.extend((1..42).map(|i| (i * 250, HOST, srv_only(7300))));
+    packets.push((11000, HOST, srv_only(0)));
+    let app = replay(&packets, true);
+    assert_eq!(
+        owners(&app),
+        [("unattributed".into(), "".into(), "".into())]
     );
-    assert_eq!(owners(&app), srv_rate_finding());
     assert!(!kinds(&app).contains(&"ttl-high"), "{:?}", kinds(&app));
 }
 

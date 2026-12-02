@@ -3,7 +3,7 @@
 
 //! Snapshot tests on real captures (#482): every fixture in
 //! `tests/captures/` is replayed through the `--capture` path, with
-//! `multicast-rate-limit` findings on, and the replay summary plus the
+//! `multicast-storm` findings on, and the replay summary plus the
 //! sorted findings are compared with the fixture's `.snap` file.
 //!
 //! `UPDATE_SNAPSHOTS=1 cargo test capture_snapshots` rewrites the
@@ -24,7 +24,7 @@ fn update_requested() -> bool {
 }
 
 /// Replay one capture to its end the way `--capture <path>
-/// --replay-speed 0 --multicast-rate-limit` does, with a fixed
+/// --replay-speed 0 --multicast-storm` does, with a fixed
 /// interface name so sources don't depend on the machine.
 fn replay_fixture(path: &Path) -> App {
     let replay = capture::open(
@@ -297,13 +297,13 @@ impl Drop for Scratch {
     }
 }
 
-/// A capture of one announcement repeated 200 ms later: a rate finding.
+/// A capture of one announcement storming for 10 s: a storm finding.
 fn repeating_capture() -> Vec<u8> {
     let frame = super::capture::mdns_frame(&super::capture::announcement("Snap"));
-    super::capture::pcap(&[
-        (super::capture::at(0), frame.clone()),
-        (super::capture::at(200), frame),
-    ])
+    let packets: Vec<_> = (0..41)
+        .map(|i| (super::capture::at(i * 250), frame.clone()))
+        .collect();
+    super::capture::pcap(&packets)
 }
 
 #[test]
@@ -386,8 +386,8 @@ fn a_snapshot_is_deterministic() {
     let first = snapshot_text("repeat", &replay_fixture(&pcap));
     let second = snapshot_text("repeat", &replay_fixture(&pcap));
     assert_eq!(first, second);
-    assert!(first.contains("packets 2\n"), "{first}");
-    assert!(first.contains("multicast-rate-limit | "), "{first}");
+    assert!(first.contains("packets 41\n"), "{first}");
+    assert!(first.contains("multicast-storm | "), "{first}");
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn a_changed_snapshot_reports_a_diff_naming_the_capture() {
     check_snapshots(&scratch.0, true);
     let snap = scratch.0.join("repeat.snap");
     let text = std::fs::read_to_string(&snap).unwrap();
-    std::fs::write(&snap, text.replace("packets 2", "packets 3")).unwrap();
+    std::fs::write(&snap, text.replace("packets 41", "packets 42")).unwrap();
     let problems = check_snapshots(&scratch.0, false);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
@@ -417,7 +417,7 @@ fn a_changed_snapshot_reports_a_diff_naming_the_capture() {
         "{problems:?}"
     );
     assert!(
-        problems[0].contains("- packets 3\n+ packets 2\n"),
+        problems[0].contains("- packets 42\n+ packets 41\n"),
         "{problems:?}"
     );
 }

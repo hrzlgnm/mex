@@ -355,8 +355,8 @@ mod tests {
     #[test]
     fn a_no_kind_flag_turns_that_kind_off() {
         assert_eq!(
-            disabled(&["mex", "--no-multicast-rate-limit"]),
-            [anomalies::AnomalyKind::MulticastRateLimit]
+            disabled(&["mex", "--no-multicast-storm"]),
+            [anomalies::AnomalyKind::MulticastStorm]
         );
     }
 
@@ -400,8 +400,9 @@ mod tests {
 
     #[test]
     fn the_old_opt_in_flag_and_unknown_kinds_are_rejected() {
-        assert!(Args::try_parse_from(["mex", "--multicast-rate-limit"]).is_err());
+        assert!(Args::try_parse_from(["mex", "--multicast-storm"]).is_err());
         assert!(Args::try_parse_from(["mex", "--no-bogus"]).is_err());
+        assert!(Args::try_parse_from(["mex", "--no-multicast-rate-limit"]).is_err());
     }
 
     #[test]

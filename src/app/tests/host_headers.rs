@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Every host-owned finding on a header, with its actual host (#489):
-//! an alternate SRV target's bursts, known-answer, conflict and sighting
+//! an alternate SRV target's storms, known-answer, conflict and sighting
 //! findings are counted on a header and shown only where the target is.
 
 use super::host_rate::{a, ptr, replay, response, srv_to, HOST, QUERIER};
@@ -103,24 +103,21 @@ fn on_header(host: &str) -> (String, Option<String>) {
 }
 
 #[test]
-fn an_alternate_targets_burst_goes_on_the_header_and_shows_where_it_is() {
+fn an_alternate_targets_storm_goes_on_the_header_and_shows_where_it_is() {
     let mut packets = two_services();
-    packets.extend([
-        (20, QUERIER, super::host_rate::query("alt.local", TYPE::A)),
-        (40, ALT, response(vec![a("alt.local", ALT, 120)])),
-        (50, ALT, response(vec![a("alt.local", ALT, 120)])),
-    ]);
+    packets.push((20, QUERIER, super::host_rate::query("alt.local", TYPE::A)));
+    packets.extend((0..41).map(|i| (100 + i * 250, ALT, response(vec![a("alt.local", ALT, 120)]))));
     let mut app = replay(&packets, true);
-    let bursts: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit)
+    let bursts: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastStorm)
         .into_iter()
         .filter(|a| a.record_name.is_none())
         .collect();
     assert_eq!(bursts.len(), 1, "{bursts:#?}");
     assert_eq!(owner_and_host(&bursts[0]), on_header("alt.local"));
     assert_eq!(app.anomaly_counts().get("alt.local"), None, "no header");
-    let in_b = pane(&mut app, "B", anomalies::AnomalyKind::MulticastRateLimit);
+    let in_b = pane(&mut app, "B", anomalies::AnomalyKind::MulticastStorm);
     assert!(in_b.contains(&("host alt".to_string(), false)), "{in_b:?}");
-    let in_a = pane(&mut app, "A", anomalies::AnomalyKind::MulticastRateLimit);
+    let in_a = pane(&mut app, "A", anomalies::AnomalyKind::MulticastStorm);
     assert!(in_a.is_empty(), "A doesn't show alt.local: {in_a:?}");
 }
 
@@ -248,41 +245,35 @@ fn hostless_service() -> Vec<(u64, [u8; 4], Vec<u8>)> {
 }
 
 #[test]
-fn a_headerless_hosts_rate_finding_keeps_its_host_under_unattributed() {
-    // The host-store path: alt.local's repeated A.
+fn a_headerless_hosts_storm_keeps_its_host_under_unattributed() {
+    // The host-store path: alt.local's storming A.
     let mut packets = hostless_service();
-    packets.extend([
-        (20, ALT, response(vec![a("alt.local", ALT, 120)])),
-        (120, ALT, response(vec![a("alt.local", ALT, 120)])),
-    ]);
+    packets.extend((0..41).map(|i| (100 + i * 250, ALT, response(vec![a("alt.local", ALT, 120)]))));
     let mut app = replay(&packets, true);
-    let rate: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit)
+    let storms: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastStorm)
         .into_iter()
-        .filter(|a| a.record_name.is_some())
+        .filter(|a| a.record_name.is_none())
         .collect();
-    assert_eq!(rate.len(), 1, "{rate:#?}");
+    assert_eq!(storms.len(), 1, "{storms:#?}");
     assert_eq!(
-        owner_and_host(&rate[0]),
+        owner_and_host(&storms[0]),
         ("unattributed".to_string(), Some("alt.local".to_string()))
     );
     assert_eq!(
-        pane(&mut app, "B", anomalies::AnomalyKind::MulticastRateLimit),
-        [(String::new(), true)],
-        "under alt.local's A row in B's pane"
+        pane(&mut app, "B", anomalies::AnomalyKind::MulticastStorm),
+        [("host alt".to_string(), false)],
+        "in alt.local's host block in B's pane"
     );
 }
 
 #[test]
-fn a_headerless_hosts_burst_keeps_its_host_under_unattributed() {
-    // The per-responder path: alt.local answers one query twice.
+fn a_headerless_hosts_query_driven_storm_keeps_its_host_under_unattributed() {
+    // The per-responder path: alt.local storms the link.
     let mut packets = hostless_service();
-    packets.extend([
-        (20, QUERIER, super::host_rate::query("alt.local", TYPE::A)),
-        (40, ALT, response(vec![a("alt.local", ALT, 120)])),
-        (50, ALT, response(vec![a("alt.local", ALT, 120)])),
-    ]);
+    packets.push((20, QUERIER, super::host_rate::query("alt.local", TYPE::A)));
+    packets.extend((0..41).map(|i| (100 + i * 250, ALT, response(vec![a("alt.local", ALT, 120)]))));
     let app = replay(&packets, true);
-    let bursts: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastRateLimit)
+    let bursts: Vec<_> = findings_of(&app, anomalies::AnomalyKind::MulticastStorm)
         .into_iter()
         .filter(|a| a.record_name.is_none())
         .collect();

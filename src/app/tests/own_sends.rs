@@ -1,7 +1,7 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-// --- #431: our own sent query copies feed the multicast-rate check ---
+// --- #431: our own sent query copies feed the multicast-storm check ---
 
 use super::*;
 
@@ -45,35 +45,37 @@ fn srv_copy(at: Instant) -> browse::Event {
 }
 
 #[test]
-fn a_repeat_after_our_query_names_mex_on_the_answers_row() {
+fn a_storm_after_our_queries_names_mex_on_its_host() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(4500));
-    let base = Instant::now() - Duration::from_secs(2);
+    let base = Instant::now() - Duration::from_secs(15);
     let ms = |n| base + Duration::from_millis(n);
-    deliver(
-        &mut app,
-        vec![srv_copy(ms(20)), srv_copy(ms(270))],
-        vec![
-            own(ms(0), "Test._http._tcp.local", "eth0"),
-            own(ms(250), "Test._http._tcp.local", "eth0"),
-        ],
-    );
+    let mut events = Vec::new();
+    let mut sent = Vec::new();
+    for i in 0..41u64 {
+        events.push(srv_copy(ms(i * 250 + 20)));
+        sent.push(own(ms(i * 250), "Test._http._tcp.local", "eth0"));
+    }
+    deliver(&mut app, events, sent);
     let flood: Vec<_> = app
         .anomalies()
         .into_iter()
-        .filter(|a| a.kind == anomalies::AnomalyKind::MulticastRateLimit)
-        .map(|a| a.message)
+        .filter(|a| a.kind == anomalies::AnomalyKind::MulticastStorm)
         .collect();
-    let expected = "multicast 2 times in 250 ms, as little as 250 ms apart, 2 of 2 after \
-                    mex's own queries, answering mex (this host) asking \
-                    Test._http._tcp.local. SRV";
-    assert_eq!(flood, [expected]);
+    assert_eq!(flood.len(), 1, "{flood:#?}");
+    let f = &flood[0];
+    assert_eq!(f.service, anomalies::UNATTRIBUTED_SERVICE);
+    assert_eq!(f.record_name, None);
+    let expected = "192.168.1.2 (192.168.1.2:5353@eth0) multicast 41 responses in 10 s without a \
+                    second's pause (4.1 per second, as little as 250 ms apart), answering mex \
+                    (this host) asking Test._http._tcp.local. SRV";
+    assert_eq!(f.message, expected);
     // The state dump carries the same text.
     let dumped: Vec<_> = app
         .state_dump()
         .anomalies
         .into_iter()
-        .filter(|a| a.kind == "multicast-rate-limit")
+        .filter(|a| a.kind == "multicast-storm")
         .map(|a| a.message)
         .collect();
     assert_eq!(dumped, [expected]);
