@@ -373,7 +373,9 @@ is kept only as evidence for a `unicast-style-response`,
 finding (a live one multicast again within a second, compared by a
 digest of its content), owned by the name
 it was seen for: a service instance, or a hostname (any live SRV target)
-once for all services on that host, or `unattributed` when nothing
+once for all services on that host, or `enumeration` for the Service
+Type Enumeration name (`_services._dns-sd._udp.local.`), or
+`unattributed` when nothing
 matches (e.g. a router's `fritz.box.` SOA before any service points at
 it). Ownership is resolved live, so a service that appears later claims
 its host's earlier sightings for that host. Out-of-scope types are named only by number
