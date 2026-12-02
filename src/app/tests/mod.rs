@@ -27,6 +27,7 @@ mod hex;
 mod host_headers;
 mod host_rate;
 mod host_record_checks;
+mod host_rounds;
 mod ingest;
 
 fn ingest(app: &mut App, rec: &browse::RawRecord) {

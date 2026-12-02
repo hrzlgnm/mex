@@ -295,7 +295,18 @@ terms where they exist, mex's own marked there.
   maintenance never goes hourly; hourly is only the continuous query's
   steady state. Each address is asked once however many services live
   on its host: the scan walks the cache's host rows directly (#460), and
-  each instance's SRV/TXT rows once (#461).
+  each instance's SRV/TXT rows once (#461). A host's refresh round
+  (#559): when a question of a host group fires (the host's A/AAAA and
+  the SRV/TXT of the instances a live SRV places on it), the group's
+  other questions with a row due within the lead (2% of its TTL, no
+  floor, so a short-TTL row can't spend its attempts early; before the
+  first attempt, its 80% point) fire in the same tick, those rows
+  spending their attempt (and counting as in maintenance from then on),
+  so the responder answers the
+  round once instead of attaching its addresses to several answers
+  within a second. One 0–2% jitter draw per tick keeps the round
+  together; PTR rows join no group; a question held by a manual query
+  stays held, and a §7.3 duplicate stands in per question as before.
 * Known-Answer Suppression is PTR-only (shared records, §7.1): only
   answers with ≥half the original TTL remaining, sent with remaining
   TTL, scoped to the egress interface. They come from the cache's live

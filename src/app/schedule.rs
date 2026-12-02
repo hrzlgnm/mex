@@ -809,6 +809,10 @@ impl App {
         // not maintained: RFC 6762 §5.2 deletes the record at 100% after
         // four unanswered queries.
         let mut pending: HashMap<(String, u16), Vec<PendingRow>> = HashMap::new();
+        // Rows of a host's refresh round (A/AAAA, SRV, TXT) not due yet
+        // but due within the grouping lead (#559): a host's question
+        // that fires pulls them into its tick.
+        let mut near: HashMap<(String, u16), Vec<(MaintenanceRow, u32)>> = HashMap::new();
         let mut live_rows: HashSet<MaintenanceRow> = HashSet::new();
         let tracked = &self.scheduler.maintenance_rows;
         let mut scan = |rec: &browse::RawRecord| {
@@ -827,14 +831,29 @@ impl App {
             let elapsed = rec.ttl_elapsed_secs();
             let row = maintenance_row(rec);
             live_rows.insert(row.clone());
-            if !in_maintenance_window(elapsed, rec.ttl) {
-                return;
-            }
             let state = tracked.get(&row);
             if state.is_some_and(|s| s.attempts >= MAINTENANCE_ATTEMPTS) {
                 return;
             }
-            let due = state.is_none_or(|s| now >= s.next_due);
+            // A row whose first attempt a host's round pulled in early
+            // (#559) is in maintenance from then on, so its saved next due
+            // shows before its own 80% point.
+            let in_window = in_maintenance_window(elapsed, rec.ttl) || state.is_some();
+            let due = in_window && state.is_none_or(|s| now >= s.next_due);
+            if !due && rec.rtype != rtype::PTR {
+                // Its own next attempt, or before the first its 80% point
+                // (which the whole-second window check may not have
+                // reached yet).
+                let due_at = state.map_or_else(|| first_maintenance_at(rec), |s| s.next_due);
+                if due_at <= now + group_lead(rec.ttl) {
+                    near.entry((row.0.clone(), row.1))
+                        .or_default()
+                        .push((row.clone(), rec.ttl));
+                }
+            }
+            if !in_window {
+                return;
+            }
             pending
                 .entry((row.0.clone(), row.1))
                 .or_default()
@@ -888,42 +907,47 @@ impl App {
         self.scheduler
             .maintenance_rows
             .retain(|r, _| live_rows.contains(r));
-        let fired: Vec<_> = if send {
+        // A manual query (#394) under a second old already asked this:
+        // hold cache maintenance (attempt kept, still due) until the
+        // RFC 6762 §5.2 spacing has passed.
+        let held = |key: &(String, u16)| {
+            self.scheduler
+                .history(&Scheduler::provenance_key(&key.0, key.1))
+                .and_then(|h| h.manual)
+                .is_some_and(|t| now.saturating_duration_since(t) < MANUAL_QUERY_SPACING)
+        };
+        let mut fired: Vec<_> = if send {
             pending
                 .iter()
                 .filter(|(_, rows)| rows.iter().any(|(_, _, due)| *due))
-                // A manual query (#394) under a second old already asked
-                // this: hold cache maintenance (attempt kept, still due) until
-                // the RFC 6762 §5.2 spacing has passed.
-                .filter(|(key, _)| {
-                    !self
-                        .scheduler
-                        .history(&Scheduler::provenance_key(&key.0, key.1))
-                        .and_then(|h| h.manual)
-                        .is_some_and(|t| now.saturating_duration_since(t) < MANUAL_QUERY_SPACING)
-                })
+                .filter(|(key, _)| !held(key))
                 .map(|(key, _)| key.clone())
                 .collect()
         } else {
             Vec::new()
         };
+        if !fired.is_empty() && !near.is_empty() {
+            self.pull_in_host_rounds(&mut fired, &near, &mut pending, &held);
+        }
         if !fired.is_empty() {
             log::debug!(
                 "mex: cache maintenance triggered for {} interest(s)",
                 fired.len()
             );
         }
+        // 0-2% random variation so queriers do not stay in lockstep
+        // (RFC 6762 §5.2: 80-82%, 85-87%, 90-92%, 95-97%). No 1s floor
+        // here: the >=1s rule applies to the continuous query, while
+        // maintenance spacing is 5% of the TTL (floors would push small
+        // TTLs past 100%). One draw per tick (#559): the questions of a
+        // host's round stay together, while other queriers still differ.
+        let jitter_pct = rand_u32() % 201;
         for key in fired {
             if !self.send_maintenance(&key, now) {
                 continue;
             }
-            // 0-2% random variation so queriers do not stay in lockstep
-            // (RFC 6762 §5.2: 80-82%, 85-87%, 90-92%, 95-97%). No 1s floor
-            // here: the >=1s rule applies to the continuous query, while
-            // maintenance spacing is 5% of the TTL (floors would push small
-            // TTLs past 100%). Only rows whose own attempt was due count
-            // this query; the others keep their pace.
-            let jitter_pct = rand_u32() % 201;
+            // Only rows whose own attempt was due count this query; the
+            // others keep their pace.
             for (row, ttl, due) in &pending[&key] {
                 if !due {
                     continue;
@@ -958,6 +982,95 @@ impl App {
                 self.scheduler.maintenance.insert(key, summary);
             }
         }
+    }
+
+    /// A host's refresh round (#559): for each question that fires, every
+    /// other question of a host group it belongs to (`maintenance_groups`)
+    /// with a row due within the grouping lead (`near`) fires in the same
+    /// tick, its rows marked due, so the responder answers the host's
+    /// round once instead of attaching its addresses to several answers
+    /// within a second (RFC 6762 §6). A question pulled in fires the other
+    /// groups it belongs to as well (an instance whose live SRVs name two
+    /// hosts), until no group gains a question. A question held by a
+    /// manual query stays held.
+    fn pull_in_host_rounds(
+        &self,
+        fired: &mut Vec<(String, u16)>,
+        near: &HashMap<(String, u16), Vec<(MaintenanceRow, u32)>>,
+        pending: &mut HashMap<(String, u16), Vec<PendingRow>>,
+        held: &dyn Fn(&(String, u16)) -> bool,
+    ) {
+        let lower = |key: &(String, u16)| (key.0.to_ascii_lowercase(), key.1);
+        let groups = self.maintenance_groups();
+        let mut firing: HashSet<(String, u16)> = fired.iter().map(lower).collect();
+        let mut done = vec![false; groups.len()];
+        let mut joined: Vec<(String, u16)> = Vec::new();
+        loop {
+            let mut grew = false;
+            for (g, (host, members)) in groups.iter().enumerate() {
+                if done[g] || !members.iter().any(|m| firing.contains(m)) {
+                    continue;
+                }
+                done[g] = true;
+                let mut pulled: Vec<&(String, u16)> = near
+                    .keys()
+                    .filter(|key| members.contains(&lower(key)))
+                    .filter(|key| !fired.contains(key) && !joined.contains(key) && !held(key))
+                    .collect();
+                pulled.sort();
+                if pulled.is_empty() {
+                    continue;
+                }
+                log::debug!(
+                    "mex: cache maintenance for {host} pulls in {}",
+                    pulled
+                        .iter()
+                        .map(|(name, rtype)| format!("{name} {}", browse::rtype_label(*rtype)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                for key in pulled {
+                    let rows = pending.entry(key.clone()).or_default();
+                    for (row, ttl) in &near[key] {
+                        match rows.iter_mut().find(|(r, _, _)| r == row) {
+                            Some(pending_row) => pending_row.2 = true,
+                            None => rows.push((row.clone(), *ttl, true)),
+                        }
+                    }
+                    firing.insert(lower(key));
+                    joined.push(key.clone());
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        fired.extend(joined);
+    }
+
+    /// The host groups of cache maintenance (#559), one per host it covers
+    /// (`maintained_hosts`): the host's A/AAAA questions and the SRV and
+    /// TXT questions of every instance a live SRV places on it (#453), as
+    /// ASCII-folded (name, type) keys.
+    fn maintenance_groups(&self) -> Vec<(String, HashSet<(String, u16)>)> {
+        self.maintained_hosts()
+            .into_iter()
+            .map(|host| {
+                let mut members: HashSet<(String, u16)> = self
+                    .records
+                    .host_rows(&host)
+                    .iter()
+                    .filter(|r| matches!(r.rtype, rtype::A | rtype::AAAA))
+                    .map(|r| (anomalies::name_key(&r.name), r.rtype))
+                    .collect();
+                for instance in self.records.instances_on(&host) {
+                    members.insert((instance.clone(), rtype::SRV));
+                    members.insert((instance, rtype::TXT));
+                }
+                (host, members)
+            })
+            .collect()
     }
 
     /// Transmit one maintenance query for `key`, or count it as sent when an
