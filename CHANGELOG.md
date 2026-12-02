@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.3.0](https://github.com/hrzlgnm/mex/compare/v2.2.1...v2.3.0) (2026-12-02)
+
+
+### Features
+
+* group a host's cache maintenance into one refresh round ([#565](https://github.com/hrzlgnm/mex/issues/565)) ([cb21688](https://github.com/hrzlgnm/mex/commit/cb21688ae50bd18194adf696b22f610c592e4828))
+
+
+### Bug Fixes
+
+* judge only answer copies for multicast-rate-limit, as mDNSResponder does ([#568](https://github.com/hrzlgnm/mex/issues/568)) ([65c8913](https://github.com/hrzlgnm/mex/commit/65c8913f35a0c8dfbd74a63e98fce0152faf05d7))
+
+
+### Reverts
+
+* count repeats between answers to PTR questions for multicast-rate-limit again ([#562](https://github.com/hrzlgnm/mex/issues/562)) ([7562ec8](https://github.com/hrzlgnm/mex/commit/7562ec810bc4e30df5ab00c8cda93ae98d7c263b))
+
+
+### Documentation
+
+* name multicast-rate-limit among the findings of out-of-scope records ([#570](https://github.com/hrzlgnm/mex/issues/570)) ([30c0de4](https://github.com/hrzlgnm/mex/commit/30c0de46c89f8fb0798064e83d52c07c7e541507))
+
 ## [2.2.1](https://github.com/hrzlgnm/mex/compare/v2.2.0...v2.2.1) (2026-12-02)
 
 
