@@ -150,6 +150,11 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
         uptime.num_seconds() % 60
     );
 
+    // An open overlay owns every key, so the pane hints would name moves
+    // it never makes (`j`/`k` scroll it, Tab and Enter do nothing). Keep
+    // the global keys: `q`, `d` and `s` still work from an overlay, and
+    // the popup's own title carries its scroll keys.
+    let overlay_open = app.view_state().show_diagnostics || app.view_state().show_scheduler;
     let line = Line::from(vec![
         Span::styled(
             " mex ",
@@ -158,11 +163,17 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
                 .fg(Color::Cyan),
         ),
         Span::raw(format!(
-            "│ {} pkts │ {} svcs │ uptime {}{}  [q] quit [tab] pane [j/k] move [enter] fold [*] all [d] diagnostics{}{}",
+            "│ {} pkts │ {} svcs │ uptime {}{} {}{}{}{}",
             app.packet_count(),
             app.services().len(),
             uptime_str,
             if app.is_passive() { " │ passive" } else { "" },
+            if overlay_open {
+                "[q] quit"
+            } else {
+                "[q] quit [tab] pane [j/k] move [enter] fold [*] all"
+            },
+            " [d] diagnostics",
             // The scheduler overlay schedules nothing in passive mode
             // (#548): hint `s` only where it works.
             if app.is_passive() {
@@ -171,8 +182,10 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
                 " [s] scheduler"
             },
             // `r` acts only on a `self` question in the Questions pane
-            // (#394): hint it only there.
-            if app.view_state().focus == Focus::Questions
+            // (#394): hint it only there, and never while an overlay
+            // owns the key.
+            if !overlay_open
+                && app.view_state().focus == Focus::Questions
                 && matches!(
                     app.selected_detail_entry(),
                     Some(crate::app::DetailEntry::Question { source, .. })
