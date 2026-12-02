@@ -6,7 +6,9 @@ use super::*;
 use crate::browse::rtype;
 
 /// The open Multipacket Known-Answer chain (RFC 6762 §7.2) per querier
-/// and ingress interface, as packets are ingested. A TC query opens one;
+/// and ingress interface, as packets are ingested. A querier is its source
+/// IP address, whatever the port: responders tie a continuation to its
+/// query that way (§15.2). A TC query opens one;
 /// each question-less Known-Answer packet continues it while the packets
 /// stay within [`anomalies::MIN_GAP`]; a question, a response from that
 /// querier on that interface or a gap ends it. Only the continuation
@@ -15,7 +17,7 @@ use crate::browse::rtype;
 #[derive(Default)]
 pub(super) struct KnownAnswerChains {
     /// Arrival time of each open chain's latest packet.
-    pub(super) open: HashMap<(std::net::SocketAddr, String, u32), Instant>,
+    pub(super) open: HashMap<(std::net::IpAddr, String, u32), Instant>,
 }
 
 impl KnownAnswerChains {
@@ -38,7 +40,7 @@ impl KnownAnswerChains {
             return false;
         }
         if let Some(q) = ev.questions.first() {
-            let key = (ev.source, q.iface.clone(), q.ifindex);
+            let key = (ev.source.ip(), q.iface.clone(), q.ifindex);
             self.open.remove(&key);
             if ev.is_truncated_query() {
                 self.open.insert(key, now);
@@ -51,7 +53,7 @@ impl KnownAnswerChains {
             self.end(ev);
             return false;
         };
-        let key = (ev.source, first.iface.clone(), first.ifindex);
+        let key = (ev.source.ip(), first.iface.clone(), first.ifindex);
         if !self.open.contains_key(&key) {
             return false;
         }
@@ -69,7 +71,7 @@ impl KnownAnswerChains {
     fn end(&mut self, ev: &browse::Event) {
         let ingress = ev.ingress();
         self.open.retain(|(source, iface, ifindex), _| {
-            *source != ev.source
+            *source != ev.source.ip()
                 || ingress.is_some_and(|(i, x)| (i, x) != (iface.as_str(), *ifindex))
         });
     }

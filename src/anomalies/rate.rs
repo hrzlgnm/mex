@@ -461,7 +461,8 @@ fn display_names(devices: &BTreeMap<(IpAddr, String, u32), DeviceLabel>) -> Hash
 /// the query a continuation belongs to (`None` for every other packet),
 /// and per query the known answers of its whole chain.
 ///
-/// A continuation belongs to the open chain from the same querier and
+/// A continuation belongs to the open chain from the same querier (source
+/// IP address, whatever the port, as responders tie them, §15.2) and
 /// interface while the packets stay `MIN_GAP` apart: the RFC sends them
 /// back to back. A new question from that querier, a response from it on
 /// that interface, a question-less packet without known answers, or a gap
@@ -477,7 +478,7 @@ fn known_answer_chains<'a>(
     let mut chain_kas: ChainKas<'a> = HashMap::new();
     // The open chain per querier and interface: its query packet, and when
     // its latest packet arrived.
-    let mut open: HashMap<(SocketAddr, Iface), (usize, Instant)> = HashMap::new();
+    let mut open: HashMap<(IpAddr, Iface), (usize, Instant)> = HashMap::new();
     for &i in order {
         let ev = &events[i];
         // Responses never continue a query chain. One from the querier
@@ -488,7 +489,7 @@ fn known_answer_chains<'a>(
             continue;
         }
         if let Some(q) = ev.questions.first() {
-            let key = (ev.source, (q.iface.clone(), q.ifindex));
+            let key = (ev.source.ip(), (q.iface.clone(), q.ifindex));
             open.remove(&key);
             // Every query starts its own Known-Answer list; a TC query's
             // continuation packets add to it below.
@@ -507,7 +508,7 @@ fn known_answer_chains<'a>(
             end_chain(&mut open, ev);
             continue;
         };
-        let key = (ev.source, (first.iface.clone(), first.ifindex));
+        let key = (ev.source.ip(), (first.iface.clone(), first.ifindex));
         let Some(&(root, last_at)) = open.get(&key) else {
             continue;
         };
@@ -551,10 +552,11 @@ fn own_chain(sends: &[OwnSend], idx: usize) -> impl Iterator<Item = &OwnSend> {
 
 /// End the chain `ev`'s sender has open on `ev`'s interface; every one it
 /// has open when the packet holds no record to tell the interface by.
-fn end_chain(open: &mut HashMap<(SocketAddr, Iface), (usize, Instant)>, ev: &Event) {
+fn end_chain(open: &mut HashMap<(IpAddr, Iface), (usize, Instant)>, ev: &Event) {
     let ingress = ev.ingress();
     open.retain(|(source, (iface, ifindex)), _| {
-        *source != ev.source || ingress.is_some_and(|(i, x)| (i, x) != (iface.as_str(), *ifindex))
+        *source != ev.source.ip()
+            || ingress.is_some_and(|(i, x)| (i, x) != (iface.as_str(), *ifindex))
     });
 }
 

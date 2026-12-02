@@ -390,6 +390,35 @@ fn a_continuation_packet_is_not_sighted_on_its_own() {
 }
 
 #[test]
+fn a_continuation_from_another_port_of_the_querier_is_not_sighted() {
+    // A querier is its source IP address (RFC 6762 §15.2): a continuation
+    // from another port of it still belongs to its chain.
+    let mut app = test_service_app();
+    let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
+    let mut root = query_event("test.local.", rtype::A, "A", false, Vec::new(), querier);
+    root.raw_bytes = vec![0, 0, 0x02, 0, 0, 0, 0, 0];
+    app.ingest_event(&root);
+
+    let other_port: SocketAddr = "192.168.1.9:49152".parse().unwrap();
+    let mut ka = raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500);
+    ka.section = browse::RecordSection::KnownAnswer;
+    ka.source = other_port;
+    app.ingest_event(&browse::Event {
+        answers: Vec::new(),
+        questions: Vec::new(),
+        query_kas: vec![ka],
+        query_authority: Vec::new(),
+        query_additional: Vec::new(),
+        rcode: None,
+        received_at: root.received_at + Duration::from_millis(5),
+        raw_bytes: vec![0, 0, 0x00, 0, 0, 0, 0, 0],
+        source: other_port,
+    });
+
+    assert!(app.sightings.is_empty(), "{:#?}", app.sightings);
+}
+
+#[test]
 fn a_continuation_after_a_response_is_sighted_on_its_own() {
     // A response from the querier breaks the chain, so a later
     // question-less Known-Answer packet is not one of its continuations.

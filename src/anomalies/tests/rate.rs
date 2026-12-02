@@ -1446,6 +1446,23 @@ fn a_response_from_the_querier_ends_its_chain() {
 }
 
 #[test]
+fn a_continuation_from_another_port_of_the_querier_continues_its_chain() {
+    // Responders tie a continuation to its query by source IP address
+    // (RFC 6762 §15.2), whatever port it comes from.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut other_port = querier();
+    other_port.set_port(querier().port().wrapping_add(1));
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 10, other_port, false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
 fn a_response_from_the_querier_on_another_iface_leaves_its_chain_open() {
     // The chain is the querier's on eth0; what it sends on wlan0 says
     // nothing about it.
