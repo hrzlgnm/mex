@@ -365,7 +365,8 @@ fn responder() -> SocketAddr {
     "192.168.1.109:5353".parse().unwrap()
 }
 
-/// The repeater's A record as one response carries it.
+/// The repeater's A record as one response carries it: as an answer,
+/// the copies `multicast-rate-limit` judges (#567).
 fn host_a(source: SocketAddr, iface: &str) -> RawRecord {
     let mut r = rec_with(
         HOST,
@@ -375,7 +376,7 @@ fn host_a(source: SocketAddr, iface: &str) -> RawRecord {
         120,
         false,
         true,
-        RecordSection::Additional,
+        RecordSection::Answer,
     );
     r.source = source;
     r.iface = iface.to_string();
@@ -2120,4 +2121,164 @@ fn a_probe_proposing_nothing_for_the_name_still_exempts() {
     ];
     let found = analyze_answers(&[cached(&a)], &events);
     assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
+
+// --- #567: only answer copies are judged, as mDNSResponder does ---
+
+/// `r` as an additional record, attached to another answer.
+fn additional(r: &RawRecord) -> RawRecord {
+    let mut r = r.clone();
+    r.section = RecordSection::Additional;
+    r
+}
+
+#[test]
+fn a_record_repeated_only_as_an_additional_stays_quiet() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = sends(at, &additional(&a), &[0, 300]);
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
+
+#[test]
+fn an_answer_soon_after_an_additional_copy_is_flagged() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut events = sends(at, &additional(&a), &[0]);
+    events.extend(sends(at, &a, &[300]));
+    let found = analyze_answers(&[cached(&a)], &events);
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "{found:#?}");
+    assert!(
+        flood[0].message.contains("as little as 300 ms apart"),
+        "{}",
+        flood[0].message
+    );
+}
+
+#[test]
+fn a_record_in_both_sections_of_a_packet_is_an_answer() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let both = |ms| response_at(at, ms, vec![a.clone(), additional(&a)]);
+    let events = vec![both(0), both(300)];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(multicast_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn additional_copies_sent_several_times_per_query_make_no_burst() {
+    let at = base();
+    let a = additional(&host_a(responder(), "eth0"));
+    let events = answered_in_burst(at, 0, &a, 3);
+    let found = analyze_full(
+        &[cached(&a)],
+        &events,
+        &[],
+        repeater_device(),
+        &["repeater"],
+    );
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
+
+#[test]
+fn an_answer_soon_after_an_additional_copy_for_a_packed_query_is_flagged() {
+    // A querier asks PTR and A in packets 50 ms apart: the responder
+    // attaches A to its PTR answer, then answers the A question with A
+    // 200 ms later. Both copies answer one round of questions, but the
+    // answer went out within a second of the additional copy.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let ptr = |ms| {
+        query_at(
+            at,
+            ms,
+            vec![question(
+                "_http._tcp.local.",
+                rtype::PTR,
+                "PTR",
+                querier(),
+                "eth0",
+            )],
+        )
+    };
+    let mut browse_answer = rec_with(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "Inst._http._tcp.local.",
+        4500,
+        false,
+        true,
+        RecordSection::Answer,
+    );
+    browse_answer.source = responder();
+    browse_answer.iface = "eth0".to_string();
+    browse_answer.ifindex = 2;
+    let events = vec![
+        ptr(0),
+        query_at(
+            at,
+            50,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ),
+        response_at(at, 20, vec![browse_answer, additional(&a)]),
+        response_at(at, 220, vec![a.clone()]),
+    ];
+    let mut events = events;
+    events.sort_by_key(|e| e.received_at);
+    let found = analyze_answers(&[cached(&a)], &events);
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "{found:#?}");
+    assert!(
+        flood[0].message.contains("as little as 200 ms apart"),
+        "{}",
+        flood[0].message
+    );
+}
+
+#[test]
+fn an_answer_is_measured_from_the_latest_additional_copy_before_it() {
+    // Additional copies at 20 ms and 900 ms answer one query at 0 ms; an
+    // answer at 1020 ms answers a query at 1000 ms. It went out 120 ms
+    // after the record's last multicast, not a second after the first.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let ask = |ms| {
+        query_at(
+            at,
+            ms,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        )
+    };
+    let events = vec![
+        ask(0),
+        response_at(at, 20, vec![additional(&a)]),
+        response_at(at, 900, vec![additional(&a)]),
+        ask(1000),
+        response_at(at, 1020, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "{found:#?}");
+    assert!(
+        flood[0].message.contains("as little as 120 ms apart"),
+        "{}",
+        flood[0].message
+    );
+}
+
+#[test]
+fn an_answer_received_at_the_same_instant_as_an_additional_copy_is_judged() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    // Two packets stamped alike, the additional first: the answer is a
+    // repeat 0 s after it.
+    let events = vec![
+        response_at(at, 300, vec![additional(&a)]),
+        response_at(at, 300, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(multicast_findings(&found).len(), 1, "{found:#?}");
 }

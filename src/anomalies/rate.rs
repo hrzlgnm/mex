@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use super::*;
-use crate::browse::{Event, OwnSend};
+use crate::browse::{Event, OwnSend, RecordSection};
 
 /// The RFC floor between two sends of the same thing on one interface.
 pub(crate) const MIN_GAP: Duration = Duration::from_secs(1);
@@ -55,7 +55,11 @@ pub(super) fn repeats(times: Vec<Instant>) -> Option<Repeats> {
 /// answer to a probe, RFC 6762 §6): the gap ending in it is not judged,
 /// but it still counts as a send, and the next gap starts from it.
 fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
-    sends.sort();
+    // By time only, stable: copies stamped alike keep their arrival
+    // order, so an exempt copy received first still precedes the judged
+    // one (sorting by the flag too would put the judged copy first and
+    // drop the gap).
+    sends.sort_by_key(|(at, _)| *at);
     let min_gap = sends
         .windows(2)
         .filter(|w| !w[1].1)
@@ -341,6 +345,9 @@ struct Grouped<'a> {
     rec: &'a RawRecord,
     /// Which copies answer a probe.
     probed: Vec<bool>,
+    /// Which copies went out as answers (#567): only those are judged
+    /// against the one-second floor.
+    answered: Vec<bool>,
     bursts: Bursts,
 }
 
@@ -497,12 +504,14 @@ impl<'a> MulticastIndex<'a> {
                     return None;
                 }
                 let probed = index.probed_copies(rec, copies);
-                let bursts = index.bursts(rec, copies, &probed);
+                let answered = index.answer_copies(&key, copies);
+                let bursts = index.bursts(rec, copies, &probed, &answered);
                 Some((
                     key,
                     Grouped {
                         rec,
                         probed,
+                        answered,
                         bursts,
                     },
                 ))
@@ -678,13 +687,43 @@ impl<'a> MulticastIndex<'a> {
         foreign.max(own)
     }
 
+    /// Whether each copy went out as an answer (#567): the record is in
+    /// its packet's Answer section (a record listed in both sections of one
+    /// packet is one send, an answer). RFC 6762 §6's one-second floor is
+    /// applied to answers only, as Apple's mDNSResponder applies it: it
+    /// multicasts an answer only "at least one second since the last time
+    /// we multicast it", while "additional records are an optimization
+    /// anyway" and go out with any answer, without that check.
+    fn answer_copies(&self, key: &SendKey, copies: &[(Instant, usize)]) -> Vec<bool> {
+        copies
+            .iter()
+            .map(|(_, packet)| {
+                self.events[*packet].answers.iter().any(|r| {
+                    r.section == RecordSection::Answer
+                        && r.dst_is_multicast
+                        && r.ttl > 0
+                        && send_key(r) == *key
+                })
+            })
+            .collect()
+    }
+
     /// A record's copies (`copies`, in arrival order, `probed` marking
-    /// probe answers) split by the query they answered (#442). Copies in
-    /// a row that answer one query are one burst: the responder sent its
-    /// answer several times for one question. A repeat within a second
-    /// that isn't part of a burst (a new query's answer, or unsolicited)
-    /// is `unexplained`.
-    fn bursts(&self, rec: &RawRecord, copies: &[(Instant, usize)], probed: &[bool]) -> Bursts {
+    /// probe answers, `answered` the copies sent as answers) split by the
+    /// query they answered (#442). Copies in a row that answer one query
+    /// are one burst: the responder sent its answer several times for one
+    /// question; only answer copies count toward it (#567). A repeat within
+    /// a second that isn't part of a burst (a new query's answer, or
+    /// unsolicited) is `unexplained`, judged only where the later round
+    /// starts with an answer copy, measured from the round before of any
+    /// section.
+    fn bursts(
+        &self,
+        rec: &RawRecord,
+        copies: &[(Instant, usize)],
+        probed: &[bool],
+        answered: &[bool],
+    ) -> Bursts {
         let triggers: Vec<Option<Instant>> = copies
             .iter()
             .map(|(at, packet)| self.trigger_at(rec, *at, *packet))
@@ -695,29 +734,39 @@ impl<'a> MulticastIndex<'a> {
         // trigger (a querier sending several questions in packets a few ms
         // apart is one round; measured from the first, so rounds can't
         // chain), and it was sent within a second of the round's first
-        // copy (only then is it a repeat at all).
+        // copy (only then is it a repeat at all). An answer copy doesn't
+        // join a round of additional copies only (#567): it went out
+        // after the record was already multicast for that round, so it
+        // starts its own round and its gap from them is judged.
         let mut rounds: Vec<(usize, usize)> = Vec::new();
         let mut first = 0;
+        let mut round_answered = answered.first().copied().unwrap_or(false);
         for k in 1..copies.len() {
             let joins = !probed[k]
                 && !probed[first]
                 && copies[k].0 - copies[first].0 < MIN_GAP
+                && (round_answered || !answered[k])
                 && match (triggers[k], triggers[first]) {
                     (Some(a), Some(b)) => a.max(b) - a.min(b) <= REPLY_DELAY,
                     _ => false,
                 };
-            if !joins {
+            if joins {
+                round_answered |= answered[k];
+            } else {
                 rounds.push((first, k));
                 first = k;
+                round_answered = answered[k];
             }
         }
         rounds.push((first, copies.len()));
         let mut b = Bursts::default();
         for &(first, end) in &rounds {
-            let n = end - first;
-            if n > 1 {
-                b.per_query = b.per_query.max(n);
-                b.span = b.span.max(copies[end - 1].0 - copies[first].0);
+            // A round's answer copies: several are one answer sent several
+            // times for one query; additional copies make no burst.
+            let sent: Vec<usize> = (first..end).filter(|&k| answered[k]).collect();
+            if let (true, Some(&a), Some(&z)) = (sent.len() > 1, sent.first(), sent.last()) {
+                b.per_query = b.per_query.max(sent.len());
+                b.span = b.span.max(copies[z].0 - copies[a].0);
                 b.queries.extend(triggers[first]);
             }
         }
@@ -731,7 +780,7 @@ impl<'a> MulticastIndex<'a> {
         // tolerance.
         b.unexplained = rounds
             .windows(2)
-            .filter(|w| !probed[w[1].0])
+            .filter(|w| !probed[w[1].0] && answered[w[1].0])
             .filter_map(|w| {
                 let (prev, cur) = (w[0].0, w[1].0);
                 let answers = triggers[prev].is_some() && triggers[cur].is_some() && !probed[prev];
@@ -740,7 +789,16 @@ impl<'a> MulticastIndex<'a> {
                 } else {
                     MIN_GAP
                 };
-                let gap = copies[cur].0 - copies[prev].0;
+                // From the record's last multicast before this round
+                // (#567): the round before's first copy, or a later
+                // additional copy in it, as `LastMCTime` moves with every
+                // send in mDNSResponder. A burst's duplicate answers stay
+                // with the copies-per-query count.
+                let since = (w[0].0..w[0].1)
+                    .filter(|&k| !answered[k])
+                    .map(|k| copies[k].0)
+                    .fold(copies[prev].0, Instant::max);
+                let gap = copies[cur].0 - since;
                 (gap < floor).then_some(gap)
             })
             .min();
@@ -1068,14 +1126,27 @@ impl<'a> MulticastIndex<'a> {
     pub fn check(&self, service: &str, rec: &RawRecord, out: &mut Vec<Anomaly>) {
         // Sent once (or never): nothing repeats.
         let key = send_key(rec);
-        let (Some(copies), Some(Grouped { probed, bursts, .. })) =
-            (self.sends.get(&key), self.grouped.get(&key))
+        let (
+            Some(copies),
+            Some(Grouped {
+                probed,
+                answered,
+                bursts,
+                ..
+            }),
+        ) = (self.sends.get(&key), self.grouped.get(&key))
         else {
             return;
         };
-        // A probe answer may come early, but it is still a multicast:
-        // the next copy must wait a second after it (RFC 6762 §6).
-        let sends = copies.iter().zip(probed).map(|((at, _), p)| (*at, *p));
+        // The copies judged against the floor: answers (#567), probe
+        // answers aside. A probe answer may come early, and an additional
+        // copy is not judged, but both are still multicasts: the next
+        // answer must wait a second after them (RFC 6762 §6).
+        let judged_copy: Vec<bool> = probed.iter().zip(answered).map(|(p, a)| !p && *a).collect();
+        let sends = copies
+            .iter()
+            .zip(&judged_copy)
+            .map(|((at, _), j)| (*at, !j));
         let Some(rep) = repeats_except(sends.collect()) else {
             return;
         };
@@ -1093,21 +1164,22 @@ impl<'a> MulticastIndex<'a> {
         } else {
             String::new()
         };
-        // What drove the repeats: probe answers answered the probe.
+        // What drove the repeats, from the judged copies: probe answers
+        // answered the probe.
         let trigger = copies
             .iter()
-            .zip(probed)
+            .zip(&judged_copy)
             .rev()
-            .filter(|(_, p)| !**p)
+            .filter(|(_, j)| **j)
             .find_map(|((at, packet), _)| self.trigger(rec, *at, *packet))
             .map(|t| format!(", answering {t}"))
             .unwrap_or_default();
-        // How many judged copies (probe answers aside) followed one of
-        // our own queries (#431): did mex provoke the repeats?
+        // How many judged copies followed one of our own queries (#431):
+        // did mex provoke the repeats?
         let judged: Vec<&(Instant, usize)> = copies
             .iter()
-            .zip(probed)
-            .filter(|(_, p)| !**p)
+            .zip(&judged_copy)
+            .filter(|(_, j)| **j)
             .map(|(copy, _)| copy)
             .collect();
         let after_own = judged
