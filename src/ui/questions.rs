@@ -259,7 +259,7 @@ pub(super) fn question_source_label(source: &SocketAddr, book: &AddressBook) -> 
     if *source == crate::app::SELF_SOURCE {
         return crate::app::SELF_SOURCE_LABEL.to_string();
     }
-    let device = book.resolve(source.ip()).map(|d| d.display());
+    let device = book.resolve_label(&source.to_string()).map(|d| d.display());
     match (crate::anomalies::is_one_shot_querier(source), device) {
         (true, Some(name)) => format!("{source} (one-shot, {name})"),
         (true, None) => format!("{source} (one-shot)"),

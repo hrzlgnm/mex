@@ -472,7 +472,7 @@ fn analyze_full(
     answers: &[RawRecord],
     events: &[Event],
     own: &[OwnSend],
-    device_names: HashMap<std::net::IpAddr, DeviceLabel>,
+    device_names: HashMap<(std::net::IpAddr, String, u32), DeviceLabel>,
     hosts: &[&str],
 ) -> Vec<Anomaly> {
     let rows: Vec<&RawRecord> = answers.iter().collect();
@@ -502,10 +502,10 @@ fn analyze_full(
     analyze_observations(&snap, events, own, &[])
 }
 
-/// The repeater device, its host heading the pane.
-fn repeater_device() -> HashMap<std::net::IpAddr, DeviceLabel> {
+/// The repeater device, its host heading the pane (on eth0, like its answers).
+fn repeater_device() -> HashMap<(std::net::IpAddr, String, u32), DeviceLabel> {
     [(
-        responder().ip(),
+        (responder().ip(), "eth0".to_string(), 2),
         DeviceLabel {
             id: "repeater".to_string(),
             name: "Repeater.local".to_string(),
@@ -803,7 +803,9 @@ fn two_responders_and_v4_v6_are_judged_separately() {
     events.extend(storm(at, &a6, 0, 250, 41));
     events.sort_by_key(|ev| ev.received_at);
     let mut names = repeater_device();
-    names.insert(v6.ip(), names[&responder().ip()].clone());
+    let v4key = (responder().ip(), "eth0".to_string(), 2);
+    let v6key = (v6.ip(), "eth0".to_string(), 2);
+    names.insert(v6key, names[&v4key].clone());
     let found = analyze_full(
         &[cached(&a), cached(&a6)],
         &events,

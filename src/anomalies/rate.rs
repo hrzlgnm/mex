@@ -410,8 +410,9 @@ pub(super) struct MulticastIndex<'a> {
     /// Each record with copies that answered only queries already
     /// listing it (#443), and how many.
     ignored: Vec<(&'a RawRecord, usize)>,
-    /// Device names behind source addresses, for naming a trigger.
-    device_names: &'a HashMap<IpAddr, DeviceLabel>,
+    /// Device names behind sources (address plus ingress interface),
+    /// for naming triggers and responders.
+    device_names: &'a HashMap<(IpAddr, String, u32), DeviceLabel>,
     /// Each device's display name, by identity: an exact match's name
     /// beats an inferred (`~`) one, so the name doesn't depend on which
     /// address asked last.
@@ -423,7 +424,7 @@ pub(super) struct MulticastIndex<'a> {
 
 /// One display name per device identity: an exact match's name over an
 /// inferred one (`~`-prefixed), then the alphabetically first.
-fn display_names(devices: &HashMap<IpAddr, DeviceLabel>) -> HashMap<&str, &str> {
+fn display_names(devices: &HashMap<(IpAddr, String, u32), DeviceLabel>) -> HashMap<&str, &str> {
     let mut out: HashMap<&str, &str> = HashMap::new();
     for d in devices.values() {
         out.entry(d.id.as_str())
@@ -441,7 +442,7 @@ impl<'a> MulticastIndex<'a> {
     pub fn new(
         events: &'a [Event],
         own_sends: &'a [OwnSend],
-        device_names: &'a HashMap<IpAddr, DeviceLabel>,
+        device_names: &'a HashMap<(IpAddr, String, u32), DeviceLabel>,
     ) -> Self {
         let mut sends: HashMap<SendKey, Vec<(Instant, usize)>> = HashMap::new();
         // One record per identity, for the known-answer check below.
@@ -476,7 +477,9 @@ impl<'a> MulticastIndex<'a> {
                             at: ev.received_at,
                             packet: i,
                         });
-                    if let Some(device) = device_names.get(&q.source.ip()) {
+                    if let Some(device) =
+                        device_names.get(&(q.source.ip(), q.iface.clone(), q.ifindex))
+                    {
                         device_askers
                             .entry((
                                 device.id.clone(),
@@ -643,7 +646,9 @@ impl<'a> MulticastIndex<'a> {
         }
         let askings: Vec<&RawRecord> = foreign.into_iter().map(|(_, q)| q).collect();
         let device = askings.iter().find_map(|q| {
-            let device = self.device_names.get(&q.source.ip())?;
+            let device = self
+                .device_names
+                .get(&(q.source.ip(), q.iface.clone(), q.ifindex))?;
             let key = (
                 device.id.clone(),
                 q.name.to_ascii_lowercase(),
@@ -761,7 +766,9 @@ impl<'a> MulticastIndex<'a> {
     /// identity (host id), not its display name: two devices can share a
     /// short name. Unknown ones by address.
     fn responder(&self, rec: &RawRecord, hosts: &HashSet<&str>) -> (String, String, String) {
-        let device = self.device_names.get(&rec.source.ip());
+        let device = self
+            .device_names
+            .get(&(rec.source.ip(), rec.iface.clone(), rec.ifindex));
         let owner = match device {
             Some(d) if hosts.contains(d.id.as_str()) => d.id.clone(),
             _ => UNATTRIBUTED_SERVICE.to_string(),

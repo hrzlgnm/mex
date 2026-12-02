@@ -342,9 +342,10 @@ pub struct Snapshot<'a> {
     /// hostname), host id form: who may own a per-responder finding
     /// (bursts, known answers) instead of `unattributed` (#489).
     pub claimed_hosts: HashSet<String>,
-    /// Devices behind responder and querier IPs (#246), for finding
-    /// messages only: never part of a finding's identity.
-    pub device_names: HashMap<std::net::IpAddr, DeviceLabel>,
+    /// Devices behind responder and querier sources (#246), keyed by
+    /// address plus ingress interface: for finding messages only, never
+    /// part of a finding's identity.
+    pub device_names: HashMap<(std::net::IpAddr, String, u32), DeviceLabel>,
 }
 
 /// The device behind a source address, as finding messages name it.
@@ -424,7 +425,7 @@ fn is_live(rec: &RawRecord, now: Instant) -> bool {
 /// (e.g. `fritz.box` from a mesh: an observation, not a violation).
 fn check_conflicting_answers(
     view: &HostAddressView<'_>,
-    names: &HashMap<std::net::IpAddr, DeviceLabel>,
+    names: &HashMap<(std::net::IpAddr, String, u32), DeviceLabel>,
     now: Instant,
     out: &mut Vec<Anomaly>,
 ) {
@@ -490,9 +491,11 @@ fn check_conflicting_answers(
         let responders: Vec<Responder> = by_set
             .into_iter()
             .map(|(addrs, sources)| Responder {
-                name: sources
-                    .iter()
-                    .find_map(|(s, _)| names.get(&s.ip()).map(|d| d.name.clone())),
+                name: sources.iter().find_map(|(s, _)| {
+                    names
+                        .get(&(s.ip(), iface.clone(), ifindex))
+                        .map(|d| d.name.clone())
+                }),
                 sources: sources.into_iter().map(|(_, label)| label).collect(),
                 addresses: addrs.into_iter().collect(),
             })

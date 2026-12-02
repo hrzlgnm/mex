@@ -42,7 +42,7 @@ impl App {
     }
 
     pub(super) fn dump_answer_row(rec: &browse::RawRecord, book: &AddressBook) -> dump::DumpAnswer {
-        let device = book.resolve(rec.source.ip());
+        let device = book.resolve(rec.source.ip(), &rec.iface, rec.ifindex);
         dump::DumpAnswer {
             source_names: device.as_ref().map(|d| d.names.clone()).unwrap_or_default(),
             source_name_inferred: device.as_ref().is_some_and(|d| d.inferred),
@@ -75,9 +75,10 @@ impl App {
     }
 
     pub(super) fn dump_question_row(q: &QuestionRow, book: &AddressBook) -> dump::DumpQuestion {
-        // Our own inferred sends stay `self`, unnamed.
+        // Our own inferred sends stay `self`, unnamed. Rows carry no
+        // ingress interface, so display resolution falls back by label.
         let device = (q.2 != SELF_SOURCE)
-            .then(|| book.resolve(q.2.ip()))
+            .then(|| book.resolve_label(&q.2.to_string()))
             .flatten();
         dump::DumpQuestion {
             source_names: device.as_ref().map(|d| d.names.clone()).unwrap_or_default(),

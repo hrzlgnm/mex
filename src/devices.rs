@@ -12,12 +12,13 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use crate::browse::RawRecord;
 
-/// Live address announcements: (address, owner name, announcing IP).
+/// Live address announcements: (address, owner name, announcing IP,
+/// ingress interface name and index).
 pub struct AddressBook {
-    entries: Vec<(IpAddr, String, IpAddr)>,
+    entries: Vec<(IpAddr, String, IpAddr, String, u32)>,
     /// Dedup for `entries`: a book is built twice per frame, so adding
     /// must stay linear in the record count.
-    seen: HashSet<(IpAddr, String, IpAddr)>,
+    seen: HashSet<(IpAddr, String, IpAddr, String, u32)>,
     /// Hosts-pane group keys: preferred when several names tie.
     host_keys: HashSet<String>,
 }
@@ -79,20 +80,25 @@ impl AddressBook {
         if owner.is_empty() {
             return;
         }
-        let entry = (addr, owner, rec.source.ip());
+        let entry = (addr, owner, rec.source.ip(), rec.iface.clone(), rec.ifindex);
         if self.seen.insert(entry.clone()) {
             self.entries.push(entry);
         }
     }
 
-    /// Device behind a source IP (port and zone ignored): an exact
-    /// match first, then, for IPv6 link-local sources only, an
-    /// interface-ID match against global/ULA AAAA (inferred). Names
-    /// announced by the source itself win over third-party (proxy)
-    /// announcements.
-    pub fn resolve(&self, ip: IpAddr) -> Option<DeviceName> {
-        let exact: Vec<&(IpAddr, String, IpAddr)> =
-            self.entries.iter().filter(|(a, _, _)| *a == ip).collect();
+    /// Device behind a source (address plus ingress interface): an exact
+    /// match on the interface first, then, for IPv6 link-local sources
+    /// only, an interface-ID match against global/ULA AAAA on that same
+    /// interface (inferred). Names announced by the source itself win over
+    /// third-party (proxy) announcements. No fallback to other
+    /// interfaces: without a reliable match on that interface the source
+    /// stays unnamed rather than taking a host from another link.
+    pub fn resolve(&self, ip: IpAddr, iface: &str, ifindex: u32) -> Option<DeviceName> {
+        let exact: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+            .entries
+            .iter()
+            .filter(|(a, _, _, f, i)| *a == ip && *f == iface && *i == ifindex)
+            .collect();
         if !exact.is_empty() {
             return Some(self.rank(ip, exact, false));
         }
@@ -103,12 +109,16 @@ impl AddressBook {
             return None;
         }
         let iid = interface_id(v6);
-        let inferred: Vec<&(IpAddr, String, IpAddr)> = self
+        let inferred: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
             .entries
             .iter()
-            .filter(|(a, _, _)| match a {
-                IpAddr::V6(a) => is_global_or_ula(*a) && interface_id(*a) == iid,
-                IpAddr::V4(_) => false,
+            .filter(|(a, _, _, f, i)| {
+                *f == iface
+                    && *i == ifindex
+                    && match a {
+                        IpAddr::V6(a) => is_global_or_ula(*a) && interface_id(*a) == iid,
+                        IpAddr::V4(_) => false,
+                    }
             })
             .collect();
         if inferred.is_empty() {
@@ -120,8 +130,70 @@ impl AddressBook {
 
     /// Device behind a source label as findings and rows carry it
     /// (`1.2.3.4:5353`, `…@eth0`, `[fe80::1%2]:5353`, `[fe80::1]:5353%eth0`).
+    /// The label carries the interface name but not its index, so this
+    /// matches by address and interface name (any index) for display;
+    /// the analyzer resolves with the full interface instead. Link-local
+    /// sources fall back to an interface-ID match like `resolve` does.
     pub fn resolve_label(&self, label: &str) -> Option<DeviceName> {
-        self.resolve(parse_source_ip(label)?)
+        let ip = parse_source_ip(label)?;
+        let iface = parse_source_iface(label).unwrap_or_default();
+        let exact: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+            .entries
+            .iter()
+            .filter(|(a, _, _, f, _)| *a == ip && *f == iface)
+            .collect();
+        if !exact.is_empty() {
+            return Some(self.rank(ip, exact, false));
+        }
+        if let IpAddr::V6(v6) = ip {
+            if is_link_local(v6) {
+                let iid = interface_id(v6);
+                let inferred: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+                    .entries
+                    .iter()
+                    .filter(|(a, _, _, f, _)| {
+                        *f == iface
+                            && match a {
+                                IpAddr::V6(a) => is_global_or_ula(*a) && interface_id(*a) == iid,
+                                IpAddr::V4(_) => false,
+                            }
+                    })
+                    .collect();
+                if !inferred.is_empty() {
+                    return Some(self.rank(ip, inferred, true));
+                }
+                // Unnamed link-local labels fall back across interfaces,
+                // like the exact case below; named ones stay strict.
+                if iface.is_empty() {
+                    let any: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+                        .entries
+                        .iter()
+                        .filter(|(a, _, _, _, _)| match a {
+                            IpAddr::V6(a) => is_global_or_ula(*a) && interface_id(*a) == iid,
+                            IpAddr::V4(_) => false,
+                        })
+                        .collect();
+                    if !any.is_empty() {
+                        return Some(self.rank(ip, any, true));
+                    }
+                }
+            }
+        }
+        // Unnamed labels (no `@iface`) fall back to any interface, since
+        // the display carries no index to tell unnamed links apart; named
+        // labels stay strict to their link.
+        if !iface.is_empty() {
+            return None;
+        }
+        let any: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+            .entries
+            .iter()
+            .filter(|(a, _, _, _, _)| *a == ip)
+            .collect();
+        if any.is_empty() {
+            return None;
+        }
+        Some(self.rank(ip, any, false))
     }
 
     /// Order candidates: the source's own announcements first, then
@@ -129,11 +201,11 @@ impl AddressBook {
     fn rank(
         &self,
         source: IpAddr,
-        found: Vec<&(IpAddr, String, IpAddr)>,
+        found: Vec<&(IpAddr, String, IpAddr, String, u32)>,
         inferred: bool,
     ) -> DeviceName {
         let mut ranked: Vec<(bool, bool, bool, String, String)> = Vec::new();
-        for (_, owner, announcer) in found {
+        for (_, owner, announcer, _, _) in found {
             let key = crate::anomalies::host_id(owner);
             let own = *announcer == source;
             if let Some(existing) = ranked.iter_mut().find(|r| r.3 == key) {
@@ -155,6 +227,30 @@ impl AddressBook {
             inferred,
         }
     }
+}
+
+/// Interface name of a source label, when it carries one (`@eth0`,
+/// `%eth0`): `None` for bare addresses. The label carries no interface
+/// index, so display resolution matches by name only.
+pub fn parse_source_iface(label: &str) -> Option<String> {
+    let label = label.trim();
+    for sep in ['@', '%'] {
+        if let Some(at) = label.rfind(sep) {
+            let after = &label[at + 1..];
+            // A zone (`%2`) or port suffix is not a name; only `@name`
+            // and `%name` (non-numeric, no `]` after) count. Scope IDs
+            // (`[fe80::1%2]:5353`) parse as part of the address, so they
+            // never reach here as a trailing suffix.
+            if !after.is_empty()
+                && !after.contains(']')
+                && !after.contains(':')
+                && after.bytes().any(|b| b.is_ascii_alphabetic())
+            {
+                return Some(after.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// IP of a source label, ignoring the port and any `@iface` / `%iface`
