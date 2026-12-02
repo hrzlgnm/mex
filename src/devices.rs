@@ -149,8 +149,10 @@ impl AddressBook {
             if !exact.is_empty() {
                 return Some(self.rank(ip, exact, false));
             }
-            if let IpAddr::V6(v6) = ip {
-                if is_link_local(v6) {
+            // Scopes only parse from IPv6 labels, so `ip` is link-local
+            // or global here; anything else falls through to `None`.
+            match ip {
+                IpAddr::V6(v6) if is_link_local(v6) => {
                     let iid = interface_id(v6);
                     let inferred: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
                         .entries
@@ -169,6 +171,7 @@ impl AddressBook {
                         return Some(self.rank(ip, inferred, true));
                     }
                 }
+                _ => {}
             }
             return None;
         }
@@ -375,32 +378,6 @@ mod tests {
     /// `Other.local` (`eth1`).
     #[test]
     fn bare_link_local_label_prefers_exact_owner_over_iid_match() {
-        use crate::browse::{rtype, RawRecord, RecordSection};
-        use std::time::Instant;
-        fn aaaa(name: &str, addr: &str, source: &str, iface: &str, ifindex: u32) -> RawRecord {
-            RawRecord {
-                name: name.to_string(),
-                owner_labels: vec![],
-                ptr_target_labels: None,
-                rtype: rtype::AAAA,
-                rtype_str: "AAAA".to_string(),
-                flush_bit: false,
-                qu: false,
-                invalid_utf8: false,
-                ttl: 120,
-                rdata: addr.to_string(),
-                wire: Vec::new(),
-                source: source.parse().unwrap(),
-                iface: iface.to_string(),
-                ifindex,
-                dst_is_multicast: true,
-                section: RecordSection::Answer,
-                received_at: Instant::now(),
-                trigger: None,
-                rdata_digest: None,
-                topology_flushed_at: None,
-            }
-        }
         let mut book = AddressBook::new(HashSet::new());
         book.add(&aaaa(
             "Exact.local.",
@@ -419,5 +396,176 @@ mod tests {
         let found = book.resolve_label("[fe80::1]:5353").expect("resolves");
         assert_eq!(found.names, ["Exact.local".to_string()]);
         assert!(!found.inferred);
+    }
+
+    /// The same address announced on two isolated links resolves per
+    /// link, and an unknown interface resolves to nothing: no host is
+    /// borrowed from another link.
+    #[test]
+    fn same_address_on_two_links_resolves_per_link() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&a("A.local.", "192.168.1.9", "192.168.1.9:5353", "eth0", 3));
+        book.add(&a(
+            "B.local.",
+            "192.168.1.9",
+            "192.168.1.9:5353",
+            "wlan0",
+            4,
+        ));
+        let ip: IpAddr = "192.168.1.9".parse().unwrap();
+        assert_eq!(
+            book.resolve(ip, "eth0", 3).map(|d| d.names),
+            Some(vec!["A.local".to_string()])
+        );
+        assert_eq!(
+            book.resolve(ip, "wlan0", 4).map(|d| d.names),
+            Some(vec!["B.local".to_string()])
+        );
+        assert_eq!(book.resolve(ip, "eth0", 99), None);
+        // Link-local inference stays on the same interface too.
+        book.add(&aaaa("H.local.", "fd00::7", "192.168.1.9:5353", "eth0", 3));
+        let v6: IpAddr = "fe80::7".parse().unwrap();
+        let inferred = book.resolve(v6, "eth0", 3).expect("infers");
+        assert_eq!(inferred.names, ["H.local".to_string()]);
+        assert!(inferred.inferred);
+        assert_eq!(book.resolve(v6, "wlan0", 4), None);
+    }
+
+    /// A numeric scope identifies the interface by index: `[fe80::9%2]`
+    /// matches entries on index 2 whatever their name, and misses
+    /// nothing on other indices.
+    #[test]
+    fn scoped_labels_resolve_by_interface_index() {
+        assert_eq!(parse_source_scope("[fe80::1%2]:5353"), Some(2));
+        assert_eq!(parse_source_scope("[fe80::1]:5353%eth0"), None);
+        assert_eq!(parse_source_scope("192.168.1.5:5353"), None);
+        assert_eq!(parse_source_scope("self"), None);
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&aaaa(
+            "Scoped.local.",
+            "fe80::9",
+            "192.168.1.9:5353",
+            "eth9",
+            2,
+        ));
+        book.add(&aaaa(
+            "Other.local.",
+            "fd00::7",
+            "192.168.1.10:5353",
+            "eth0",
+            2,
+        ));
+        // An IPv4 entry on the same index exercises the address-type
+        // filter without matching.
+        book.add(&a(
+            "V4.local.",
+            "192.168.1.5",
+            "192.168.1.5:5353",
+            "eth9",
+            2,
+        ));
+        let found = book.resolve_label("[fe80::9%2]:5353").expect("resolves");
+        assert_eq!(found.names, ["Scoped.local".to_string()]);
+        assert!(!found.inferred);
+        // Same IID, same index, no exact address: inferred on that index.
+        let found = book.resolve_label("[fe80::7%2]:5353").expect("infers");
+        assert_eq!(found.names, ["Other.local".to_string()]);
+        assert!(found.inferred);
+        // Nothing lives on index 9.
+        assert_eq!(book.resolve_label("[fe80::9%9]:5353"), None);
+        // A scoped global address skips interface-ID matching entirely.
+        assert_eq!(book.resolve_label("[fd00::99%2]:5353"), None);
+    }
+
+    /// A bare link-local label with no exact entry still infers across
+    /// interfaces, and a bare miss resolves to nothing.
+    #[test]
+    fn bare_link_local_fallbacks() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&aaaa(
+            "Other.local.",
+            "fd00::5",
+            "192.168.1.10:5353",
+            "eth1",
+            4,
+        ));
+        let found = book.resolve_label("[fe80::5]:5353").expect("infers");
+        assert_eq!(found.names, ["Other.local".to_string()]);
+        assert!(found.inferred);
+        assert_eq!(book.resolve_label("[fe80::6]:5353"), None);
+        assert_eq!(book.resolve_label("192.168.1.99:5353"), None);
+        assert_eq!(
+            parse_source_ip("192.168.1.5"),
+            Some("192.168.1.5".parse().unwrap())
+        );
+    }
+
+    /// `add` files only live A/AAAA announcements, once.
+    #[test]
+    fn add_ignores_non_address_records_and_duplicates() {
+        let mut book = AddressBook::new(HashSet::new());
+        // Not an address record.
+        book.add(&rec(
+            rtype::SOA,
+            "fritz.box.",
+            "rdlength=49",
+            "192.168.1.1:5353",
+            "",
+            0,
+            120,
+        ));
+        // Garbage address.
+        book.add(&a("H.local.", "not-an-ip", "192.168.1.9:5353", "eth0", 3));
+        // Empty owner.
+        book.add(&a(".", "192.168.1.9", "192.168.1.9:5353", "eth0", 3));
+        assert!(book.entries.is_empty());
+        let live = a("H.local.", "192.168.1.9", "192.168.1.9:5353", "eth0", 3);
+        book.add(&live);
+        book.add(&live);
+        assert_eq!(book.entries.len(), 1);
+    }
+
+    fn aaaa(name: &str, addr: &str, source: &str, iface: &str, ifindex: u32) -> RawRecord {
+        rec(rtype::AAAA, name, addr, source, iface, ifindex, 120)
+    }
+
+    fn a(name: &str, addr: &str, source: &str, iface: &str, ifindex: u32) -> RawRecord {
+        rec(rtype::A, name, addr, source, iface, ifindex, 120)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rec(
+        rtype: u16,
+        name: &str,
+        addr: &str,
+        source: &str,
+        iface: &str,
+        ifindex: u32,
+        ttl: u32,
+    ) -> RawRecord {
+        use crate::browse::{RawRecord, RecordSection};
+        use std::time::Instant;
+        RawRecord {
+            name: name.to_string(),
+            owner_labels: vec![],
+            ptr_target_labels: None,
+            rtype,
+            rtype_str: if rtype == rtype::AAAA { "AAAA" } else { "A" }.to_string(),
+            flush_bit: false,
+            qu: false,
+            invalid_utf8: false,
+            ttl,
+            rdata: addr.to_string(),
+            wire: Vec::new(),
+            source: source.parse().unwrap(),
+            iface: iface.to_string(),
+            ifindex,
+            dst_is_multicast: true,
+            section: RecordSection::Answer,
+            received_at: Instant::now(),
+            trigger: None,
+            rdata_digest: None,
+            topology_flushed_at: None,
+        }
     }
 }

@@ -693,3 +693,51 @@ fn unattributed_entry_shows_a_storming_responder_with_no_host() {
         .iter()
         .any(|it| matches!(it, DisplayItem::Unattributed)));
 }
+
+#[test]
+fn unattributed_nameless_findings_list_without_an_empty_block() {
+    // Storms (like known answers) carry no record name: the
+    // `(unattributed)` pane lists them directly instead of under an
+    // empty block heading.
+    let mut app = App::new().unwrap();
+    let responder: std::net::SocketAddr = "192.168.1.200:5353".parse().unwrap();
+    let base = Instant::now() - Duration::from_secs(15);
+    for i in 0..41u32 {
+        let mut a = raw_record("ghost.local.", rtype::A, "A", "192.168.1.200", 120);
+        a.source = responder;
+        a.dst_is_multicast = true;
+        let mut ev = event_for(&a);
+        ev.source = responder;
+        ev.received_at = base + Duration::from_millis(250) * i;
+        for r in &mut ev.answers {
+            r.received_at = ev.received_at;
+        }
+        ingest_packet(&mut app, ev);
+    }
+    render_to_buffer(&app, 160, 40);
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Unattributed))
+        .expect("(unattributed) entry");
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+    let target = app.display_detail().expect("unattributed detail");
+    let found = app.anomalies();
+    let lines = app.answers_layout(&target, &found);
+    assert!(
+        lines.iter().any(|l| matches!(
+            l,
+            AnswerLine::Finding { anomaly, .. }
+            if anomaly.kind == anomalies::AnomalyKind::MulticastStorm
+        )),
+        "storm listed: {lines:#?}"
+    );
+    assert!(
+        !lines.iter().any(|l| matches!(
+            l,
+            AnswerLine::Block(name) if name.is_empty()
+        )),
+        "no empty block: {lines:#?}"
+    );
+}

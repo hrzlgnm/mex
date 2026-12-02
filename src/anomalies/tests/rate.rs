@@ -689,6 +689,27 @@ fn short_bursts_and_short_runs_stay_quiet_10s_is_a_storm() {
 }
 
 #[test]
+fn the_longest_qualifying_run_wins() {
+    // Three storms separated by 2 s gaps: 10 s, 12.5 s, then 10 s again.
+    // Only the longest run is reported.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut offsets: Vec<u64> = (0..41).map(|i| i * 250).collect();
+    offsets.extend((0..51).map(|i| 12000 + i * 250));
+    offsets.extend((0..41).map(|i| 26500 + i * 250));
+    let found = analyze_answers(&[cached(&a)], &sends(at, &a, &offsets));
+    let storms = storm_findings(&found);
+    assert_eq!(storms.len(), 1, "{found:#?}");
+    assert!(
+        storms[0]
+            .message
+            .contains("multicast 51 responses in 12.5 s"),
+        "{}",
+        storms[0].message
+    );
+}
+
+#[test]
 fn a_run_broken_by_a_second_gap_is_two_runs() {
     // Two 6 s runs separated by more than a second: each judged alone,
     // neither a storm.
@@ -946,7 +967,14 @@ fn a_storm_without_a_majority_trigger_names_no_question() {
 fn our_own_queries_are_named_as_the_storm_trigger() {
     let at = base();
     let a = host_a(responder(), "eth0");
-    let events = storm(at, &a, 5, 250, 81);
+    let mut events = storm(at, &a, 5, 250, 81);
+    // An earlier foreign query for the same question: our own sends are
+    // still the latest asking, so the trigger stays mex.
+    events.push(query_at(
+        at,
+        14990,
+        vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+    ));
     let own: Vec<_> = (0..81)
         .map(|i| own_at(at, i * 250, "Repeater.local", rtype::A, "eth0"))
         .collect();
@@ -963,6 +991,40 @@ fn our_own_queries_are_named_as_the_storm_trigger() {
         storms[0]
             .message
             .ends_with("answering mex (this host) asking Repeater.local. A"),
+        "{}",
+        storms[0].message
+    );
+}
+
+#[test]
+fn a_foreign_query_after_ours_wins_the_trigger() {
+    // Our own sends and another querier's queries interleave, but the
+    // foreign asking is always the latest: the storm names the querier.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let mut events = storm(at, &a, 1020, 250, 41);
+    for i in 0..41u64 {
+        events.push(query_at(
+            at,
+            15 + i * 250,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ));
+    }
+    let own: Vec<_> = (0..41)
+        .map(|i| own_at(at, i * 250, "Repeater.local", rtype::A, "eth0"))
+        .collect();
+    let found = analyze_answers_own(&[cached(&a)], &events, &own);
+    let storms = storm_findings(&found);
+    assert_eq!(storms.len(), 1, "{found:#?}");
+    assert!(
+        storms[0]
+            .message
+            .ends_with("answering 192.168.1.70:5353@eth0 asking Repeater.local. A"),
+        "{}",
+        storms[0].message
+    );
+    assert!(
+        !storms[0].message.contains("mex (this host)"),
         "{}",
         storms[0].message
     );
