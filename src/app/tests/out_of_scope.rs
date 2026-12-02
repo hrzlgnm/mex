@@ -433,6 +433,70 @@ fn a_continuation_after_a_response_is_sighted_on_its_own() {
 }
 
 #[test]
+fn a_response_on_another_iface_leaves_the_chain_open() {
+    // The chain is the querier's on eth0; its response on wlan0 does not
+    // end it, so the continuation on eth0 is still not sighted.
+    let mut app = test_service_app();
+    let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
+    let mut root = query_event("test.local.", rtype::A, "A", false, Vec::new(), querier);
+    root.questions[0].iface = "eth0".to_string();
+    root.raw_bytes = vec![0, 0, 0x02, 0, 0, 0, 0, 0];
+    app.ingest_event(&root);
+
+    let mut answer = raw_record("test.local.", rtype::A, "A", "192.168.1.9", 120);
+    answer.source = querier;
+    answer.iface = "wlan0".to_string();
+    answer.received_at = root.received_at + Duration::from_millis(5);
+    app.ingest_event(&browse::Event {
+        answers: vec![answer],
+        questions: Vec::new(),
+        query_kas: Vec::new(),
+        query_authority: Vec::new(),
+        query_additional: Vec::new(),
+        rcode: Some(0),
+        received_at: root.received_at + Duration::from_millis(5),
+        raw_bytes: Vec::new(),
+        source: querier,
+    });
+
+    let mut ka = raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500);
+    ka.section = browse::RecordSection::KnownAnswer;
+    ka.source = querier;
+    ka.iface = "eth0".to_string();
+    app.ingest_event(&browse::Event {
+        answers: Vec::new(),
+        questions: Vec::new(),
+        query_kas: vec![ka],
+        query_authority: Vec::new(),
+        query_additional: Vec::new(),
+        rcode: None,
+        received_at: root.received_at + Duration::from_millis(10),
+        raw_bytes: vec![0, 0, 0x00, 0, 0, 0, 0, 0],
+        source: querier,
+    });
+
+    assert!(app.sightings.is_empty(), "{:#?}", app.sightings);
+}
+
+#[test]
+fn an_incomplete_chain_is_not_kept_once_overdue() {
+    // A TC query whose continuation never comes must not stay open for
+    // the session: the next packet after the gap lets it go.
+    let mut app = test_service_app();
+    let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
+    let mut root = query_event("test.local.", rtype::A, "A", false, Vec::new(), querier);
+    root.raw_bytes = vec![0, 0, 0x02, 0, 0, 0, 0, 0];
+    app.ingest_event(&root);
+    assert_eq!(app.known_answer_chains.open.len(), 1);
+
+    let other: SocketAddr = "192.168.1.10:5353".parse().unwrap();
+    let mut later = query_event("other.local.", rtype::A, "A", false, Vec::new(), other);
+    later.received_at = root.received_at + anomalies::MIN_GAP + Duration::from_millis(1);
+    app.ingest_event(&later);
+    assert!(app.known_answer_chains.open.is_empty());
+}
+
+#[test]
 fn nsec_question_is_finding_any_question_is_row() {
     let mut app = test_service_app();
     let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();

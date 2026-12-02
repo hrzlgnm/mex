@@ -59,22 +59,15 @@ repeat it (RFC 6762 §7.1 "Known-Answer Suppression"). mex lists shared
 PTRs only.
 _Avoid_: cached answer (in a query)
 
-**Truncated Known-Answer list** (_mex_):
-A query listing only as many of a question's known answers as fit one
-packet, the rest left out: the first step of RFC 6762 §7.2
-"Multipacket Known-Answer Suppression", without the TC bit and the
-follow-up Known-Answer packets §7.2 continues with (#544). Responders
-may answer the records left out, though mex holds them. mex analyses an
-incoming chain (see Known-Answer chain), but still does not send one.
-_Avoid_: shed, dropped known answers
-
 **Known-Answer chain** (_mex_):
-An incoming truncated query (TC bit set) and the question-less
-Known-Answer packets continuing it (RFC 6762 §7.2). It is analysed as
-one query: its known answers count for `known-answer-ignored`, it is the
-trigger for a deferred answer, and a continuation packet is never
-reported on its own.
-_Avoid_: multipacket query, follow-up query
+A truncated query (TC bit set) and the question-less Known-Answer
+packets continuing it, TC on every packet but the last (RFC 6762 §7.2
+"Multipacket Known-Answer Suppression"). mex sends one for a question
+whose known answers don't fit one packet, every known answer included,
+and analyses an incoming one as one query: its known answers count for
+`known-answer-ignored`, it is the trigger for a deferred answer, and a
+continuation packet is never reported on its own.
+_Avoid_: multipacket query, follow-up query, truncated Known-Answer list
 
 ## Service discovery
 

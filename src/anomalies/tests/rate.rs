@@ -1446,6 +1446,99 @@ fn a_response_from_the_querier_ends_its_chain() {
 }
 
 #[test]
+fn a_response_from_the_querier_on_another_iface_leaves_its_chain_open() {
+    // The chain is the querier's on eth0; what it sends on wlan0 says
+    // nothing about it.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        response_at(at, 5, vec![host_a(querier(), "wlan0")]),
+        continuation_at(at, 10, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn a_continuation_after_the_answer_at_the_same_instant_does_not_count() {
+    // Equal receive times keep packet order: the responder had not seen
+    // a known answer that arrived after its answer.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        response_at(at, 450, vec![a.clone()]),
+        continuation_at(at, 450, querier(), false, vec![known(&a, 120)]),
+    ];
+    assert!(known_answer_findings(&analyze_answers(&[cached(&a)], &events)).is_empty());
+    // The same continuation just before the answer counts.
+    let events = vec![
+        truncated(asking_with(at, 0, Vec::new())),
+        continuation_at(at, 450, querier(), false, vec![known(&a, 120)]),
+        response_at(at, 450, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+}
+
+#[test]
+fn our_own_continuation_known_answers_count() {
+    // mex sends a dense PTR question as a chain (RFC 6762 §7.2): a known
+    // answer only its question-less continuation lists still counts.
+    let at = base();
+    let mut ptr = rec_with(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "Inst._http._tcp.local.",
+        4500,
+        false,
+        true,
+        RecordSection::Answer,
+    );
+    ptr.source = responder();
+    ptr.iface = "eth0".to_string();
+    ptr.ifindex = 2;
+    let events = vec![response_at(at, 450, vec![ptr.clone()])];
+    let mut root = own_at(at, 0, "_http._tcp.local", rtype::PTR, "eth0");
+    root.tc = true;
+    root.known_answers = vec![(
+        "_http._tcp.local".to_string(),
+        "Other._http._tcp.local".to_string(),
+        4500,
+    )];
+    // The same chain on wlan0 between them belongs to another interface.
+    let mut elsewhere = own_at(at, 0, "_http._tcp.local", rtype::PTR, "wlan0");
+    elsewhere.tc = true;
+    let mut continuation = own_at(at, 1, "_http._tcp.local", rtype::PTR, "eth0");
+    continuation.questions.clear();
+    continuation.known_answers = vec![(
+        "_http._tcp.local".to_string(),
+        "Inst._http._tcp.local".to_string(),
+        4500,
+    )];
+    let sends = [root.clone(), elsewhere, continuation.clone()];
+    let found = analyze_answers_own(&[cached(&ptr)], &events, &sends);
+    assert_eq!(known_answer_findings(&found).len(), 1, "{found:#?}");
+    // A question-less packet after a packet without TC is no
+    // continuation: answering the question is right.
+    root.tc = false;
+    let found = analyze_answers_own(
+        &[cached(&ptr)],
+        &events,
+        &[root.clone(), continuation.clone()],
+    );
+    assert!(known_answer_findings(&found).is_empty(), "{found:#?}");
+    // Nor is a continuation sent after the answer.
+    root.tc = true;
+    continuation.sent_at = at + Duration::from_millis(500);
+    let found = analyze_answers_own(&[cached(&ptr)], &events, &[root, continuation]);
+    assert!(known_answer_findings(&found).is_empty(), "{found:#?}");
+}
+
+#[test]
 fn a_questionless_packet_without_known_answers_ends_the_chain() {
     let at = base();
     let a = host_a(responder(), "eth0");

@@ -135,9 +135,10 @@ fn known_answers_with_spaces_are_sent() {
 }
 
 #[test]
-fn oversized_ka_list_truncates_but_keeps_question() {
-    // A dense network must not EMSGSIZE the refresh into silence:
-    // the Known-Answer list truncated to the packet cap, question intact.
+fn oversized_ka_list_opens_a_tc_chain_with_the_question() {
+    // A dense network must not EMSGSIZE the refresh into silence: the
+    // first packet fits the cap, asks the question and sets TC, the
+    // rest of the Known-Answer list following it (RFC 6762 §7.2).
     let kas: Vec<KnownAnswer> = (0..2000)
         .map(|i| KnownAnswer {
             target: format!("instance-{i:05}._http._tcp.local"),
@@ -167,6 +168,7 @@ fn oversized_ka_list_truncates_but_keeps_question() {
     .unwrap();
     assert_eq!(ev.questions.len(), 1);
     assert_eq!(ev.questions[0].name, "_http._tcp.local.");
+    assert!(ev.is_truncated_query());
     assert!(!ev.query_kas.is_empty());
     assert!(ev.query_kas.len() < 2000);
 }
@@ -651,31 +653,25 @@ fn dense_ptr_query() -> QueryRequest {
 fn encode_failure_ends_the_query_at_either_build() {
     // The first build fails outright.
     assert!(encode_query_into(&mut LimitedSink::new(0), &ptr_query(), "").is_none());
-    // The oversized first build fits the budget exactly; the first
-    // known-answer truncation retry then fails. The budget is what the
-    // build writes, not the packet length: the codec writes each
-    // RDLENGTH twice (a placeholder, then the value).
+    // A chain whose last build fails leaves not at all, its first packet
+    // included: a TC query whose continuations never follow would keep
+    // responders waiting. The budget is what the builds write, not the
+    // packet lengths: the codec writes each RDLENGTH twice (a
+    // placeholder, then the value).
     let req = dense_ptr_query();
-    let qname = wire_name(&req.name).unwrap();
-    let kas: Vec<_> = req
-        .known_answers
-        .iter()
-        .map(|ka| (wire_name(&ka.target).unwrap(), ka.ttl))
-        .collect();
     let mut probe = LimitedSink::new(usize::MAX);
-    let first = build_query_into(&mut probe, &qname, req.record_type, req.qu, &kas).unwrap();
-    assert!(first.len() > MAX_QUERY_BYTES, "the retry path is taken");
-    let first_writes = usize::MAX - probe.budget;
-    assert!(encode_query_into(&mut LimitedSink::new(first_writes), &req, "").is_none());
-    // With room to spare, the retries succeed as before.
-    assert!(encode_query_into(&mut LimitedSink::new(usize::MAX), &req, "").is_some());
+    assert!(encode_query_into(&mut probe, &req, "").is_some());
+    let all_writes = usize::MAX - probe.budget;
+    assert!(encode_query_into(&mut LimitedSink::new(all_writes - 1), &req, "").is_none());
+    // With room to spare, the chain encodes.
+    assert!(encode_query_into(&mut LimitedSink::new(all_writes), &req, "").is_some());
 }
 
 #[test]
-fn a_truncated_known_answer_list_keeps_as_many_as_fit() {
-    // Every known answer left out may draw an answer mex already holds,
-    // so a question too large alone keeps the longest prefix that fits,
-    // not a halving of it (#542).
+fn a_chain_packet_holds_as_many_known_answers_as_fit() {
+    // A chain's first packet holds the longest prefix that fits, not a
+    // halving of it (#542): the fewer packets, the sooner responders
+    // have the whole list.
     let req = dense_ptr_query();
     let bytes = encode_query(&req, "").unwrap();
     assert!(bytes.len() <= MAX_QUERY_BYTES);
@@ -692,7 +688,7 @@ fn a_truncated_known_answer_list_keeps_as_many_as_fit() {
 
 #[test]
 fn a_reused_in_memory_sink_starts_each_packet_fresh() {
-    // Truncation retries reuse the sink: a packet must not carry the
+    // The chain's fitting retries reuse the sink: a packet must not carry the
     // previous one's length as leading zeros.
     let qname = wire_name("_http._tcp.local").unwrap();
     let mut sink = std::io::Cursor::new(Vec::new());
@@ -977,10 +973,9 @@ fn a_large_batch_never_needs_ip_fragments() {
 
 #[test]
 fn own_send_reports_only_the_known_answers_on_the_wire() {
-    // A question too large alone has its Known-Answer list truncated.
-    // `known-answer-ignored` reads `OwnSend::known_answers`, so one left
-    // out must not be reported: a responder answering it did nothing
-    // wrong.
+    // A question too large alone leaves as a chain. `known-answer-ignored`
+    // reads `OwnSend::known_answers`, so each packet reports exactly the
+    // known answers it carried, and the chain reports every one.
     let batch = [dense_ptr_query()];
     let sent = send_on_all_interfaces(
         &FakeSocket::default(),
@@ -1009,6 +1004,9 @@ fn own_send_reports_only_the_known_answers_on_the_wire() {
             .collect();
         assert_eq!(reported, on_wire);
     }
+    let reported: usize = sent.iter().map(|own| own.known_answers.len()).sum();
+    assert_eq!(reported, 2000, "every known answer reported once");
+    assert!(sent[1..].iter().all(|own| own.questions.is_empty()));
 }
 
 #[test]
@@ -1021,22 +1019,28 @@ fn a_question_too_large_alone_leaves_as_a_tc_chain() {
     let packets = encode_batch(&batch, "");
     let asked: Vec<usize> = packets.iter().flat_map(|p| p.asked.clone()).collect();
     assert_eq!(asked, vec![0, 1, 2], "no question lost or repeated");
-    // The dense question's chain starts at packets[1].
-    assert!(packets[1].tc, "the chain's root sets TC");
-    let bytes = &packets[1].bytes;
-    assert!(bytes.len() <= MAX_QUERY_BYTES);
-    let ev = parse(bytes);
-    assert_eq!(ev.questions.len(), 1, "the question is kept");
-    assert!(!ev.query_kas.is_empty());
-    // The chain covers every known answer of the question.
-    let chain_kas: usize = packets
-        .iter()
-        .skip(1)
-        .take_while(|p| p.asked.is_empty() || p.asked == vec![1])
-        .map(|p| p.known_answers.len())
-        .sum();
-    // at least the root's; full coverage checked loosely
-    assert!(chain_kas > 0);
+    // The dense question's chain: packets[1] asks it, the question-less
+    // packets after it continue it, up to the TXT's packet.
+    let chain = &packets[1..packets.len() - 1];
+    assert!(chain.len() > 1, "{} packet(s)", chain.len());
+    assert_eq!(packets.last().unwrap().asked, [2]);
+    let mut targets = Vec::new();
+    for (n, packet) in chain.iter().enumerate() {
+        let last = n == chain.len() - 1;
+        assert!(packet.bytes.len() <= MAX_QUERY_BYTES);
+        assert_eq!(packet.tc, !last, "TC on every packet but the last");
+        let ev = parse(&packet.bytes);
+        assert_eq!(ev.is_truncated_query(), !last, "TC on the wire too");
+        let questions = if n == 0 { 1 } else { 0 };
+        assert_eq!(ev.questions.len(), questions, "only the first asks");
+        assert!(!ev.query_kas.is_empty());
+        targets.extend(ev.query_kas.into_iter().map(|ka| ka.rdata));
+    }
+    // Every known answer of the question, once and in order.
+    let expected: Vec<String> = (0..2000)
+        .map(|i| format!("instance-{i:05}._http._tcp.local."))
+        .collect();
+    assert_eq!(targets, expected);
 }
 
 #[test]
@@ -1067,21 +1071,13 @@ fn a_codec_failure_ends_the_batch_without_a_panic() {
     let packets = encode_batch_into(&mut LimitedSink::new(first_writes), &batch, "");
     assert_eq!(packets.len(), 1);
     assert_eq!(packets[0].asked, [0]);
-    // An oversized question whose truncation retry fails is dropped too.
+    // An oversized question whose chain's last build fails is dropped
+    // whole, its first packet included.
     let big = [dense_ptr_query()];
     let mut probe = LimitedSink::new(usize::MAX);
-    let req = &big[0];
-    let qname = wire_name(&req.name).unwrap();
-    let kas: Vec<_> = req
-        .known_answers
-        .iter()
-        .map(|ka| (wire_name(&ka.target).unwrap(), ka.ttl))
-        .collect();
-    build_query_into(&mut probe, &qname, req.record_type, req.qu, &kas).unwrap();
-    let alone_writes = usize::MAX - probe.budget;
-    // Room for the first full build twice (the trial and the alone
-    // build), then the truncation retry runs out.
-    assert!(encode_batch_into(&mut LimitedSink::new(2 * alone_writes), &big, "").is_empty());
+    assert!(encode_batch_into(&mut probe, &big, "").len() > 1);
+    let all_writes = usize::MAX - probe.budget;
+    assert!(encode_batch_into(&mut LimitedSink::new(all_writes - 1), &big, "").is_empty());
 }
 
 #[test]

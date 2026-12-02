@@ -289,9 +289,12 @@ terms where they exist, mex's own marked there.
   1452 bytes of UDP payload (a 1500-byte MTU less IPv6 and UDP headers,
   #542: §17 sizes messages to the interface MTU, and a fragmented packet
   may carry only one record), splitting at question boundaries; only a
-  question too large alone gets a truncated Known-Answer list (as many
-  as fit; no TC bit or follow-up packets yet, #544), and its `OwnSend`
-  lists only those sent. The send budget counts packets.
+  question too large alone leaves as a Known-Answer chain (RFC 6762
+  §7.2, #544): the TC query with as many known answers as fit, then
+  question-less packets with the rest, TC on all but the last, sent
+  whole or not at all. Each packet's `OwnSend` lists its own known
+  answers; `known-answer-ignored` reads the chain's together. The send
+  budget counts packets.
   The cap is fixed on purpose: sizing packets to each interface's MTU is
   out of scope for mDNS (Ethernet/Wi-Fi links; lower-MTU point-to-point
   links are skipped unless selected with `-i`). Don't add it, and leave

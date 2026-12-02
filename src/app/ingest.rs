@@ -9,12 +9,13 @@ use crate::browse::rtype;
 /// and ingress interface, as packets are ingested. A TC query opens one;
 /// each question-less Known-Answer packet continues it while the packets
 /// stay within [`anomalies::MIN_GAP`]; a question, a response from that
-/// querier or a gap ends it. Only the continuation decision is kept: the
-/// analyzer groups the retained events again for `known-answer-ignored`.
+/// querier on that interface or a gap ends it. Only the continuation
+/// decision is kept: the analyzer groups the retained events again for
+/// `known-answer-ignored`.
 #[derive(Default)]
 pub(super) struct KnownAnswerChains {
     /// Arrival time of each open chain's latest packet.
-    open: HashMap<(std::net::SocketAddr, String, u32), Instant>,
+    pub(super) open: HashMap<(std::net::SocketAddr, String, u32), Instant>,
 }
 
 impl KnownAnswerChains {
@@ -23,41 +24,54 @@ impl KnownAnswerChains {
     /// continues a chain, a question starts a new one, and a gap ends it,
     /// so a stray question-less packet is not mistaken for a continuation.
     pub(super) fn observe(&mut self, ev: &browse::Event) -> bool {
+        // A chain whose next packet is overdue is over, continued or not:
+        // nothing can join it any more, so it is not kept.
+        let now = ev.received_at;
+        self.open
+            .retain(|_, at| now.saturating_duration_since(*at) <= anomalies::MIN_GAP);
         if ev.rcode.is_some() {
-            // A response from the querier ends its chains: the RFC sends
-            // a chain's packets back to back, so anything else from it
-            // means the rest would not belong to the same query.
-            self.open.retain(|key, _| key.0 != ev.source);
+            // A response from the querier ends its chain on that
+            // interface: the RFC sends a chain's packets back to back, so
+            // anything else from it means the rest would not belong to the
+            // same query.
+            self.end(ev);
             return false;
         }
         if let Some(q) = ev.questions.first() {
             let key = (ev.source, q.iface.clone(), q.ifindex);
             self.open.remove(&key);
             if ev.is_truncated_query() {
-                self.open.insert(key, ev.received_at);
+                self.open.insert(key, now);
             }
             return false;
         }
         let Some(first) = ev.query_kas.first() else {
             // A question-less packet without known answers is no
             // continuation; it breaks the chain.
-            self.open.retain(|key, _| key.0 != ev.source);
+            self.end(ev);
             return false;
         };
         let key = (ev.source, first.iface.clone(), first.ifindex);
-        let Some(&last_at) = self.open.get(&key) else {
-            return false;
-        };
-        if ev.received_at.saturating_duration_since(last_at) > anomalies::MIN_GAP {
-            self.open.remove(&key);
+        if !self.open.contains_key(&key) {
             return false;
         }
         if ev.is_truncated_query() {
-            self.open.insert(key, ev.received_at);
+            self.open.insert(key, now);
         } else {
             self.open.remove(&key);
         }
         true
+    }
+
+    /// End the chain `ev`'s sender has open on `ev`'s interface; every
+    /// one it has open when the packet holds no record to tell the
+    /// interface by.
+    fn end(&mut self, ev: &browse::Event) {
+        let ingress = ev.ingress();
+        self.open.retain(|(source, iface, ifindex), _| {
+            *source != ev.source
+                || ingress.is_some_and(|(i, x)| (i, x) != (iface.as_str(), *ifindex))
+        });
     }
 }
 
