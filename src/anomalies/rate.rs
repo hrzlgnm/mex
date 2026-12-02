@@ -335,12 +335,32 @@ struct Asked {
     source: SocketAddr,
 }
 
-/// The query a copy most likely answered: when it was asked, and the
-/// type it asked.
-#[derive(Clone, Copy)]
-struct Trigger {
+/// The question a copy most likely answered, selected once for both the
+/// trigger text and the browse exemption (#555), so the question judged
+/// is always the question named.
+struct Answered<'s> {
+    /// When the latest asking came: rounds group copies by it (#442).
     at: Instant,
-    rtype: u16,
+    asking: Asking<'s>,
+}
+
+enum Asking<'s> {
+    /// Our own send's question (#431).
+    Own(&'s (String, u16)),
+    /// Another querier's question, and the device asking it when known:
+    /// its display name and every address it asked this question from.
+    Foreign(&'s RawRecord, Option<(&'s str, &'s BTreeSet<String>)>),
+}
+
+impl Answered<'_> {
+    /// Whether the copy answered a PTR question: part of a browse.
+    fn browse(&self) -> bool {
+        let rtype = match self.asking {
+            Asking::Own((_, rtype)) => *rtype,
+            Asking::Foreign(q, _) => q.rtype,
+        };
+        rtype == rtype::PTR
+    }
 }
 
 /// One identity's copies, grouped once per analysis (#442).
@@ -597,35 +617,31 @@ impl<'a> MulticastIndex<'a> {
     /// The question a copy most likely answered (mDNS responses carry no
     /// question section, so timing is all there is): a query from
     /// another source on the copy's interface, up to a second before it,
-    /// asking a name present in that response packet. `querier asking
-    /// name TYPE`.
+    /// asking a name present in that response packet. `None` for an
+    /// unsolicited copy.
     ///
     /// A querier often sends one query over IPv4 and IPv6 within a
     /// millisecond, in either order, so "the latest" alternates between
-    /// its two addresses. To keep the text stable: a querier that
-    /// resolves to a device is named as that device, with every address
+    /// its two addresses. To keep the choice stable: a querier that
+    /// resolves to a device is taken as that device, with every address
     /// it asked this question from on the interface; otherwise the latest
     /// query of the copy's own address family wins, then the latest of
     /// any family.
     ///
-    /// Our own query (#431) wins when it is the latest asking: it reads
-    /// `mex (this host) asking name TYPE`, never through the address
-    /// book, so this host's own announced name doesn't stand in for mex.
-    fn trigger(&self, rec: &RawRecord, at: Instant, packet: usize) -> Option<String> {
+    /// Our own query (#431) wins when it is strictly the latest asking.
+    fn answered<'s>(&'s self, rec: &RawRecord, at: Instant, packet: usize) -> Option<Answered<'s>> {
         let names = self.packet_names(packet);
         let foreign = self.foreign_askings(rec, at, packet, &names);
-        if let Some((sent_at, (name, rtype))) = self.own_askings(rec, at, &names).next() {
-            if foreign
-                .first()
-                .is_none_or(|(asked_at, _)| sent_at > *asked_at)
-            {
-                return Some(format!(
-                    "mex (this host) asking {}. {}",
-                    name.trim_end_matches('.'),
-                    crate::browse::rtype_label(*rtype)
-                ));
+        let latest = foreign.first().map(|(asked_at, _)| *asked_at);
+        if let Some((sent_at, q)) = self.own_askings(rec, at, &names).next() {
+            if latest.is_none_or(|asked_at| sent_at > asked_at) {
+                return Some(Answered {
+                    at: sent_at,
+                    asking: Asking::Own(q),
+                });
             }
         }
+        let at = latest?;
         let askings: Vec<&RawRecord> = foreign.into_iter().map(|(_, q)| q).collect();
         let device = askings.iter().find_map(|q| {
             let device = self.device_names.get(&q.source.ip())?;
@@ -637,75 +653,45 @@ impl<'a> MulticastIndex<'a> {
             );
             let labels = self.device_askers.get(&key)?;
             let name = self.device_display.get(device.id.as_str())?;
-            Some((q, name, labels))
+            Some((*q, (*name, labels)))
         });
-        if let Some((q, device, labels)) = device {
-            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-            return Some(format!(
-                "{device} ({}) asking {} {}",
-                labels.join(", "),
-                q.name,
-                q.rtype_str
-            ));
-        }
-        let q = askings
-            .iter()
-            .find(|q| q.source.is_ipv4() == rec.source.is_ipv4())
-            .or(askings.first())?;
-        Some(format!(
-            "{} asking {} {}",
-            q.source_label(),
-            q.name,
-            q.rtype_str
-        ))
+        let asking = match device {
+            Some((q, device)) => Asking::Foreign(q, Some(device)),
+            None => {
+                let q = askings
+                    .iter()
+                    .find(|q| q.source.is_ipv4() == rec.source.is_ipv4())
+                    .or(askings.first())?;
+                Asking::Foreign(q, None)
+            }
+        };
+        Some(Answered { at, asking })
     }
 
-    /// The query a copy at `at` most likely answered, as the trigger
-    /// text picks it: the latest asking among other queriers' questions
-    /// and our own sends (ours only when strictly later), with the type
-    /// it asked. `None` for an unsolicited copy.
-    fn trigger_of(&self, rec: &RawRecord, at: Instant, packet: usize) -> Option<Trigger> {
-        let names = self.packet_names(packet);
-        // The latest packet with a question for any of the packet's names,
-        // asked on the copy's interface by another source in the second
-        // before it.
-        let latest = names
-            .iter()
-            .filter_map(|name| {
-                let list = self
-                    .asked
-                    .get(&(name.clone(), rec.iface.clone(), rec.ifindex))?;
-                let end = list.partition_point(|q| q.packet < packet);
-                list[..end]
-                    .iter()
-                    .rev()
-                    .take_while(|q| at.saturating_duration_since(q.at) <= MIN_GAP)
-                    .find(|q| q.source != rec.source)
-                    .map(|q| q.packet)
-            })
-            .max();
-        // Within it, the question `trigger` names: one packet may ask a
-        // service type's PTR and an instance's SRV together.
-        let foreign = latest.and_then(|p| {
-            let ev = &self.events[p];
-            let on_iface: Vec<&RawRecord> = ev
-                .questions
-                .iter()
-                .filter(|q| q.iface == rec.iface && q.ifindex == rec.ifindex)
-                .collect();
-            pick_question(&on_iface, rec, &names, |q| (q.name.as_str(), q.rtype)).map(|q| Trigger {
-                at: ev.received_at,
-                rtype: q.rtype,
-            })
-        });
-        let own = self
-            .own_askings(rec, at, &names)
-            .next()
-            .map(|(at, (_, rtype))| Trigger { at, rtype: *rtype });
-        match (foreign, own) {
-            (Some(f), Some(o)) if o.at <= f.at => Some(f),
-            (f, o) => o.or(f),
-        }
+    /// What a copy most likely answered, as text: `querier asking name
+    /// TYPE`. Our own query reads `mex (this host) asking name TYPE`,
+    /// never through the address book, so this host's own announced name
+    /// doesn't stand in for mex.
+    fn trigger(&self, rec: &RawRecord, at: Instant, packet: usize) -> Option<String> {
+        Some(match self.answered(rec, at, packet)?.asking {
+            Asking::Own((name, rtype)) => format!(
+                "mex (this host) asking {}. {}",
+                name.trim_end_matches('.'),
+                crate::browse::rtype_label(*rtype)
+            ),
+            Asking::Foreign(q, Some((device, labels))) => {
+                let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                format!(
+                    "{device} ({}) asking {} {}",
+                    labels.join(", "),
+                    q.name,
+                    q.rtype_str
+                )
+            }
+            Asking::Foreign(q, None) => {
+                format!("{} asking {} {}", q.source_label(), q.name, q.rtype_str)
+            }
+        })
     }
 
     /// A record's copies (`copies`, in arrival order, `probed` marking
@@ -715,17 +701,20 @@ impl<'a> MulticastIndex<'a> {
     /// that isn't part of a burst (a new query's answer, or unsolicited)
     /// is `unexplained`.
     fn bursts(&self, rec: &RawRecord, copies: &[(Instant, usize)], probed: &[bool]) -> Bursts {
-        let found: Vec<Option<Trigger>> = copies
+        let found: Vec<Option<Answered>> = copies
             .iter()
-            .map(|(at, packet)| self.trigger_of(rec, *at, *packet))
+            .map(|(at, packet)| self.answered(rec, *at, *packet))
             .collect();
-        let triggers: Vec<Option<Instant>> = found.iter().map(|t| t.map(|t| t.at)).collect();
-        // A round answers a browse when its first copy answered a PTR
-        // question (#555): every record of that response, additionals
-        // included, is part of the answer. A probe answer is defense, not
-        // a browse answer.
-        let browse =
-            |first: usize| !probed[first] && found[first].is_some_and(|t| t.rtype == rtype::PTR);
+        let triggers: Vec<Option<Instant>> =
+            found.iter().map(|a| a.as_ref().map(|a| a.at)).collect();
+        // A round answers a browse when every copy in it answered a PTR
+        // question (#555): every record of such a response, additionals
+        // included, is part of the answer. A round that also answered
+        // another question, or a probe (defense, not a browse answer),
+        // is judged as before.
+        let browse = |&(first, end): &(usize, usize)| {
+            (first..end).all(|k| !probed[k] && found[k].as_ref().is_some_and(Answered::browse))
+        };
         // Rounds, each `(first, end)`: a copy joins the open round when it
         // and the round's first copy are judged (a probe answer stands
         // alone), its trigger is within a reply delay of the round's first
@@ -770,7 +759,7 @@ impl<'a> MulticastIndex<'a> {
         b.unexplained = rounds
             .windows(2)
             .filter(|w| !probed[w[1].0])
-            .filter(|w| !(browse(w[0].0) && browse(w[1].0)))
+            .filter(|w| !(browse(&w[0]) && browse(&w[1])))
             .filter_map(|w| {
                 let (prev, cur) = (w[0].0, w[1].0);
                 let answers = triggers[prev].is_some() && triggers[cur].is_some() && !probed[prev];
@@ -891,21 +880,38 @@ impl<'a> MulticastIndex<'a> {
 
     /// Other queriers' questions a copy at `at` may answer, latest first:
     /// asked on the copy's interface in the second before it, naming one of its
-    /// packet's `names`. Packets arrive in order, so only the second
-    /// before the copy is walked, not the whole retained buffer.
+    /// packet's `names`, one per query packet. Found through the `asked`
+    /// index, not by walking the retained packets for every copy.
     fn foreign_askings(
         &self,
         rec: &RawRecord,
         at: Instant,
         packet: usize,
         names: &HashSet<String>,
-    ) -> Vec<(Instant, &RawRecord)> {
-        self.events[..packet]
+    ) -> Vec<(Instant, &'a RawRecord)> {
+        let events: &'a [Event] = self.events;
+        let mut packets: Vec<usize> = names
             .iter()
-            .rev()
-            .take_while(|ev| at.saturating_duration_since(ev.received_at) <= MIN_GAP)
-            .filter(|ev| ev.source != rec.source && !ev.is_probe())
-            .filter_map(|ev| {
+            .filter_map(|name| {
+                self.asked
+                    .get(&(name.clone(), rec.iface.clone(), rec.ifindex))
+            })
+            .flat_map(|list| {
+                let end = list.partition_point(|q| q.packet < packet);
+                list[..end]
+                    .iter()
+                    .rev()
+                    .take_while(|q| at.saturating_duration_since(q.at) <= MIN_GAP)
+                    .filter(|q| q.source != rec.source)
+                    .map(|q| q.packet)
+            })
+            .collect();
+        packets.sort_unstable_by(|a, b| b.cmp(a));
+        packets.dedup();
+        packets
+            .into_iter()
+            .filter_map(|p| {
+                let ev = &events[p];
                 let on_iface: Vec<&RawRecord> = ev
                     .questions
                     .iter()
@@ -936,11 +942,12 @@ impl<'a> MulticastIndex<'a> {
         rec: &'s RawRecord,
         at: Instant,
         names: &'s HashSet<String>,
-    ) -> impl Iterator<Item = (Instant, &'s (String, u16))> + 's {
+    ) -> impl Iterator<Item = (Instant, &'a (String, u16))> + 's {
         // In send order: start at the last send at or before `at`, so the
         // walk covers only the second before it.
-        let end = self.own_sends.partition_point(|s| s.sent_at <= at);
-        self.own_sends[..end]
+        let own_sends: &'a [OwnSend] = self.own_sends;
+        let end = own_sends.partition_point(|s| s.sent_at <= at);
+        own_sends[..end]
             .iter()
             .rev()
             .take_while(move |s| at - s.sent_at <= MIN_GAP)

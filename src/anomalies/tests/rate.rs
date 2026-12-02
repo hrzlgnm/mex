@@ -2415,3 +2415,38 @@ fn goodbyes_and_unicast_replies_in_a_browse_stay_quiet() {
     let found = analyze_answers(&browse_rows(), &events);
     assert!(multicast_findings(&found).is_empty(), "{found:#?}");
 }
+
+#[test]
+fn a_round_mixing_ptr_and_srv_answers_is_no_browse_answer() {
+    // The SRV answer lands within a reply delay of the PTR answer, so
+    // they share a round; that round answered more than a browse.
+    let at = base();
+    let srv = browse_answer(responder(), "eth0")[1].clone();
+    let events = vec![
+        ask_at(at, 0, TYPE, rtype::PTR, querier(), "eth0"),
+        response_at(at, 20, browse_answer(responder(), "eth0")),
+        ask_at(at, 100, NAME, rtype::SRV, querier(), "eth0"),
+        response_at(at, 120, vec![srv]),
+        ask_at(at, 500, TYPE, rtype::PTR, querier(), "eth0"),
+        response_at(at, 520, browse_answer(responder(), "eth0")),
+    ];
+    let found = analyze_answers(&browse_rows(), &events);
+    assert_eq!(flagged_types(&found), ["SRV"], "{found:#?}");
+}
+
+#[test]
+fn the_question_judged_is_the_question_named() {
+    // A dual-stack querier asks PTR over IPv4 and SRV over IPv6 just
+    // before the IPv4 response: the trigger names the IPv4 PTR question,
+    // so the copies answered a browse.
+    let at = base();
+    let events = vec![
+        ask_at(at, 0, TYPE, rtype::PTR, querier(), "eth0"),
+        response_at(at, 20, browse_answer(responder(), "eth0")),
+        ask_at(at, 500, TYPE, rtype::PTR, querier(), "eth0"),
+        ask_at(at, 510, NAME, rtype::SRV, querier_v6(), "eth0"),
+        response_at(at, 520, browse_answer(responder(), "eth0")),
+    ];
+    let found = analyze_answers(&browse_rows(), &events);
+    assert!(multicast_findings(&found).is_empty(), "{found:#?}");
+}
