@@ -55,7 +55,11 @@ pub(super) fn repeats(times: Vec<Instant>) -> Option<Repeats> {
 /// answer to a probe, RFC 6762 §6): the gap ending in it is not judged,
 /// but it still counts as a send, and the next gap starts from it.
 fn repeats_except(mut sends: Vec<(Instant, bool)>) -> Option<Repeats> {
-    sends.sort();
+    // By time only, stable: copies stamped alike keep their arrival
+    // order, so an exempt copy received first still precedes the judged
+    // one (sorting by the flag too would put the judged copy first and
+    // drop the gap).
+    sends.sort_by_key(|(at, _)| *at);
     let min_gap = sends
         .windows(2)
         .filter(|w| !w[1].1)
@@ -785,7 +789,16 @@ impl<'a> MulticastIndex<'a> {
                 } else {
                     MIN_GAP
                 };
-                let gap = copies[cur].0 - copies[prev].0;
+                // From the record's last multicast before this round
+                // (#567): the round before's first copy, or a later
+                // additional copy in it, as `LastMCTime` moves with every
+                // send in mDNSResponder. A burst's duplicate answers stay
+                // with the copies-per-query count.
+                let since = (w[0].0..w[0].1)
+                    .filter(|&k| !answered[k])
+                    .map(|k| copies[k].0)
+                    .fold(copies[prev].0, Instant::max);
+                let gap = copies[cur].0 - since;
                 (gap < floor).then_some(gap)
             })
             .min();

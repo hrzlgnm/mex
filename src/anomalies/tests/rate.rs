@@ -2237,3 +2237,48 @@ fn an_answer_soon_after_an_additional_copy_for_a_packed_query_is_flagged() {
         flood[0].message
     );
 }
+
+#[test]
+fn an_answer_is_measured_from_the_latest_additional_copy_before_it() {
+    // Additional copies at 20 ms and 900 ms answer one query at 0 ms; an
+    // answer at 1020 ms answers a query at 1000 ms. It went out 120 ms
+    // after the record's last multicast, not a second after the first.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let ask = |ms| {
+        query_at(
+            at,
+            ms,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        )
+    };
+    let events = vec![
+        ask(0),
+        response_at(at, 20, vec![additional(&a)]),
+        response_at(at, 900, vec![additional(&a)]),
+        ask(1000),
+        response_at(at, 1020, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    let flood = multicast_findings(&found);
+    assert_eq!(flood.len(), 1, "{found:#?}");
+    assert!(
+        flood[0].message.contains("as little as 120 ms apart"),
+        "{}",
+        flood[0].message
+    );
+}
+
+#[test]
+fn an_answer_received_at_the_same_instant_as_an_additional_copy_is_judged() {
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    // Two packets stamped alike, the additional first: the answer is a
+    // repeat 0 s after it.
+    let events = vec![
+        response_at(at, 300, vec![additional(&a)]),
+        response_at(at, 300, vec![a.clone()]),
+    ];
+    let found = analyze_answers(&[cached(&a)], &events);
+    assert_eq!(multicast_findings(&found).len(), 1, "{found:#?}");
+}
