@@ -369,9 +369,9 @@ Every other type is out of scope. Such a record or question (including
 a known answer carried in a query, whose finding names the Known-Answer
 section and stays info) never becomes an Answers or Questions row; it
 is kept only as evidence for a `unicast-style-response`,
-`unsupported-type`, `unsupported-question` or `multicast-storm`
+`unsupported-type` or `unsupported-question`
 finding, owned by the name
-it was seen for (except `multicast-storm`, below): a service instance, or a hostname (any live SRV target)
+it was seen for: a service instance, or a hostname (any live SRV target)
 once for all services on that host, or `enumeration` for the Service
 Type Enumeration name (`_services._dns-sd._udp.local.`), or
 `unattributed` when nothing

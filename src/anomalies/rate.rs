@@ -402,6 +402,10 @@ pub(super) struct MulticastIndex<'a> {
     /// sections, records or TTLs), in arrival order, with the first
     /// multicast record for naming it.
     responses: BTreeMap<(SocketAddr, Iface), (ResponderPackets, &'a RawRecord)>,
+    /// Event indices in receive-time order (stable sort, so equal
+    /// timestamps keep file order): merged captures can arrive out of
+    /// order, and time-windowed lookups walk this instead of file order.
+    order: Vec<usize>,
     probes: Vec<Probe<'a>>,
     /// Every non-probe question by name (`name_key`) and interface, in arrival
     /// order: finds a copy's trigger with a binary search, not a walk
@@ -527,11 +531,15 @@ impl<'a> MulticastIndex<'a> {
         for (packets, _) in responses.values_mut() {
             packets.sort_by_key(|(at, _)| *at);
         }
+        // Time order for windowed lookups (stable: ties keep file order).
+        let mut order: Vec<usize> = (0..events.len()).collect();
+        order.sort_by_key(|&i| events[i].received_at);
         let mut index = Self {
             events,
             own_sends,
             sends,
             responses,
+            order,
             probes,
             asked,
             ignored: Vec::new(),
@@ -802,36 +810,39 @@ impl<'a> MulticastIndex<'a> {
     /// Other queriers' questions a copy at `at` may answer, latest first:
     /// asked on the copy's interface in the second before it (by receive
     /// time, not file position: merged captures can arrive out of order),
-    /// naming one of its packet's `names`. Equal timestamps keep file
-    /// order, latest file position first.
+    /// naming one of its packet's `names`. The walk covers only the
+    /// second before the copy, found by binary search over the
+    /// time-ordered index; equal timestamps keep file order, latest file
+    /// position first.
     fn foreign_askings(
         &self,
         rec: &RawRecord,
         at: Instant,
         names: &HashSet<String>,
     ) -> Vec<(Instant, &RawRecord)> {
-        let mut found: Vec<(Instant, usize, &RawRecord)> = self
-            .events
+        let end = self
+            .order
+            .partition_point(|&i| self.events[i].received_at <= at);
+        let start = self.order[..end]
+            .partition_point(|&i| at.duration_since(self.events[i].received_at) > MIN_GAP);
+        self.order[start..end]
             .iter()
-            .enumerate()
-            .filter(|(_, ev)| {
-                ev.received_at <= at
-                    && at.duration_since(ev.received_at) <= MIN_GAP
-                    && ev.source != rec.source
-                    && !ev.is_probe()
+            .rev()
+            .filter(|&&i| {
+                let ev = &self.events[i];
+                ev.source != rec.source && !ev.is_probe()
             })
-            .filter_map(|(i, ev)| {
+            .filter_map(|&i| {
+                let ev = &self.events[i];
                 let on_iface: Vec<&RawRecord> = ev
                     .questions
                     .iter()
                     .filter(|q| q.iface == rec.iface && q.ifindex == rec.ifindex)
                     .collect();
                 pick_question(&on_iface, rec, names, |q| (q.name.as_str(), q.rtype))
-                    .map(|q| (ev.received_at, i, *q))
+                    .map(|q| (ev.received_at, *q))
             })
-            .collect();
-        found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-        found.into_iter().map(|(t, _, q)| (t, q)).collect()
+            .collect()
     }
 
     /// The owner names of a response packet's records, as `name_key`
