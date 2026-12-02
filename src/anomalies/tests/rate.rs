@@ -840,6 +840,64 @@ fn ignored_responses_do_not_count_towards_a_storm() {
 }
 
 #[test]
+fn trigger_lookup_reads_time_order_not_file_order() {
+    // Merged captures can arrive out of order: A's queries precede its
+    // responses in time but follow them in the file, while B's queries
+    // all lie after its run. The trigger follows timestamps, so A names
+    // its querier and B stays unsolicited.
+    let at = base();
+    let a = host_a(responder(), "eth0");
+    let other: SocketAddr = "192.168.1.110:5353".parse().unwrap();
+    let mut b = host_a(other, "eth0");
+    b.name = "Other.local.".to_string();
+    b.rdata = "192.168.1.110".to_string();
+    let mut events = Vec::new();
+    for i in 0..41u64 {
+        events.push(response_at(at, 1000 + i * 250, vec![a.clone()]));
+    }
+    for i in 0..41u64 {
+        events.push(response_at(at, 1000 + i * 250, vec![b.clone()]));
+    }
+    for i in 0..41u64 {
+        events.push(query_at(
+            at,
+            995 + i * 250,
+            vec![question(HOST, rtype::A, "A", querier(), "eth0")],
+        ));
+    }
+    for i in 0..41u64 {
+        events.push(query_at(
+            at,
+            12000 + i * 250,
+            vec![question("Other.local.", rtype::A, "A", querier(), "eth0")],
+        ));
+    }
+    // File order scrambled on purpose: no time sort here.
+    let found = analyze_full(&[cached(&a), cached(&b)], &events, &[], HashMap::new(), &[]);
+    let storms = storm_findings(&found);
+    assert_eq!(storms.len(), 2, "{found:#?}");
+    let triggered = storms
+        .iter()
+        .find(|f| f.message.contains("answering"))
+        .expect("time-prior queries trigger despite file order");
+    assert!(
+        triggered
+            .message
+            .contains("answering 192.168.1.70:5353@eth0 asking Repeater.local. A"),
+        "{}",
+        triggered.message
+    );
+    assert_eq!(
+        storms
+            .iter()
+            .filter(|f| f.message.contains("answering"))
+            .count(),
+        1,
+        "future-dated queries trigger nothing: {found:#?}"
+    );
+}
+
+#[test]
 fn a_storm_without_a_majority_trigger_names_no_question() {
     // Two questions alternate as the trigger: neither triggered most of
     // the run, so the message names no question.

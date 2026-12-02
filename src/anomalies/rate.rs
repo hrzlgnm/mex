@@ -631,7 +631,7 @@ impl<'a> MulticastIndex<'a> {
     /// book, so this host's own announced name doesn't stand in for mex.
     fn trigger(&self, rec: &RawRecord, at: Instant, packet: usize) -> Option<String> {
         let names = self.packet_names(packet);
-        let foreign = self.foreign_askings(rec, at, packet, &names);
+        let foreign = self.foreign_askings(rec, at, &names);
         if let Some((sent_at, (name, rtype))) = self.own_askings(rec, at, &names).next() {
             if foreign
                 .first()
@@ -799,31 +799,38 @@ impl<'a> MulticastIndex<'a> {
     }
 
     /// Other queriers' questions a copy at `at` may answer, latest first:
-    /// asked on the copy's interface in the second before it, naming one of its
-    /// packet's `names`. Packets arrive in order, so only the second
-    /// before the copy is walked, not the whole retained buffer.
+    /// asked on the copy's interface in the second before it (by receive
+    /// time, not file position: merged captures can arrive out of order),
+    /// naming one of its packet's `names`. Equal timestamps keep file
+    /// order, latest file position first.
     fn foreign_askings(
         &self,
         rec: &RawRecord,
         at: Instant,
-        packet: usize,
         names: &HashSet<String>,
     ) -> Vec<(Instant, &RawRecord)> {
-        self.events[..packet]
+        let mut found: Vec<(Instant, usize, &RawRecord)> = self
+            .events
             .iter()
-            .rev()
-            .take_while(|ev| at.saturating_duration_since(ev.received_at) <= MIN_GAP)
-            .filter(|ev| ev.source != rec.source && !ev.is_probe())
-            .filter_map(|ev| {
+            .enumerate()
+            .filter(|(_, ev)| {
+                ev.received_at <= at
+                    && at.duration_since(ev.received_at) <= MIN_GAP
+                    && ev.source != rec.source
+                    && !ev.is_probe()
+            })
+            .filter_map(|(i, ev)| {
                 let on_iface: Vec<&RawRecord> = ev
                     .questions
                     .iter()
                     .filter(|q| q.iface == rec.iface && q.ifindex == rec.ifindex)
                     .collect();
                 pick_question(&on_iface, rec, names, |q| (q.name.as_str(), q.rtype))
-                    .map(|q| (ev.received_at, *q))
+                    .map(|q| (ev.received_at, i, *q))
             })
-            .collect()
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        found.into_iter().map(|(t, _, q)| (t, q)).collect()
     }
 
     /// The owner names of a response packet's records, as `name_key`
