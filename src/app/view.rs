@@ -968,6 +968,21 @@ impl App {
                 }
                 names.sort_by_key(|n| n.to_lowercase());
                 for name in names {
+                    // Nameless findings (storms, known answers) have no
+                    // sub-block of their own: list them directly instead
+                    // of under an empty heading.
+                    if name.is_empty() {
+                        for a in own
+                            .iter()
+                            .filter(|a| a.record_name.as_deref().unwrap_or_default().is_empty())
+                        {
+                            lines.push(AnswerLine::Finding {
+                                anomaly: Box::new((*a).clone()),
+                                record: None,
+                            });
+                        }
+                        continue;
+                    }
                     lines.push(AnswerLine::Block(name.clone()));
                     for a in own.iter().filter(|a| {
                         a.record_name

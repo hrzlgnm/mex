@@ -101,8 +101,9 @@ sighting no longer creates it.
 * `src/app.rs` — browser state, query scheduling, ingest/expire, selection.
   Our own sent copies (`OwnSend`, #431) are kept apart from received
   packets, no older than a second before the oldest retained one and
-  capped; only the multicast-storm check reads them (mex as the trigger,
-  copies after our queries), never a view, counter or other check.
+  capped; only the analyzer reads them (the storm check as triggers,
+  and the known-answer check for our own known answers), never a view,
+  counter or other check.
   Messages with a non-zero OPCODE (RFC 6762 §18.3) and responses with a
   non-zero RCODE (§18.11), both `Event::is_ignored`, stop at ingest but
   stay in the packet log, and are dropped before the analyzer (#435);

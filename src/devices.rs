@@ -137,6 +137,41 @@ impl AddressBook {
     pub fn resolve_label(&self, label: &str) -> Option<DeviceName> {
         let ip = parse_source_ip(label)?;
         let iface = parse_source_iface(label).unwrap_or_default();
+        let scope = parse_source_scope(label).unwrap_or(0);
+        // A numeric scope (`[fe80::1%2]:5353`) identifies the interface
+        // by index; match entries on that index whatever their name.
+        if iface.is_empty() && scope != 0 {
+            let exact: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+                .entries
+                .iter()
+                .filter(|(a, _, _, _, i)| *a == ip && *i == scope)
+                .collect();
+            if !exact.is_empty() {
+                return Some(self.rank(ip, exact, false));
+            }
+            if let IpAddr::V6(v6) = ip {
+                if is_link_local(v6) {
+                    let iid = interface_id(v6);
+                    let inferred: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
+                        .entries
+                        .iter()
+                        .filter(|(a, _, _, _, i)| {
+                            *i == scope
+                                && match a {
+                                    IpAddr::V6(a) => {
+                                        is_global_or_ula(*a) && interface_id(*a) == iid
+                                    }
+                                    IpAddr::V4(_) => false,
+                                }
+                        })
+                        .collect();
+                    if !inferred.is_empty() {
+                        return Some(self.rank(ip, inferred, true));
+                    }
+                }
+            }
+            return None;
+        }
         let exact: Vec<&(IpAddr, String, IpAddr, String, u32)> = self
             .entries
             .iter()
@@ -250,6 +285,20 @@ pub fn parse_source_iface(label: &str) -> Option<String> {
             }
         }
     }
+    None
+}
+
+/// Numeric scope ID of a source label, when it carries one
+/// (`[fe80::1%2]:5353`): the kernel interface index. Named suffixes
+/// (`@eth0`, `%eth0`) are names, not scopes, and yield `None` here.
+pub fn parse_source_scope(label: &str) -> Option<u32> {
+    let label = label.trim();
+    if let Ok(SocketAddr::V6(sa)) = label.parse::<SocketAddr>() {
+        if sa.scope_id() != 0 {
+            return Some(sa.scope_id());
+        }
+    }
+    // Suffix after the port cannot hold a scope; only the address part.
     None
 }
 
