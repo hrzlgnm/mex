@@ -78,8 +78,12 @@ sighting no longer creates it.
   #471): a thread reads the capture and parses each UDP-to-5353 datagram
   with `browse::parse_packet_at` (the capture time as receive time),
   sending events on the channel the listener would; closing it ends the
-  replay. Paced by `--replay-speed` (0: all at once, the last packet now, or
-  the first with `--replay-anchor first`, later ones in the future).
+  replay. Every speed reads the whole capture first and delivers its mDNS
+  datagrams sorted by capture time (only those are held), so receive
+  times never run backwards: ingest and the analyzer may assume packets
+  arrive in time order. Paced by `--replay-speed` (from the earliest
+  packet; 0: all at once, the last packet now, or the first with
+  `--replay-anchor first`, later ones in the future).
   `App::from_capture` builds the app with no sockets, no host interfaces or
   local addresses, passive; `App::replay_to_end` ticks until the channel
   closed and drained (`--dump-state`, tests). Child modules: `pcap`

@@ -224,7 +224,7 @@ pub struct DumpCapture {
     /// `--replay-speed`; 0 delivered everything at once.
     pub replay_speed: f64,
     /// `--replay-anchor`: which packet fast replay stamped now (`last`,
-    /// `first`); paced replay always starts at the first.
+    /// `first`); paced replay always starts at the earliest.
     pub replay_anchor: String,
     pub linktype: String,
     pub linktype_code: u32,
