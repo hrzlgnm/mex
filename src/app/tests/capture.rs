@@ -428,6 +428,36 @@ fn fast_replay_delivers_a_merged_capture_in_time_order() {
 }
 
 #[test]
+fn paced_replay_delivers_a_merged_capture_in_time_order() {
+    // The newer SRV is listed first: paced replay reads the whole capture
+    // first, so the older one arrives first, the newer 300 ms later, and
+    // the newer one holds. Offsets run from the earliest packet.
+    let start = Instant::now();
+    let app = replay(
+        pcap(&[
+            (
+                at(10_300),
+                mdns_frame(&announcement_with("Printer", 8081, 120)),
+            ),
+            (
+                at(10_000),
+                mdns_frame(&announcement_with("Printer", 80, 120)),
+            ),
+        ]),
+        1.0,
+        None,
+    );
+    assert!(start.elapsed() >= Duration::from_millis(300));
+    let received: Vec<Instant> = app.raw_events.iter().map(|e| e.received_at).collect();
+    let gap = received[1] - received[0];
+    assert!(
+        gap >= Duration::from_millis(300) && gap < Duration::from_millis(450),
+        "{gap:?}"
+    );
+    assert_eq!(app.state_dump().services[0].port, 8081);
+}
+
+#[test]
 fn a_service_replayed_from_records_already_gone_is_not_active() {
     // Announced with 10 s TTLs 1000 s before the capture ends: its rows
     // lapse and leave the cache in the tick that files them.

@@ -150,7 +150,7 @@ mex --capture lan.pcap --replay-speed 0 --dump-state -    # JSON on stdout
 ```
 
 At the default `--replay-speed 1` each packet arrives at its original
-offset from the first, so TTLs age and rate windows run as captured;
+offset from the earliest, so TTLs age and rate windows run as captured;
 `2` halves the offsets. `0` delivers the whole capture at once, shifted so
 the last packet arrives now and earlier ones keep their age; with
 `--replay-anchor first` the earliest packet arrives now instead and later
@@ -171,9 +171,12 @@ querier's, and unicast replies are not checked against local subnets
 (RFC 6762 §11) as live ones are. IP fragments are not reassembled: a
 first fragment sent to 5353 counts as malformed. At a speed other than 0 or
 1, record ages scale with it while TTLs do not, so expiry and cache maintenance
-timing read as at that speed. `--replay-speed 0` holds the capture's mDNS
-datagrams (not the rest of its traffic) in memory until it has read them
-all. A replay that a read error stops early keeps what it replayed, and
+timing read as at that speed. Every speed reads the whole capture before
+replaying it and holds its mDNS datagrams (not the rest of its traffic)
+in memory, so packets arrive in capture-time order even from a merged
+capture that lists a newer packet first; a paced replay starts once the
+file is read. A capture on stdin replays once the pipe closes, so mex is
+no viewer for a live `tcpdump -w -` stream: listen live instead. A replay that a read error stops early keeps what it replayed, and
 mex exits with an error (after writing the dump, with `--dump-state`).
 
 ## Layout

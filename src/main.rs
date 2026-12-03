@@ -62,7 +62,7 @@ struct Args {
         requires = "capture",
         value_parser = parse_replay_speed,
         help = "Capture replay pacing: 1 real time, 2 twice as fast, 0 all at once",
-        long_help = "Capture replay pacing. 1 (the default) delivers each packet at its original offset from the first; 2 at half that offset, and so on. 0 delivers the whole capture at once, its timestamps shifted so the last packet arrives now and record ages stay as captured."
+        long_help = "Capture replay pacing. 1 (the default) delivers each packet at its original offset from the earliest; 2 at half that offset, and so on. Every speed reads the whole capture first and delivers it in capture-time order. 0 delivers the whole capture at once, its timestamps shifted so the last packet arrives now and record ages stay as captured."
     )]
     replay_speed: f64,
 
@@ -74,7 +74,7 @@ struct Args {
         default_value_t = capture::Anchor::Last,
         requires = "capture",
         help = "Packet --replay-speed 0 stamps now: last (default) or first",
-        long_help = "Which packet --replay-speed 0 stamps now; the others keep their capture offsets from it. last (the default): the end-of-capture state, aged as captured. first: the earliest packet is now and later ones lie ahead, reading as age 0 until the clock reaches them, so the capture's timeline plays out from its start. Paced replay always starts at the first packet."
+        long_help = "Which packet --replay-speed 0 stamps now; the others keep their capture offsets from it. last (the default): the end-of-capture state, aged as captured. first: the earliest packet is now and later ones lie ahead, reading as age 0 until the clock reaches them, so the capture's timeline plays out from its start. Paced replay always starts at the earliest packet."
     )]
     replay_anchor: capture::Anchor,
 
