@@ -454,6 +454,38 @@ fn an_empty_questionless_packet_ends_the_chain() {
 }
 
 #[test]
+fn a_continuation_older_than_its_query_is_sighted_on_its_own() {
+    // In a capture whose timestamps go backwards, a Known-Answer packet
+    // stamped before the TC query cannot continue it, as the analyzer,
+    // which orders packets by arrival, also finds.
+    let mut app = test_service_app();
+    let querier: SocketAddr = "192.168.1.9:5353".parse().unwrap();
+    let mut root = query_event("test.local.", rtype::A, "A", false, Vec::new(), querier);
+    root.raw_bytes = vec![0, 0, 0x02, 0, 0, 0, 0, 0];
+    app.ingest_event(&root);
+
+    let mut ka = raw_record("test.local.", rtype::SOA, "TYPE6", "rdlength=22", 4500);
+    ka.section = browse::RecordSection::KnownAnswer;
+    ka.source = querier;
+    app.ingest_event(&browse::Event {
+        answers: Vec::new(),
+        questions: Vec::new(),
+        query_kas: vec![ka],
+        query_authority: Vec::new(),
+        query_additional: Vec::new(),
+        rcode: None,
+        received_at: root.received_at - Duration::from_millis(5),
+        raw_bytes: vec![0, 0, 0x00, 0, 0, 0, 0, 0],
+        source: querier,
+    });
+    assert_eq!(
+        app.sightings.len(),
+        1,
+        "the earlier known answer is sighted"
+    );
+}
+
+#[test]
 fn a_continuation_after_a_response_is_sighted_on_its_own() {
     // A response from the querier breaks the chain, so a later
     // question-less Known-Answer packet is not one of its continuations.

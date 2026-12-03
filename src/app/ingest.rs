@@ -54,7 +54,10 @@ impl KnownAnswerChains {
             return false;
         };
         let key = (ev.source.ip(), first.iface.clone(), first.ifindex);
-        if !self.open.contains_key(&key) {
+        // A packet older than the chain's latest one (a capture whose
+        // timestamps go backwards) continues nothing: the analyzer, which
+        // walks packets by arrival, puts it before the chain too.
+        if !self.open.get(&key).is_some_and(|&last_at| last_at <= now) {
             return false;
         }
         if ev.is_truncated_query() {
