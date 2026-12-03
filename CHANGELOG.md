@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.1.0](https://github.com/hrzlgnm/mex/compare/v3.0.0...v3.1.0) (2026-12-03)
+
+
+### Features
+
+* Multipacket Known-Answer Suppression (RFC 6762 §7.2) ([#577](https://github.com/hrzlgnm/mex/issues/577)) ([95cd392](https://github.com/hrzlgnm/mex/commit/95cd3920a5b56dc06809c50b6db4af08cea545c9))
+
+
+### Bug Fixes
+
+* read the whole capture before a paced replay and deliver it in time order ([#578](https://github.com/hrzlgnm/mex/issues/578)) ([1a7e3e6](https://github.com/hrzlgnm/mex/commit/1a7e3e645edb65b54dec1299dae0013fd1b16c1c))
+
+
+### Dependencies
+
+* lock file maintenance ([#580](https://github.com/hrzlgnm/mex/issues/580)) ([0b1a4a4](https://github.com/hrzlgnm/mex/commit/0b1a4a4348db61d7bf4899eaa08f609bd9e2d73f))
+
 ## [3.0.0](https://github.com/hrzlgnm/mex/compare/v2.3.0...v3.0.0) (2026-12-02)
 
 
