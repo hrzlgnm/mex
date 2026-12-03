@@ -14,6 +14,7 @@ fn own(at: Instant, name: &str, iface: &str) -> browse::OwnSend {
         ifindex: 2,
         v6: false,
         sent_at: at,
+        tc: false,
     }
 }
 

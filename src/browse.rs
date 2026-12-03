@@ -327,6 +327,30 @@ impl Event {
             .is_some_and(|flags| flags & 0x80 == 0 && flags & 0x04 != 0)
     }
 
+    /// The interface the packet came in on (name and IPv6 index, as its
+    /// records carry them): every record of a packet shares it. `None`
+    /// for a packet with no records at all.
+    pub fn ingress(&self) -> Option<(&str, u32)> {
+        self.answers
+            .iter()
+            .chain(&self.questions)
+            .chain(&self.query_kas)
+            .chain(&self.query_authority)
+            .chain(&self.query_additional)
+            .next()
+            .map(|r| (r.iface.as_str(), r.ifindex))
+    }
+
+    /// Whether this is a query with the TC (Truncated) bit set: its
+    /// Known-Answer list did not fit one packet, and question-less
+    /// continuation packets follow it (RFC 6762 §7.2). Read from the
+    /// header's flags byte: QR clear, TC set.
+    pub fn is_truncated_query(&self) -> bool {
+        self.raw_bytes
+            .get(2)
+            .is_some_and(|flags| flags & 0x80 == 0 && flags & 0x02 != 0)
+    }
+
     /// The header's OPCODE (bits 3–6 of the flags byte); 0 is a standard
     /// query or response.
     pub fn opcode(&self) -> u8 {
@@ -399,12 +423,15 @@ pub struct OwnSend {
     pub v6: bool,
     pub sent_at: Instant,
     /// The known answers the copy listed (#443): owner name, PTR target
-    /// and TTL, as scoped to its interface. Only those on the wire: a
-    /// question too large for one packet (`send::MAX_QUERY_BYTES`) has
-    /// its Known-Answer list truncated, and a responder answering a
-    /// record left out ignored nothing, so `known-answer-ignored` must
-    /// not count it.
+    /// and TTL, as scoped to its interface. Only this packet's: a
+    /// question too large for one packet (`send::MAX_QUERY_BYTES`) leaves
+    /// as a Known-Answer chain, its first packet asking the question and
+    /// the question-less ones after it (`questions` empty) carrying the
+    /// rest (RFC 6762 §7.2).
     pub known_answers: Vec<(String, String, u32)>,
+    /// TC bit set on this packet: more Known-Answer packets of its chain
+    /// follow (RFC 6762 §7.2).
+    pub tc: bool,
 }
 
 /// The questions one scheduler tick asks (#430): they leave together, as

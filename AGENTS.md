@@ -120,7 +120,10 @@ sighting no longer creates it.
   unowned in-scope question lives as long as a Questions row), with
   owners resolved at analysis time: instance names to their service,
   hostnames once to the host (`anomalies::host_id`), shown in every
-  sibling service's pane. Questions for an unresolved instance park on it,
+  sibling service's pane. A Known-Answer packet continuing a truncated
+  query (RFC 6762 §7.2) is not sighted: its answers belong to the
+  chain's query, not to a statement of their own.
+  Questions for an unresolved instance park on it,
   ours and other queriers' alike, and move to the service on promotion.
   A service lives on a host only while a live SRV of its names it
   (the live-SRV rule, #453, answered by the cache:
@@ -213,7 +216,11 @@ sighting no longer creates it.
   listed them, `known-answer-ignored`, over the retained packets, and
   `QuestionTally`, the per-question, per-interface query count `header` and
   `placement` share; a probe exempts a copy only when it conflicts with
-  the responder's own data, RFC 6762 §6/§8.2/§9), `header`
+  the responder's own data, RFC 6762 §6/§8.2/§9; an incoming truncated
+  query's chain, the TC query and its question-less Known-Answer
+  continuations, counts as one query for `known-answer-ignored` and as
+  the trigger, so a 400–500 ms deferred answer still belongs to it,
+  #544), `header`
   (query header bits, over the retained packets), `placement` (records in
   query sections responders ignore), `scope`
   (finding display scopes). Tests live in `src/anomalies/tests/`, one file
@@ -286,9 +293,12 @@ terms where they exist, mex's own marked there.
   1452 bytes of UDP payload (a 1500-byte MTU less IPv6 and UDP headers,
   #542: §17 sizes messages to the interface MTU, and a fragmented packet
   may carry only one record), splitting at question boundaries; only a
-  question too large alone gets a truncated Known-Answer list (as many
-  as fit; no TC bit or follow-up packets yet, #544), and its `OwnSend`
-  lists only those sent. The send budget counts packets.
+  question too large alone leaves as a Known-Answer chain (RFC 6762
+  §7.2, #544): the TC query with as many known answers as fit, then
+  question-less packets with the rest, TC on all but the last, sent
+  whole or not at all. Each packet's `OwnSend` lists its own known
+  answers; `known-answer-ignored` reads the chain's together. The send
+  budget counts packets.
   The cap is fixed on purpose: sizing packets to each interface's MTU is
   out of scope for mDNS (Ethernet/Wi-Fi links; lower-MTU point-to-point
   links are skipped unless selected with `-i`). Don't add it, and leave

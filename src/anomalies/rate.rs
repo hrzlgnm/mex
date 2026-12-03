@@ -381,6 +381,10 @@ struct Asked {
     packet: usize,
 }
 
+/// The Known-Answer records of a chain, by its query packet: each with
+/// the arrival time and index of the packet that carried it.
+type ChainKas<'a> = HashMap<usize, Vec<(&'a RawRecord, Instant, usize)>>;
+
 /// One responder's counted packets: receive time and packet index, one
 /// per response packet sent to the multicast group, whatever it carries.
 type ResponderPackets = Vec<(Instant, usize)>;
@@ -411,6 +415,15 @@ pub(super) struct MulticastIndex<'a> {
     /// order: finds a copy's trigger with a binary search, not a walk
     /// back through the retained packets for every copy.
     asked: HashMap<AskedKey, Vec<Asked>>,
+    /// For a question-less Known-Answer packet continuing a truncated
+    /// query (RFC 6762 §7.2), the packet index of the query it continues.
+    /// `None` for every other packet.
+    chain_root: Vec<Option<usize>>,
+    /// The Known-Answer records of a truncated query's whole chain, by
+    /// the query packet index: its own and every continuation's, with the
+    /// arrival time that carried each, so a responder answering any of
+    /// them ignored a known answer (#443) it could already have seen.
+    chain_kas: ChainKas<'a>,
     /// Each record with copies that answered only queries already
     /// listing it (#443), and how many.
     ignored: Vec<(&'a RawRecord, usize)>,
@@ -442,6 +455,111 @@ fn display_names(devices: &BTreeMap<(IpAddr, String, u32), DeviceLabel>) -> Hash
     out
 }
 
+/// The Known-Answer chains of truncated queries (RFC 6762 §7.2): a query
+/// with the TC bit set is followed by question-less packets carrying more
+/// known answers, each with TC set until the last. Returns, per packet,
+/// the query a continuation belongs to (`None` for every other packet),
+/// and per query the known answers of its whole chain.
+///
+/// A continuation belongs to the open chain from the same querier (source
+/// IP address, whatever the port, as responders tie them, §15.2) and
+/// interface while the packets stay `MIN_GAP` apart: the RFC sends them
+/// back to back. A new question from that querier, a response from it on
+/// that interface, a question-less packet without known answers, or a gap
+/// ends the chain,
+/// so a stray question-less packet is not mistaken for a continuation. A
+/// chain whose continuation never arrives is just a query with the known
+/// answers it carried; no finding is raised for the missing packets.
+fn known_answer_chains<'a>(
+    events: &'a [Event],
+    order: &[usize],
+) -> (Vec<Option<usize>>, ChainKas<'a>) {
+    let mut chain_root: Vec<Option<usize>> = vec![None; events.len()];
+    let mut chain_kas: ChainKas<'a> = HashMap::new();
+    // The open chain per querier and interface: its query packet, and when
+    // its latest packet arrived.
+    let mut open: HashMap<(IpAddr, Iface), (usize, Instant)> = HashMap::new();
+    for &i in order {
+        let ev = &events[i];
+        // Responses never continue a query chain. One from the querier
+        // ends its chain on that interface: the RFC sends a chain's
+        // packets back to back.
+        if ev.rcode.is_some() {
+            end_chain(&mut open, ev);
+            continue;
+        }
+        if let Some(q) = ev.questions.first() {
+            let key = (ev.source.ip(), (q.iface.clone(), q.ifindex));
+            open.remove(&key);
+            // Every query starts its own Known-Answer list; a TC query's
+            // continuation packets add to it below.
+            chain_kas
+                .entry(i)
+                .or_default()
+                .extend(ev.query_kas.iter().map(|ka| (ka, ev.received_at, i)));
+            if ev.is_truncated_query() {
+                open.insert(key, (i, ev.received_at));
+            }
+            continue;
+        }
+        let Some(first) = ev.query_kas.first() else {
+            // A question-less packet without known answers is no
+            // continuation; it breaks the chain.
+            end_chain(&mut open, ev);
+            continue;
+        };
+        let key = (ev.source.ip(), (first.iface.clone(), first.ifindex));
+        let Some(&(root, last_at)) = open.get(&key) else {
+            continue;
+        };
+        if ev.received_at.saturating_duration_since(last_at) > MIN_GAP {
+            open.remove(&key);
+            continue;
+        }
+        chain_root[i] = Some(root);
+        chain_kas
+            .entry(root)
+            .or_default()
+            .extend(ev.query_kas.iter().map(|ka| (ka, ev.received_at, i)));
+        if ev.is_truncated_query() {
+            open.insert(key, (root, ev.received_at));
+        } else {
+            open.remove(&key);
+        }
+    }
+    (chain_root, chain_kas)
+}
+
+/// Our own send at `idx` in `sends` and, while it and each packet after
+/// it set TC, the question-less packets continuing its Known-Answer chain
+/// (RFC 6762 §7.2) on its interface and family. The listener sends a
+/// chain's packets back to back on one interface, so nothing of that
+/// interface and family comes between them.
+fn own_chain(sends: &[OwnSend], idx: usize) -> impl Iterator<Item = &OwnSend> {
+    let root = &sends[idx];
+    let mut more = root.tc;
+    std::iter::once(root).chain(
+        sends[idx + 1..]
+            .iter()
+            .filter(move |s| s.iface == root.iface && s.ifindex == root.ifindex && s.v6 == root.v6)
+            .take_while(move |s| {
+                let continues = more && s.questions.is_empty();
+                more = s.tc;
+                continues
+            }),
+    )
+}
+
+/// End the chain `ev`'s sender has open on `ev`'s interface; every one it
+/// has open when the packet holds no record to tell the interface by.
+fn end_chain(open: &mut HashMap<(IpAddr, Iface), (usize, Instant)>, ev: &Event) {
+    let ingress = ev.ingress();
+    open.retain(|(source, (iface, ifindex)), _| {
+        *source != ev.source.ip()
+            || ingress.is_some_and(|(i, x)| (i, x) != (iface.as_str(), *ifindex))
+    });
+}
+
 impl<'a> MulticastIndex<'a> {
     pub fn new(
         events: &'a [Event],
@@ -456,6 +574,10 @@ impl<'a> MulticastIndex<'a> {
         let mut device_askers: HashMap<DeviceAskingKey, BTreeSet<String>> = HashMap::new();
         let mut responses: BTreeMap<(SocketAddr, Iface), (ResponderPackets, &'a RawRecord)> =
             BTreeMap::new();
+        // Time order for windowed lookups (stable: ties keep file order).
+        let mut order: Vec<usize> = (0..events.len()).collect();
+        order.sort_by_key(|&i| events[i].received_at);
+        let (chain_root, chain_kas) = known_answer_chains(events, &order);
         for (i, ev) in events.iter().enumerate() {
             if ev.is_probe() {
                 // Every record of a packet shares its ingress interface.
@@ -496,6 +618,21 @@ impl<'a> MulticastIndex<'a> {
                     }
                 }
             }
+            // A continuation packet has no question of its own: it stands
+            // for its chain's question, at its own arrival time, so an
+            // answer to a chain whose first packet is already a second old
+            // is still attributed to that question (RFC 6762 §7.2).
+            if let Some(root) = chain_root[i].filter(|&root| !events[root].is_probe()) {
+                for q in &events[root].questions {
+                    asked
+                        .entry((name_key(&q.name), q.iface.clone(), q.ifindex))
+                        .or_default()
+                        .push(Asked {
+                            at: ev.received_at,
+                            packet: i,
+                        });
+                }
+            }
             let mut in_packet = HashSet::new();
             // Only multicast answers with a positive TTL count towards the
             // known-answer check; a goodbye is a withdrawal, not a repeat.
@@ -531,9 +668,6 @@ impl<'a> MulticastIndex<'a> {
         for (packets, _) in responses.values_mut() {
             packets.sort_by_key(|(at, _)| *at);
         }
-        // Time order for windowed lookups (stable: ties keep file order).
-        let mut order: Vec<usize> = (0..events.len()).collect();
-        order.sort_by_key(|&i| events[i].received_at);
         let mut index = Self {
             events,
             own_sends,
@@ -542,6 +676,8 @@ impl<'a> MulticastIndex<'a> {
             order,
             probes,
             asked,
+            chain_root,
+            chain_kas,
             ignored: Vec::new(),
             device_display: display_names(device_names),
             device_names,
@@ -829,18 +965,23 @@ impl<'a> MulticastIndex<'a> {
             .iter()
             .rev()
             .filter(|&&i| {
-                let ev = &self.events[i];
+                // A continuation asks nothing itself: its chain's query
+                // raised the questions, and its own arrival time puts the
+                // deferred answer inside the window.
+                let root = self.chain_root[i].unwrap_or(i);
+                let ev = &self.events[root];
                 ev.source != rec.source && !ev.is_probe()
             })
             .filter_map(|&i| {
-                let ev = &self.events[i];
-                let on_iface: Vec<&RawRecord> = ev
+                let root = self.chain_root[i].unwrap_or(i);
+                let asker = &self.events[root];
+                let on_iface: Vec<&RawRecord> = asker
                     .questions
                     .iter()
                     .filter(|q| q.iface == rec.iface && q.ifindex == rec.ifindex)
                     .collect();
                 pick_question(&on_iface, rec, names, |q| (q.name.as_str(), q.rtype))
-                    .map(|q| (ev.received_at, *q))
+                    .map(|q| (self.events[i].received_at, *q))
             })
             .collect()
     }
@@ -981,10 +1122,14 @@ impl<'a> MulticastIndex<'a> {
                 .rev()
                 .take_while(|q| at.saturating_duration_since(q.at) <= MIN_GAP)
             {
-                if last.replace(q.packet) == Some(q.packet) {
+                // Every packet of a chain stands for the same query: judge
+                // it once, by its chain's question and whole Known-Answer
+                // list (RFC 6762 §7.2).
+                let root = self.chain_root[q.packet].unwrap_or(q.packet);
+                if last.replace(root) == Some(root) {
                     continue;
                 }
-                let ev = &self.events[q.packet];
+                let ev = &self.events[root];
                 let on_iface = ev.questions.iter().any(|q| {
                     q.iface == rec.iface && q.ifindex == rec.ifindex && asks(&q.name, q.rtype)
                 });
@@ -992,32 +1137,44 @@ impl<'a> MulticastIndex<'a> {
                     continue;
                 }
                 asked = true;
-                let listed = ev.query_kas.iter().any(|ka| {
-                    name_key(&ka.name) == name
-                        && ka.rtype == rec.rtype
-                        && record_content(ka) == content
-                        && enough(ka.ttl)
+                // Only the known answers of chain packets before the copy:
+                // by arrival time, which a merged capture's file order may
+                // not follow, and by packet order for equal timestamps.
+                let listed = self.chain_kas.get(&root).is_some_and(|kas| {
+                    kas.iter().any(|&(ka, seen_at, ka_packet)| {
+                        (seen_at < at || (seen_at == at && ka_packet < packet))
+                            && name_key(&ka.name) == name
+                            && ka.rtype == rec.rtype
+                            && record_content(ka) == content
+                            && enough(ka.ttl)
+                    })
                 });
                 if !listed {
                     return false;
                 }
             }
         }
-        // Our own sends, which list only PTR known answers.
+        // Our own sends, which list only PTR known answers: a question's
+        // packet and, for a Known-Answer chain, the continuations sent
+        // before the copy.
         let end = self.own_sends.partition_point(|s| s.sent_at <= at);
-        for sent in self.own_sends[..end]
+        let sent_before = &self.own_sends[..end];
+        for (idx, _) in sent_before
             .iter()
+            .enumerate()
             .rev()
-            .take_while(|s| at - s.sent_at <= MIN_GAP)
-            .filter(|s| s.iface == rec.iface && s.ifindex == rec.ifindex)
-            .filter(|s| s.questions.iter().any(|(n, t)| asks(n, *t)))
+            .take_while(|(_, s)| at - s.sent_at <= MIN_GAP)
+            .filter(|(_, s)| s.iface == rec.iface && s.ifindex == rec.ifindex)
+            .filter(|(_, s)| s.questions.iter().any(|(n, t)| asks(n, *t)))
         {
             asked = true;
             let listed = rec.rtype == rtype::PTR
-                && sent.known_answers.iter().any(|(owner, target, ttl)| {
-                    name_key(owner) == name
-                        && name_key(target) == name_key(&rec.rdata)
-                        && enough(*ttl)
+                && own_chain(sent_before, idx).any(|sent| {
+                    sent.known_answers.iter().any(|(owner, target, ttl)| {
+                        name_key(owner) == name
+                            && name_key(target) == name_key(&rec.rdata)
+                            && enough(*ttl)
+                    })
                 });
             if !listed {
                 return false;

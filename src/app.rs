@@ -1049,6 +1049,12 @@ pub struct App {
     /// Questions rows, never query drivers.
     /// Oldest first, capped at `SIGHTINGS_CAP`.
     sightings: Vec<Sighting>,
+    /// Open Multipacket Known-Answer chains (RFC 6762 §7.2): a TC query
+    /// and the question-less packets continuing it, per querier and
+    /// interface. Keeps a continuation's known answers from being sighted
+    /// as a statement of their own; the analyzer groups the same packets
+    /// for `known-answer-ignored` from the retained events.
+    known_answer_chains: ingest::KnownAnswerChains,
     /// NSEC address denials (#245): families kept off a service's view
     /// of its host's rows; the host's own rows stay untouched.
     address_denials: AddressDenials,
@@ -1439,6 +1445,7 @@ impl App {
             raw_events: Vec::new(),
             ignored_events: Vec::new(),
             sightings: Vec::new(),
+            known_answer_chains: ingest::KnownAnswerChains::default(),
             address_denials: AddressDenials::default(),
             status_msg: None,
             diagnostics: DiagnosticsCounters::default(),

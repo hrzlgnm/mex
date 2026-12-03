@@ -5,6 +5,81 @@ use super::cache::{is_instance_owner, same_observation};
 use super::*;
 use crate::browse::rtype;
 
+/// The open Multipacket Known-Answer chain (RFC 6762 §7.2) per querier
+/// and ingress interface, as packets are ingested. A querier is its source
+/// IP address, whatever the port: responders tie a continuation to its
+/// query that way (§15.2). A TC query opens one;
+/// each question-less Known-Answer packet continues it while the packets
+/// stay within [`anomalies::MIN_GAP`]; a question, a response from that
+/// querier on that interface or a gap ends it. Only the continuation
+/// decision is kept: the analyzer groups the retained events again for
+/// `known-answer-ignored`.
+#[derive(Default)]
+pub(super) struct KnownAnswerChains {
+    /// Arrival time of each open chain's latest packet.
+    pub(super) open: HashMap<(std::net::IpAddr, String, u32), Instant>,
+}
+
+impl KnownAnswerChains {
+    /// Whether `ev` is a question-less Known-Answer packet continuing the
+    /// chain of a TC query, updating the open chains. A response never
+    /// continues a chain, a question starts a new one, and a gap ends it,
+    /// so a stray question-less packet is not mistaken for a continuation.
+    pub(super) fn observe(&mut self, ev: &browse::Event) -> bool {
+        // A chain whose next packet is overdue is over, continued or not:
+        // nothing can join it any more, so it is not kept.
+        let now = ev.received_at;
+        self.open
+            .retain(|_, at| now.saturating_duration_since(*at) <= anomalies::MIN_GAP);
+        if ev.rcode.is_some() {
+            // A response from the querier ends its chain on that
+            // interface: the RFC sends a chain's packets back to back, so
+            // anything else from it means the rest would not belong to the
+            // same query.
+            self.end(ev);
+            return false;
+        }
+        if let Some(q) = ev.questions.first() {
+            let key = (ev.source.ip(), q.iface.clone(), q.ifindex);
+            self.open.remove(&key);
+            if ev.is_truncated_query() {
+                self.open.insert(key, now);
+            }
+            return false;
+        }
+        let Some(first) = ev.query_kas.first() else {
+            // A question-less packet without known answers is no
+            // continuation; it breaks the chain.
+            self.end(ev);
+            return false;
+        };
+        let key = (ev.source.ip(), first.iface.clone(), first.ifindex);
+        // A packet older than the chain's latest one (a capture whose
+        // timestamps go backwards) continues nothing: the analyzer, which
+        // walks packets by arrival, puts it before the chain too.
+        if !self.open.get(&key).is_some_and(|&last_at| last_at <= now) {
+            return false;
+        }
+        if ev.is_truncated_query() {
+            self.open.insert(key, now);
+        } else {
+            self.open.remove(&key);
+        }
+        true
+    }
+
+    /// End the chain `ev`'s sender has open on `ev`'s interface; every
+    /// one it has open when the packet holds no record to tell the
+    /// interface by.
+    fn end(&mut self, ev: &browse::Event) {
+        let ingress = ev.ingress();
+        self.open.retain(|(source, iface, ifindex), _| {
+            *source != ev.source.ip()
+                || ingress.is_some_and(|(i, x)| (i, x) != (iface.as_str(), *ifindex))
+        });
+    }
+}
+
 /// Whether `rec` is held once per host in the cache (#460): an address,
 /// or a host-owned record (HINFO, host NSEC, NS, CNAME) whose owner is
 /// not a service instance. Everything else is a PTR row on its service
@@ -53,6 +128,12 @@ impl App {
             ev.answers.len(),
             ev.questions.len()
         );
+        // Whether this is a Known-Answer packet continuing a truncated
+        // query: its answers belong to that query's chain, not to a
+        // statement of its own, so they are never sighted on their own
+        // (RFC 6762 §7.2). Tracked before the records are filed, since it
+        // only concerns the packet's known answers.
+        let continuation = self.known_answer_chains.observe(ev);
         // Denials first: the filing gate then keeps this packet's own
         // address additionals off a denying service, with no side effects
         // (e.g. cache-flush damping) for rows it never keeps.
@@ -99,10 +180,14 @@ impl App {
             self.route_question(q, ev);
         }
         // Out-of-scope known answers are beliefs, not facts, but still
-        // out-of-scope data on the wire: sighted, never filed as rows.
-        for ka in &ev.query_kas {
-            if !anomalies::is_mdns_answer_type(ka.rtype) {
-                self.ingest_sighting(SightingKind::KnownAnswer, ka.clone());
+        // out-of-scope data on the wire: sighted, never filed as rows. A
+        // continuation packet's answers belong to its chain's query, which
+        // carried the statement, so they are not sighted on their own.
+        if !continuation {
+            for ka in &ev.query_kas {
+                if !anomalies::is_mdns_answer_type(ka.rtype) {
+                    self.ingest_sighting(SightingKind::KnownAnswer, ka.clone());
+                }
             }
         }
     }
