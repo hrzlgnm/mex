@@ -8,8 +8,14 @@
 //! the channel the listener would use, then closes it at the end of the
 //! capture.
 //!
+//! Order: the whole capture is read before any packet is delivered, at
+//! every speed, and its mDNS datagrams are delivered in capture-time
+//! order, so a merged capture listing a newer packet first still reaches
+//! the app with time running forward. Only the datagrams are held in
+//! memory, not the rest of the capture's traffic.
+//!
 //! Timing: at a non-zero speed each packet is delivered when its scaled
-//! offset from the first packet has passed on the wall clock, stamped
+//! offset from the earliest packet has passed on the wall clock, stamped
 //! with that time. At speed 0 everything is delivered at once, keeping
 //! the capture offsets: anchored on the last packet (the default), it is
 //! now and the others lie before it; anchored on the first, that one is
@@ -277,6 +283,23 @@ fn fast_base(now: Instant, span: Duration) -> Option<Instant> {
     base
 }
 
+/// A capture read whole (`Player::read_all`): its mDNS datagrams in
+/// capture-time order, with their capture timestamps, the earliest and
+/// latest timestamp of any record, and the read error that ended it early.
+struct Capture {
+    candidates: Vec<(Duration, Candidate)>,
+    span: Option<(Duration, Duration)>,
+    failed: Option<anyhow::Error>,
+}
+
+/// Sleep until `at`, at once when it has passed.
+fn sleep_until(at: Instant) {
+    let now = Instant::now();
+    if at > now {
+        thread::sleep(at - now);
+    }
+}
+
 /// An mDNS datagram taken out of its frame, waiting for its receive time.
 struct Candidate {
     source: std::net::SocketAddr,
@@ -312,20 +335,23 @@ impl Player {
         });
     }
 
-    /// Deliver each packet once its scaled capture offset has passed.
+    /// Deliver each packet once its scaled capture offset from the
+    /// capture's earliest packet has passed, in capture-time order: the
+    /// whole capture is read first (`read_all`), so a merged capture
+    /// listing a newer packet first still replays with time running
+    /// forward.
     fn paced(&self, reader: &mut CaptureReader, speed: f64) -> Result<()> {
-        // Offsets run from the first record read: a record stamped before
-        // it (a merged capture out of order) is delivered at once.
-        let mut first = None;
-        let mut start = None;
-        while let Some(record) = reader.next_packet()? {
-            self.note_read(record.ts);
-            let offset = record.ts.saturating_sub(*first.get_or_insert(record.ts));
-            let start = *start.get_or_insert_with(Instant::now);
-            // Every record waits for its time, delivered or not: a capture
-            // ending in other traffic still lasts its whole span.
-            // A tiny speed scales an offset past any clock.
-            let target = Duration::try_from_secs_f64(offset.as_secs_f64() / speed)
+        let Capture {
+            candidates,
+            span,
+            failed,
+        } = self.read_all(reader);
+        let (earliest, latest) = span.unwrap_or_default();
+        let start = Instant::now();
+        // A tiny speed scales an offset past any clock.
+        let target = |ts: Duration| -> Result<Instant> {
+            let offset = ts - earliest;
+            Duration::try_from_secs_f64(offset.as_secs_f64() / speed)
                 .ok()
                 .and_then(|scaled| start.checked_add(scaled))
                 .with_context(|| {
@@ -333,26 +359,51 @@ impl Player {
                         "replay speed {speed} puts a packet {:.3}s into the capture beyond the clock",
                         offset.as_secs_f64()
                     )
-                })?;
-            let now = Instant::now();
-            if target > now {
-                thread::sleep(target - now);
-            }
-            let Some(candidate) = self.classify(&record.data) else {
-                continue;
-            };
-            if !self.deliver(candidate, target) {
-                break;
+                })
+        };
+        for (ts, candidate) in candidates {
+            let at = target(ts)?;
+            sleep_until(at);
+            if !self.deliver(candidate, at) {
+                return Ok(());
             }
         }
-        Ok(())
+        // A capture ending in other traffic still lasts its whole span.
+        sleep_until(target(latest)?);
+        failed.map_or(Ok(()), Err)
     }
 
     /// Read the whole capture, then deliver its mDNS datagrams at once,
     /// in capture-time order, each stamped its capture offset from the
-    /// anchor packet, which is now. Only the datagrams are
-    /// held, not the frames around them.
+    /// anchor packet, which is now.
     fn fast(&self, reader: &mut CaptureReader) -> Result<()> {
+        let Capture {
+            candidates,
+            span,
+            failed,
+        } = self.read_all(reader);
+        let (earliest, latest) = span.unwrap_or_default();
+        let now = Instant::now();
+        let base = match self.info.anchor {
+            Anchor::Last => fast_base(now, latest - earliest),
+            Anchor::First => Some(now),
+        };
+        for (ts, candidate) in candidates {
+            if !self.deliver(candidate, base.map_or(now, |b| b + (ts - earliest))) {
+                break;
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// Read the whole capture before any of it is delivered, at every
+    /// speed: a merged capture may list a newer packet first, and ingest
+    /// has no clock of its own, so time must run forward in what it gets.
+    /// Only the mDNS datagrams are held, in capture-time order (stable, so
+    /// packets of one instant keep their order), not the frames around
+    /// them. A read error ends the reading; what was read before it is
+    /// still delivered.
+    fn read_all(&self, reader: &mut CaptureReader) -> Capture {
         let mut candidates = Vec::new();
         let mut span: Option<(Duration, Duration)> = None;
         let mut failed = None;
@@ -368,30 +419,18 @@ impl Player {
                     }
                 }
                 Ok(None) => break,
-                // Deliver what was read before the error, as paced
-                // replay would have.
                 Err(e) => {
                     failed = Some(e);
                     break;
                 }
             }
         }
-        let (earliest, latest) = span.unwrap_or_default();
-        let now = Instant::now();
-        let base = match self.info.anchor {
-            Anchor::Last => fast_base(now, latest - earliest),
-            Anchor::First => Some(now),
-        };
-        // A merged capture may list a newer packet first: ingest has no
-        // clock of its own, so the older one must not land last. Stable,
-        // so packets of one instant keep their order.
         candidates.sort_by_key(|(ts, _)| *ts);
-        for (ts, candidate) in candidates {
-            if !self.deliver(candidate, base.map_or(now, |b| b + (ts - earliest))) {
-                break;
-            }
+        Capture {
+            candidates,
+            span,
+            failed,
         }
-        failed.map_or(Ok(()), Err)
     }
 
     /// Count a record read and widen the capture's time span.
