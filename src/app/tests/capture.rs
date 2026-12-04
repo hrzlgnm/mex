@@ -743,7 +743,7 @@ fn first_anchored_fast_replay_starts_now_and_keeps_later_packets_ahead() {
             .find(|r| r.rtype_str == "PTR")
             .unwrap();
         (
-            chrono::DateTime::parse_from_rfc3339(&row.received_at).unwrap(),
+            row.received_at.parse::<jiff::Timestamp>().unwrap(),
             row.age_secs,
             row.ttl_remaining,
         )
@@ -751,17 +751,19 @@ fn first_anchored_fast_replay_starts_now_and_keeps_later_packets_ahead() {
     let (old_at, old_age, _) = received("Old");
     let (new_at, new_age, new_remaining) = received("New");
     // The first packet is now; the later one keeps its 100 s offset, in
-    // the future, and has not started ageing.
-    assert_eq!((new_at - old_at).num_seconds(), 100);
+    // the future, and has not started ageing. Compare at the microsecond
+    // precision the ISO strings carry: each `received_at` is calibrated
+    // against the wall clock independently, and at whole-second
+    // resolution a boundary can shave or add a second to the delta.
+    let delta_micros = new_at.as_microsecond() - old_at.as_microsecond();
+    assert!(
+        delta_micros.abs_diff(100_000_000) < 1_000,
+        "delta micros: {delta_micros}"
+    );
     assert_eq!((old_age, new_age), (0, 0));
     assert_eq!(new_remaining, 4500);
-    let now = chrono::Utc::now();
-    assert!(
-        (old_at.with_timezone(&chrono::Utc) - now)
-            .num_seconds()
-            .abs()
-            <= 1
-    );
+    let now = jiff::Timestamp::now();
+    assert!((old_at.as_second() - now.as_second()).abs() <= 1);
     let cap = dump.capture.as_ref().unwrap();
     assert_eq!(cap.replay_anchor, "first");
     assert_eq!(

@@ -85,7 +85,10 @@ socket-pktinfo = "0.4"
 # socket-pktinfo for the ingress interface), as mdns-sd does.
 mio = { version = "1.2", features = ["os-poll", "net"] }
 log = "0.4"
-chrono = "0.4"
+# Time formatting for the state dump, log lines and dump file names.
+# chrono is unmaintained (RUSTSEC-2026-0543); jiff is the maintained
+# replacement, and stays sound for local time in a multithreaded program.
+jiff = "1"
 anyhow = "1"
 if-addrs = { version = "0.15", features = ["link-local"] }
 clap = { version = "4", features = ["derive", "string"] }

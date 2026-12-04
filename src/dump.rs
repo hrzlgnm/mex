@@ -311,8 +311,10 @@ pub fn instant_to_iso(at: Instant) -> String {
 }
 
 pub fn system_time_to_iso(st: SystemTime) -> String {
-    let dt: chrono::DateTime<chrono::Utc> = st.into();
-    dt.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+    let ts = jiff::Timestamp::try_from(st).unwrap_or_else(|_| jiff::Timestamp::now());
+    ts.to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%dT%H:%M:%S%.6fZ")
+        .to_string()
 }
 
 pub fn dump_timestamp_iso() -> String {
@@ -507,8 +509,14 @@ pub fn redact_txt_rdata(rdata: &str) -> String {
 
 /// File stem (`20260207T120102.089898`).
 pub fn file_stem_iso() -> String {
-    let now: chrono::DateTime<chrono::Utc> = SystemTime::now().into();
-    now.format("%Y%m%dT%H%M%S%.6f").to_string()
+    file_stem_of(SystemTime::now())
+}
+
+fn file_stem_of(st: SystemTime) -> String {
+    let ts = jiff::Timestamp::try_from(st).unwrap_or_else(|_| jiff::Timestamp::now());
+    ts.to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .strftime("%Y%m%dT%H%M%S%.6f")
+        .to_string()
 }
 
 #[cfg(test)]
@@ -519,16 +527,38 @@ mod tests {
     fn instant_to_iso_places_a_future_instant_in_the_future() {
         // A first-anchored replay stamps later packets ahead of now.
         let at = Instant::now() + std::time::Duration::from_secs(100);
-        let iso = chrono::DateTime::parse_from_rfc3339(&instant_to_iso(at)).unwrap();
-        let ahead = iso.with_timezone(&chrono::Utc) - chrono::Utc::now();
-        assert!((99..=100).contains(&ahead.num_seconds()), "{ahead}");
+        let iso: jiff::Timestamp = instant_to_iso(at).parse().unwrap();
+        let ahead = iso.as_second() - jiff::Timestamp::now().as_second();
+        assert!((99..=100).contains(&ahead), "{ahead}");
     }
 
     #[test]
     fn instant_to_iso_is_parseable() {
         let s = instant_to_iso(Instant::now());
         assert!(s.ends_with('Z'), "got: {s}");
-        assert!(chrono::DateTime::parse_from_rfc3339(&s).is_ok(), "got: {s}");
+        assert!(s.parse::<jiff::Timestamp>().is_ok(), "got: {s}");
+    }
+
+    #[test]
+    fn system_time_to_iso_pins_the_dump_format() {
+        assert_eq!(
+            system_time_to_iso(SystemTime::UNIX_EPOCH),
+            "1970-01-01T00:00:00.000000Z"
+        );
+        // Worked from the epoch: 2023-11-14T22:13:20.001234Z.
+        let t = SystemTime::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, 1_234_567);
+        assert_eq!(system_time_to_iso(t), "2023-11-14T22:13:20.001234Z");
+    }
+
+    #[test]
+    fn file_stem_pins_the_dump_file_name_format() {
+        assert_eq!(
+            file_stem_of(SystemTime::UNIX_EPOCH),
+            "19700101T000000.000000"
+        );
+        // Worked from the epoch: 20231114T221320.001234.
+        let t = SystemTime::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, 1_234_567);
+        assert_eq!(file_stem_of(t), "20231114T221320.001234");
     }
 
     #[test]
