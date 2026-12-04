@@ -1,5 +1,30 @@
 # Changelog
 
+## [3.2.0](https://github.com/hrzlgnm/mex/compare/v3.1.0...v3.2.0) (2026-12-04)
+
+
+### Features
+
+* sign AUR packages and release artifacts with project GPG key ([#589](https://github.com/hrzlgnm/mex/issues/589)) ([039c528](https://github.com/hrzlgnm/mex/commit/039c528b97fb9a43d6cb51866ccb9d8438a881a7))
+
+
+### Bug Fixes
+
+* require a clean curl exit before treating 404 as unsigned ([#592](https://github.com/hrzlgnm/mex/issues/592)) ([3fcf94f](https://github.com/hrzlgnm/mex/commit/3fcf94fe3fa3d58426bc77439b658480b1e37a89))
+
+
+### Dependencies
+
+* lock file maintenance ([#591](https://github.com/hrzlgnm/mex/issues/591)) ([554e677](https://github.com/hrzlgnm/mex/commit/554e677e770e695e2d16d17ace120f14bbc4c785))
+* update hrzlgnm/actions action to v2.16.0 ([#590](https://github.com/hrzlgnm/mex/issues/590)) ([3819f26](https://github.com/hrzlgnm/mex/commit/3819f26d1344e213fa91530aa13bd81fd20bcc99))
+* update rust crate socket-pktinfo to v0.4.3 ([#584](https://github.com/hrzlgnm/mex/issues/584)) ([0a864cc](https://github.com/hrzlgnm/mex/commit/0a864cc10d8a2f0320537a894466b5b531b98f9a))
+* update taiki-e/install-action action to v2.90.13 ([#585](https://github.com/hrzlgnm/mex/issues/585)) ([bd8920c](https://github.com/hrzlgnm/mex/commit/bd8920c224efd350a306c8c2a418ad577febea48))
+
+
+### Tests
+
+* add ha-fritzbox-query-rate capture and snapshot test fixture ([#588](https://github.com/hrzlgnm/mex/issues/588)) ([2389421](https://github.com/hrzlgnm/mex/commit/23894212f6c4e901a5d43bb7a0c74e4221e42fa5))
+
 ## [3.1.0](https://github.com/hrzlgnm/mex/compare/v3.0.0...v3.1.0) (2026-12-03)
 
 
