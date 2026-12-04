@@ -51,24 +51,23 @@ jobs:
           key: ${{ secrets.AUR_GPG_SIGNING_KEY }}
           passphrase: ${{ secrets.AUR_GPG_PASSPHRASE }}
 
-      - name: ✍️ Sign source archives
+      - name: ✍️ Sign the source archive AUR consumes
         shell: bash
         env:
           GPG_PASSPHRASE: ${{ secrets.AUR_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
-          for file in *.tar.gz *.zip; do
-            [ -f "$file" ] || continue
-            if [[ -n "${GPG_PASSPHRASE:-}" ]]; then
-              gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
-                --armor --detach-sign "$file"
-            else
-              gpg --batch --yes --pinentry-mode loopback \
-                --armor --detach-sign "$file"
-            fi
-          done
+          # Signs the exact bytes hashed above: one download, one source
+          # of truth, no race with a second fetch.
+          if [[ -n "${GPG_PASSPHRASE:-}" ]]; then
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+              --armor --detach-sign "$TAG.tar.gz"
+          else
+            gpg --batch --yes --pinentry-mode loopback \
+              --armor --detach-sign "$TAG.tar.gz"
+          fi
 
-      - name: 📰 Upload checksums and signatures to release
+      - name: 📰 Upload checksums and signature to release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
