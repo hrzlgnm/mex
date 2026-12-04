@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.1](https://github.com/hrzlgnm/mex/compare/v3.2.0...v3.2.1) (2026-12-04)
+
+
+### Code Refactoring
+
+* GPG-sign only what AUR consumes ([#593](https://github.com/hrzlgnm/mex/issues/593)) ([1877409](https://github.com/hrzlgnm/mex/commit/18774095c5eea60a4c6eb5bf1a9a89a0c3bbf704))
+
 ## [3.2.0](https://github.com/hrzlgnm/mex/compare/v3.1.0...v3.2.0) (2026-12-04)
 
 
