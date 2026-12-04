@@ -1,0 +1,42 @@
+# ha-fritzbox-query-rate
+packets 2636
+mdns_candidates 2636
+parsed 2636
+malformed 0
+skipped 0
+complete true
+truncated false
+
+findings 32
+misplaced-known-answer | warning | RFC 6762 §7.1 | - | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | - | 192.0.2.2:5353 | known answer Device 1._fbox._tcp.local. SRV in the Additional section of 66 queries; responders suppress only on the Answer section | - | -
+misplaced-known-answer | warning | RFC 6762 §7.1 | - | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | - | [fe80::4]:5353 | known answer Device 1._fbox._tcp.local. SRV in the Additional section of 68 queries; responders suppress only on the Answer section | - | -
+misplaced-known-answer | warning | RFC 6762 §7.1 | - | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | - | 192.0.2.2:5353 | known answer Device 1._tr064._tcp.local. SRV in the Additional section of 69 queries; responders suppress only on the Answer section | - | -
+misplaced-known-answer | warning | RFC 6762 §7.1 | - | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | - | [fe80::4]:5353 | known answer Device 1._tr064._tcp.local. SRV in the Additional section of 71 queries; responders suppress only on the Answer section | - | -
+misplaced-known-answer | warning | RFC 6762 §7.1 | - | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | - | 192.0.2.2:5353 | known answer Device 1._tr064._tcp.local. TXT in the Additional section of 69 queries; responders suppress only on the Answer section | - | -
+misplaced-known-answer | warning | RFC 6762 §7.1 | - | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | - | [fe80::4]:5353 | known answer Device 1._tr064._tcp.local. TXT in the Additional section of 71 queries; responders suppress only on the Answer section | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | 0 0 49000 host-1.local. | 192.0.2.3:5353@capture | missing flush bit; coherency risk | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | 0 0 49000 host-1.local. | [fe80::5]:5353%capture | missing flush bit; coherency risk | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | TXT/16 | path=r4 | 192.0.2.3:5353@capture | missing flush bit; coherency risk | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | TXT/16 | path=r4 | [fe80::5]:5353%capture | missing flush bit; coherency risk | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | 0 0 49000 host-1.local. | 192.0.2.3:5353@capture | missing flush bit; coherency risk | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | 0 0 49000 host-1.local. | [fe80::5]:5353%capture | missing flush bit; coherency risk | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | path=r1; ipv4=r5; ipv6=r6 | 192.0.2.3:5353@capture | missing flush bit; coherency risk | - | -
+no-flush | warning | RFC 6762 §10.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | path=r1; ipv4=r5; ipv6=r6 | [fe80::5]:5353%capture | missing flush bit; coherency risk | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | - | 192.0.2.2:5353 | AA bit set in 66 of 66 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | - | [fe80::4]:5353 | AA bit set in 68 of 68 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | - | 192.0.2.2:5353 | AA bit set in 69 of 69 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | - | [fe80::4]:5353 | AA bit set in 71 of 71 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | - | 192.0.2.2:5353 | AA bit set in 69 of 69 queries (must be zero in queries) | - | -
+query-aa-bit | warning | RFC 6762 §18.4 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | - | [fe80::4]:5353 | AA bit set in 71 of 71 queries (must be zero in queries) | - | -
+query-rate-limit | warning | RFC 6762 §5.2 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | - | 192.0.2.2:5353 | asked 66 times in 9.402 s, as little as 8 ms apart (at least 1 s, then doubling) | - | -
+query-rate-limit | warning | RFC 6762 §5.2 | MUST | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | - | [fe80::4]:5353 | asked 68 times in 9.389 s, as little as 4 ms apart (at least 1 s, then doubling) | - | -
+query-rate-limit | warning | RFC 6762 §5.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | - | 192.0.2.2:5353 | asked 69 times in 9.49 s, as little as 8 ms apart (at least 1 s, then doubling) | - | -
+query-rate-limit | warning | RFC 6762 §5.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | - | [fe80::4]:5353 | asked 71 times in 9.388 s, as little as 4 ms apart (at least 1 s, then doubling) | - | -
+query-rate-limit | warning | RFC 6762 §5.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | - | 192.0.2.2:5353 | asked 69 times in 9.49 s, as little as 8 ms apart (at least 1 s, then doubling) | - | -
+query-rate-limit | warning | RFC 6762 §5.2 | MUST | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | TXT/16 | - | [fe80::4]:5353 | asked 71 times in 9.388 s, as little as 4 ms apart (at least 1 s, then doubling) | - | -
+srv-target | info | RFC 2782 | - | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | 0 0 49000 host-1.fritz.repeater. | 192.0.2.1:5353@capture | target needs unicast DNS | - | -
+srv-target | info | RFC 2782 | - | Device 1._fbox._tcp.local | - | Device 1._fbox._tcp.local. | SRV/33 | 0 0 49000 host-1.fritz.repeater. | [fe80::1]:5353%capture | target needs unicast DNS | - | -
+srv-target | info | RFC 2782 | - | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | 0 0 49000 host-1.fritz.repeater. | 192.0.2.1:5353@capture | target needs unicast DNS | - | -
+srv-target | info | RFC 2782 | - | Device 1._tr064._tcp.local | - | Device 1._tr064._tcp.local. | SRV/33 | 0 0 49000 host-1.fritz.repeater. | [fe80::1]:5353%capture | target needs unicast DNS | - | -
+ttl-unstable | warning | RFC 6762 §10 | - | Device 1._fbox._tcp.local | - | device 1._fbox._tcp.local | TXT/16 | - | - | mixed TTL bases [120, 4500] | - | -
+ttl-unstable | warning | RFC 6762 §10 | - | Device 1._tr064._tcp.local | - | device 1._tr064._tcp.local | TXT/16 | - | - | mixed TTL bases [120, 4500] | - | -
