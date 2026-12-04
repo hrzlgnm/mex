@@ -470,8 +470,9 @@ curl -LO https://github.com/hrzlgnm/mex/releases/download/v<version>/v<version>.
 gpg --verify v<version>.tar.gz.asc v<version>.tar.gz
 ```
 
-Other release assets rely on their SHA-256 checksums and build
-attestations instead.
+Built binaries and packages have build attestations instead of GPG
+signatures. Source archives have SHA-256 checksum files. The source ZIP
+and compressed SBOM downloads do not have build attestations.
 
 AUR packages set `validpgpkeys` and verify the upstream signature
 automatically via `makepkg --verifysource`.

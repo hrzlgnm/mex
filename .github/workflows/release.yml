@@ -68,7 +68,7 @@ jobs:
       tagName: ${{ needs.release-please.outputs.tag_name }}
 
   sign_artifacts:
-    needs: [release-please]
+    needs: [release-please, source_checksums]
     if: needs.release-please.outputs.release_created == 'true'
     name: "✍️ Sign Release Artifacts"
     runs-on: ubuntu-latest
@@ -93,8 +93,14 @@ jobs:
           # Sign only what AUR consumes: the source archive the PKGBUILD
           # builds from. Everything else carries checksums and build
           # attestations instead.
+          gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern "${TAG_NAME}.tar.gz.sha256"
           curl -f -sL --retry 5 -O "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG_NAME}.tar.gz"
-          for f in *; do
+          # The signature must cover the exact bytes the checksum job
+          # published; a moved tag fails here instead of shipping a
+          # mismatched pair.
+          sha256sum -c "${TAG_NAME}.tar.gz.sha256"
+          for f in *.tar.gz; do
             [[ -f "$f" ]] || continue
             if [[ -n "${GPG_PASSPHRASE:-}" ]]; then
               gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
