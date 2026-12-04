@@ -752,12 +752,15 @@ fn first_anchored_fast_replay_starts_now_and_keeps_later_packets_ahead() {
     let (new_at, new_age, new_remaining) = received("New");
     // The first packet is now; the later one keeps its 100 s offset, in
     // the future, and has not started ageing. Compare at the microsecond
-    // precision the ISO strings carry: each `received_at` is calibrated
-    // against the wall clock independently, and at whole-second
-    // resolution a boundary can shave or add a second to the delta.
+    // precision the ISO strings carry — no whole-second truncation, whose
+    // boundary could shave or add a second — and allow half a second of
+    // slack: each `received_at` is calibrated against the wall clock
+    // independently, so a scheduler pause between the clock reads shifts
+    // one stamp by the pause. Exact formatting stays pinned in dump.rs
+    // with fixed clock inputs.
     let delta_micros = new_at.as_microsecond() - old_at.as_microsecond();
     assert!(
-        delta_micros.abs_diff(100_000_000) < 1_000,
+        delta_micros.abs_diff(100_000_000) < 500_000,
         "delta micros: {delta_micros}"
     );
     assert_eq!((old_age, new_age), (0, 0));
