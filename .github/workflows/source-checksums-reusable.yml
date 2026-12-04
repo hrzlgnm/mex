@@ -45,14 +45,39 @@ jobs:
             sha256sum "$file" > "$file.sha256"
           done
 
-      - name: 📰 Upload checksums to release
+      - name: ✍️ Sign source archives
+        shell: bash
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.AUR_GPG_SIGNING_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.AUR_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
+            echo "::error::AUR_GPG_SIGNING_KEY secret is not set"
+            exit 1
+          fi
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          for file in *.tar.gz *.zip; do
+            [ -f "$file" ] || continue
+            if [[ -n "${GPG_PASSPHRASE:-}" ]]; then
+              gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+                --armor --detach-sign "$file"
+            else
+              gpg --batch --yes --pinentry-mode loopback \
+                --armor --detach-sign "$file"
+            fi
+          done
+
+      - name: 📰 Upload checksums and signatures to release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          CHECKSUMS=(./*.sha256)
-          if [ ! -f "${CHECKSUMS[0]}" ]; then
+          ASSETS=(./*.sha256 ./*.asc)
+          if [ ! -f "${ASSETS[0]}" ]; then
             echo "No checksum files to upload"
             exit 1
           fi
-          gh release upload "$TAG" "${CHECKSUMS[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "${ASSETS[@]}" --clobber --repo "$GITHUB_REPOSITORY"

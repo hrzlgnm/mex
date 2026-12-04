@@ -454,3 +454,17 @@ enumeration that lists it (non-standard, flagged as `enum-subtype`).
 
 Start mex before the publisher, or trigger subtype traffic. Once seen,
 the subtype gets cache maintenance like any other record.
+
+## Verifying releases
+
+Release artifacts and the source tarball are signed with the project's
+GPG key. Import the public key from `packaging/gpg/hrzlgnm-release.asc`
+(fingerprint `030E86C19549819CB9BA36B8A97DB931AA7EFF13`) and verify:
+
+```sh
+gpg --import packaging/gpg/hrzlgnm-release.asc
+gpg --verify mex-<version>.tar.gz.asc mex-<version>.tar.gz
+```
+
+AUR packages set `validpgpkeys` and verify the upstream signature
+automatically via `makepkg --verifysource`.
