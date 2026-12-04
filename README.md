@@ -457,8 +457,8 @@ the subtype gets cache maintenance like any other record.
 
 ## Verifying releases
 
-Release artifacts and the source tarball are signed with the project's
-GPG key. Import the public key from `packaging/gpg/hrzlgnm-release.asc`
+The source tarball AUR builds from is signed with the project's GPG key.
+Import the public key from `packaging/gpg/hrzlgnm-release.asc`
 (fingerprint `030E86C19549819CB9BA36B8A97DB931AA7EFF13`) and verify:
 
 ```sh
@@ -470,7 +470,8 @@ curl -LO https://github.com/hrzlgnm/mex/releases/download/v<version>/v<version>.
 gpg --verify v<version>.tar.gz.asc v<version>.tar.gz
 ```
 
-Release binaries carry the same detached `.asc` next to each asset.
+Other release assets rely on their SHA-256 checksums and build
+attestations instead.
 
 AUR packages set `validpgpkeys` and verify the upstream signature
 automatically via `makepkg --verifysource`.
