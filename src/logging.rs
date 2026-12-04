@@ -69,6 +69,12 @@ pub fn take_log_error() -> Option<String> {
     LAST_LOG_ERROR.lock().ok().and_then(|mut e| e.take())
 }
 
+/// The log line's local-time prefix, pinned by test: log files are
+/// externally visible output, so the template must not drift silently.
+fn log_prefix(now: &jiff::ZonedDateTime) -> String {
+    now.strftime("%Y-%m-%dT%H:%M:%S%.3f").to_string()
+}
+
 impl log::Log for MexLogger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         if let Ok(state) = LOGGER_STATE.lock() {
@@ -85,7 +91,7 @@ impl log::Log for MexLogger {
         }
         let line = format!(
             "{} [{}] {}\n",
-            chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f"),
+            log_prefix(&jiff::ZonedDateTime::now()),
             record.level(),
             record.args()
         );
@@ -266,9 +272,21 @@ pub(super) fn init_logging(
 
 #[cfg(test)]
 mod tests {
+    use super::log_prefix;
+
     /// Serializes tests that reconfigure the process-wide logger, avoiding
     /// cross-test races on the shared sink state.
     static TEST_LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn log_prefix_pins_the_log_line_format() {
+        // Worked from the epoch; UTC keeps the pin independent of the
+        // host's zone, `%.3f` cuts the micros to milliseconds.
+        let now = jiff::Timestamp::from_microsecond(1_700_000_000_123_456)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        assert_eq!(log_prefix(&now), "2023-11-14T22:13:20.123");
+    }
 
     #[test]
     fn log_level_threshold_filters_file_sink() {

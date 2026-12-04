@@ -141,14 +141,19 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
     }
 }
 
-fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
-    let uptime = chrono::Duration::from_std(app.start_time().elapsed()).unwrap_or_default();
-    let uptime_str = format!(
+/// The header's uptime (`HH:MM:SS`, hours unbounded), pinned by test:
+/// the header is externally visible, so the shape must not drift.
+fn fmt_uptime(secs: u64) -> String {
+    format!(
         "{:02}:{:02}:{:02}",
-        uptime.num_hours(),
-        uptime.num_minutes() % 60,
-        uptime.num_seconds() % 60
-    );
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
+    let uptime_str = fmt_uptime(app.start_time().elapsed().as_secs());
 
     // An open overlay owns every key, so the pane hints would name moves
     // it never makes (`j`/`k` scroll it, Tab and Enter do nothing). Keep
@@ -669,6 +674,14 @@ mod tests {
     use super::*;
     use crate::browse::rtype;
     use std::time::Instant;
+
+    #[test]
+    fn fmt_uptime_pins_the_header_format() {
+        assert_eq!(fmt_uptime(0), "00:00:00");
+        assert_eq!(fmt_uptime(3661), "01:01:01");
+        // Hours run past a day rather than roll into days.
+        assert_eq!(fmt_uptime(90061), "25:01:01");
+    }
 
     fn test_record(iface: &str) -> crate::browse::RawRecord {
         crate::browse::RawRecord {
