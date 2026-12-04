@@ -463,8 +463,14 @@ GPG key. Import the public key from `packaging/gpg/hrzlgnm-release.asc`
 
 ```sh
 gpg --import packaging/gpg/hrzlgnm-release.asc
-gpg --verify mex-<version>.tar.gz.asc mex-<version>.tar.gz
+
+# source archive and its detached signature from release v<version>
+curl -LO https://github.com/hrzlgnm/mex/archive/refs/tags/v<version>.tar.gz
+curl -LO https://github.com/hrzlgnm/mex/releases/download/v<version>/v<version>.tar.gz.asc
+gpg --verify v<version>.tar.gz.asc v<version>.tar.gz
 ```
+
+Release binaries carry the same detached `.asc` next to each asset.
 
 AUR packages set `validpgpkeys` and verify the upstream signature
 automatically via `makepkg --verifysource`.
