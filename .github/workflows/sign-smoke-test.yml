@@ -50,9 +50,9 @@ jobs:
           mkdir -p dummy
           echo "dummy binary" > dummy/mex
           tar czf v9.9.9.tar.gz dummy
-          git -C "$GITHUB_WORKSPACE" archive --format=zip -o v9.9.9.zip HEAD || \
-            (cd "$GITHUB_WORKSPACE" && zip -qr /tmp/assets/v9.9.9.zip . -x '.git/*')
+          git -C "$GITHUB_WORKSPACE" archive --format=zip -o /tmp/assets/v9.9.9.zip HEAD
           echo "dummy deb" > mex-9.9.9-Linux-x86_64.deb
+          ls -l
 
           for f in v9.9.9.tar.gz v9.9.9.zip mex-9.9.9-Linux-x86_64.deb; do
             if [[ -n "${GPG_PASSPHRASE:-}" ]]; then
@@ -63,7 +63,6 @@ jobs:
                 --armor --detach-sign "$f"
             fi
           done
-          ls -l
 
       - name: ✅ Verify signatures with the published public key
         shell: bash
