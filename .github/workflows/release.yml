@@ -95,7 +95,7 @@ jobs:
           # attestations instead.
           gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
             --pattern "${TAG_NAME}.tar.gz.sha256"
-          curl -f -sL --retry 5 -O "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG_NAME}.tar.gz"
+          curl -f -sL --retry 5 -O "https://github.com/hrzlgnm/mex/archive/refs/tags/${TAG_NAME}.tar.gz"
           # The signature must cover the exact bytes the checksum job
           # published; a moved tag fails here instead of shipping a
           # mismatched pair.
