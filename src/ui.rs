@@ -25,12 +25,14 @@ use crate::app::{App, DisplayItem, DragMode, Focus, SchedulerRow};
 use crate::devices::{AddressBook, DeviceName};
 use std::collections::HashSet;
 
+mod address_book;
 mod diagnostics;
 mod hex;
 mod questions;
 mod records;
 mod scheduler;
 mod services;
+use address_book::*;
 use diagnostics::*;
 use hex::*;
 use questions::*;
@@ -136,6 +138,11 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
     if app.view_state().show_scheduler {
         draw_scheduler_overlay(frame, app);
     }
+    // The third mechanism overlay (#575), mutually exclusive with both:
+    // what a source address means, beside what arrived and what is asked.
+    if app.view_state().show_address_book {
+        draw_address_book_overlay(frame, app);
+    }
     if let Some(text) = app.status_popup() {
         draw_status_popup(frame, text);
     }
@@ -159,7 +166,7 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     // it never makes (`j`/`k` scroll it, Tab and Enter do nothing). Keep
     // the global keys: `q`, `d` and `s` still work from an overlay, and
     // the popup's own title carries its scroll keys.
-    let overlay_open = app.view_state().show_diagnostics || app.view_state().show_scheduler;
+    let overlay_open = app.overlay_open();
     let line = Line::from(vec![
         Span::styled(
             " mex ",
@@ -168,7 +175,7 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
                 .fg(Color::Cyan),
         ),
         Span::raw(format!(
-            "│ {} pkts │ {} svcs │ uptime {}{} {}{}{}{}",
+            "│ {} pkts │ {} svcs │ uptime {}{} {}{}{}{}{}",
             app.packet_count(),
             app.services().len(),
             uptime_str,
@@ -179,6 +186,9 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
                 "[q] quit [tab] pane [j/k] move [enter] fold [*] all"
             },
             " [d] diagnostics",
+            // The address book is traffic-derived (#575): it works in
+            // passive mode too, unlike the scheduler.
+            " [a] addresses",
             // The scheduler overlay schedules nothing in passive mode
             // (#548): hint `s` only where it works.
             if app.is_passive() {
@@ -258,6 +268,22 @@ fn clamp_scroll(offset: usize, total: usize, viewport: usize) -> usize {
         return 0;
     }
     offset.min(total - viewport)
+}
+
+/// Display-cell width of a name: what the terminal actually shows, so a
+/// wide UTF-8 name pans to its end. Shared by the overlays that pan cells.
+fn name_width(name: &str) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    name.width()
+}
+
+/// How far a cell can pan: its overflow in display cells, bounded by the
+/// characters it can skip while keeping its last one in view (the shift
+/// skips characters, the width counts cells).
+fn pan_of(text: &str, width: u16) -> usize {
+    name_width(text)
+        .saturating_sub(width as usize)
+        .min(text.chars().count().saturating_sub(1))
 }
 
 /// Severity color shared by markers, badges and finding rows.

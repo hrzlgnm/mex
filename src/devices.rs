@@ -7,7 +7,7 @@
 //! keyed on raw source strings.
 
 use crate::browse::rtype;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use crate::browse::RawRecord;
@@ -16,9 +16,17 @@ use crate::browse::RawRecord;
 /// ingress interface name and index).
 pub struct AddressBook {
     entries: Vec<(IpAddr, String, IpAddr, String, u32)>,
-    /// Dedup for `entries`: a book is built twice per frame, so adding
-    /// must stay linear in the record count.
-    seen: HashSet<(IpAddr, String, IpAddr, String, u32)>,
+    /// Remaining TTL of each `entries` row, kept as the latest
+    /// announcement said it: the overlay's liveness basis.
+    ttl: Vec<u32>,
+    /// Dedup for `entries`, pointing at the row to refresh: a book is
+    /// built twice per frame, so adding must stay linear in the record
+    /// count.
+    seen: HashMap<(IpAddr, String, IpAddr, String, u32), usize>,
+    /// Link-local sources heard, by (interface name, index, interface
+    /// ID): evidence that a global/ULA entry really is reachable by
+    /// interface-ID inference, rather than a hypothetical correlation.
+    link_local_sources: HashSet<(String, u32, u64)>,
     /// Hosts-pane group keys: preferred when several names tie.
     host_keys: HashSet<String>,
 }
@@ -56,11 +64,131 @@ impl DeviceName {
     }
 }
 
+/// One address the book knows on one ingress interface (#575): every
+/// owner name that announced it, ranked as `resolve` ranks them for a
+/// source at that address. Render-ready, rebuilt on demand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressEntry {
+    /// The announced address.
+    pub address: IpAddr,
+    /// Ingress interface name, empty when the packet carried none.
+    pub iface: String,
+    /// Ingress interface index.
+    pub ifindex: u32,
+    /// Owner names, preferred first.
+    pub owners: Vec<AddressOwner>,
+    /// Remaining TTL of the latest announcement: why the row reads as
+    /// live (the book only files live A/AAAA records).
+    pub ttl_remaining_secs: u32,
+    /// A link-local source actually heard on this interface sharing the
+    /// interface ID of a global/ULA address: the `~` display form. `None`
+    /// when no such source was heard, so the marker never claims a
+    /// correlation the book cannot know.
+    pub inferred_from: Option<Ipv6Addr>,
+    /// Other ingress interfaces the same address was announced on: what
+    /// a bare (interface-less) source label's cross-interface fallback
+    /// can reach.
+    pub also_on: Vec<String>,
+}
+
+impl AddressEntry {
+    /// Short display form of the preferred owner: its first label.
+    pub fn display(&self) -> String {
+        let name = self
+            .owners
+            .first()
+            .map(|o| o.name.as_str())
+            .unwrap_or_default();
+        crate::browse::presentation_labels(name)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    }
+
+    /// The ingress interface as source labels spell it: `@eth0` (or
+    /// `%eth0` for a link-local address) with the kernel index in
+    /// brackets, so the name-matched form and the numeric-scope form stay
+    /// distinguishable. `if#2` when the name never resolved, `unknown`
+    /// when neither is known.
+    pub fn iface_text(&self) -> String {
+        let sep = match self.address {
+            IpAddr::V6(v6) if is_link_local(v6) => '%',
+            _ => '@',
+        };
+        match (self.iface.is_empty(), self.ifindex) {
+            (false, 0) => format!("{sep}{}", self.iface),
+            (false, index) => format!("{sep}{}[{index}]", self.iface),
+            (true, 0) => "unknown".to_string(),
+            (true, index) => format!("if#{index}"),
+        }
+    }
+
+    /// An announcing source as panes spell it: the address with the
+    /// ingress interface, `@iface` (`%iface` for a link-local IPv6
+    /// source), bare when the interface never resolved.
+    pub fn source_text(&self, owner: &AddressOwner) -> String {
+        if self.iface.is_empty() {
+            return owner.announcer.to_string();
+        }
+        let sep = match owner.announcer {
+            IpAddr::V6(v6) if is_link_local(v6) => '%',
+            _ => '@',
+        };
+        format!("{}{sep}{}", owner.announcer, self.iface)
+    }
+}
+
+/// One owner name of an [`AddressEntry`], with the announcement behind
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressOwner {
+    /// Owner name, presentation form, no root dot.
+    pub name: String,
+    /// Source address of the announcement: the owner itself, or another
+    /// address announcing it.
+    pub announcer: IpAddr,
+    /// The announcement came from the claimed address itself. The
+    /// converse says nothing about the device: a multi-homed device can
+    /// announce from another of its addresses.
+    pub own: bool,
+    /// The name is a Hosts-pane group key.
+    pub host_key: bool,
+    /// The name is a `.local` name.
+    pub local: bool,
+}
+
+impl AddressOwner {
+    /// Why the name ranks where it does: the tiebreaks `rank` applies in
+    /// order. `own` marks an announcement from the claimed address
+    /// itself; a name from another address carries no claim beyond that
+    /// fact (the announcer column shows it), since one device may hold
+    /// several addresses. `alpha` marks a name no tiebreak separates
+    /// from its peers but the final alphabetical one.
+    pub fn basis(&self) -> String {
+        let mut parts = Vec::new();
+        if self.own {
+            parts.push("own");
+        }
+        if self.host_key {
+            parts.push("host");
+        }
+        if self.local {
+            parts.push("local");
+        }
+        if parts.is_empty() {
+            parts.push("alpha");
+        }
+        parts.join(",")
+    }
+}
+
 impl AddressBook {
     pub fn new(host_keys: HashSet<String>) -> Self {
         Self {
             entries: Vec::new(),
-            seen: HashSet::new(),
+            ttl: Vec::new(),
+            seen: HashMap::new(),
+            link_local_sources: HashSet::new(),
             host_keys,
         }
     }
@@ -80,10 +208,103 @@ impl AddressBook {
         if owner.is_empty() {
             return;
         }
-        let entry = (addr, owner, rec.source.ip(), rec.iface.clone(), rec.ifindex);
-        if self.seen.insert(entry.clone()) {
-            self.entries.push(entry);
+        // A link-local announcer is the evidence inference rests on.
+        if let IpAddr::V6(v6) = rec.source.ip() {
+            if is_link_local(v6) {
+                self.link_local_sources
+                    .insert((rec.iface.clone(), rec.ifindex, interface_id(v6)));
+            }
         }
+        let entry = (addr, owner, rec.source.ip(), rec.iface.clone(), rec.ifindex);
+        let ttl = rec.remaining_ttl();
+        match self.seen.get(&entry) {
+            // Repeated announcement: refresh the remaining TTL.
+            Some(index) => self.ttl[*index] = ttl,
+            None => {
+                self.seen.insert(entry.clone(), self.entries.len());
+                self.entries.push(entry);
+                self.ttl.push(ttl);
+            }
+        }
+    }
+
+    /// The book as render-ready rows (#575): one entry per distinct
+    /// address and ingress interface (a name with several kernel indices
+    /// keeps the lowest, since a source label carries one), every owner
+    /// name that claimed it ranked as `resolve` ranks them. Sorted by
+    /// interface, then address, then preferred name, so per-link behavior
+    /// reads together and the order is deterministic across frames.
+    /// Rebuilt on demand; never cached.
+    pub fn entries(&self) -> Vec<AddressEntry> {
+        // Which links each address was heard on: what a bare source
+        // label's cross-interface fallback can reach.
+        let mut links: BTreeMap<IpAddr, BTreeSet<String>> = BTreeMap::new();
+        for (addr, _, _, iface, _) in &self.entries {
+            links.entry(*addr).or_default().insert(iface.clone());
+        }
+        let mut groups: BTreeMap<(String, IpAddr), AddressGroup> = BTreeMap::new();
+        for ((addr, owner, announcer, iface, ifindex), ttl) in self.entries.iter().zip(&self.ttl) {
+            let group = groups.entry((iface.clone(), *addr)).or_default();
+            group.ifindex = group.ifindex.min(*ifindex);
+            group.ttl = group.ttl.max(*ttl);
+            group.found.push((owner.clone(), *announcer));
+        }
+        let mut rows: Vec<AddressEntry> = groups
+            .into_iter()
+            .map(|((iface, address), group)| {
+                let AddressGroup {
+                    ifindex,
+                    ttl,
+                    found,
+                } = group;
+                let owners = self
+                    .ranked(address, found)
+                    .into_iter()
+                    .map(|r| AddressOwner {
+                        name: r.name,
+                        announcer: r.announcer,
+                        own: !r.not_own,
+                        host_key: !r.not_host_key,
+                        local: !r.not_local,
+                    })
+                    .collect();
+                // Only mark inference when a link-local source sharing the
+                // interface ID was actually heard on this link.
+                let inferred_from = match address {
+                    IpAddr::V6(v6)
+                        if is_global_or_ula(v6)
+                            && self.link_local_sources.contains(&(
+                                iface.clone(),
+                                ifindex,
+                                interface_id(v6),
+                            )) =>
+                    {
+                        Some(link_local_with_iid(interface_id(v6)))
+                    }
+                    _ => None,
+                };
+                let also_on = links
+                    .get(&address)
+                    .map(|set| set.iter().filter(|name| **name != iface).cloned().collect())
+                    .unwrap_or_default();
+                AddressEntry {
+                    address,
+                    iface,
+                    ifindex,
+                    owners,
+                    ttl_remaining_secs: ttl,
+                    inferred_from,
+                    also_on,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            a.iface
+                .cmp(&b.iface)
+                .then(a.address.cmp(&b.address))
+                .then_with(|| preferred_name(a).cmp(preferred_name(b)))
+        });
+        rows
     }
 
     /// Device behind a source (address plus ingress interface): an exact
@@ -253,29 +474,90 @@ impl AddressBook {
         found: Vec<&(IpAddr, String, IpAddr, String, u32)>,
         inferred: bool,
     ) -> DeviceName {
-        let mut ranked: Vec<(bool, bool, bool, String, String)> = Vec::new();
-        for (_, owner, announcer, _, _) in found {
-            let key = crate::anomalies::host_id(owner);
-            let own = *announcer == source;
-            if let Some(existing) = ranked.iter_mut().find(|r| r.3 == key) {
+        let names = self
+            .ranked(
+                source,
+                found
+                    .into_iter()
+                    .map(|(_, owner, announcer, _, _)| (owner.clone(), *announcer)),
+            )
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        DeviceName { names, inferred }
+    }
+
+    /// The one ranking behind `rank` and `entries`: dedup by host id,
+    /// keeping an own announcement over a proxy's, then sort by the
+    /// preference key. The boolean fields are the negated preferences,
+    /// so plain tuple order puts the preferred name first.
+    fn ranked(
+        &self,
+        source: IpAddr,
+        found: impl IntoIterator<Item = (String, IpAddr)>,
+    ) -> Vec<RankedOwner> {
+        let mut ranked: Vec<RankedOwner> = Vec::new();
+        for (owner, announcer) in found {
+            let key = crate::anomalies::host_id(&owner);
+            let own = announcer == source;
+            if let Some(existing) = ranked.iter_mut().find(|r| r.key == key) {
                 // Same name from several announcers: own announcement wins.
-                existing.0 &= !own;
+                if own {
+                    existing.not_own = false;
+                    existing.announcer = announcer;
+                }
                 continue;
             }
-            ranked.push((
-                !own,
-                !self.host_keys.contains(&key),
-                !crate::browse::is_local_name(owner),
+            ranked.push(RankedOwner {
+                not_own: !own,
+                not_host_key: !self.host_keys.contains(&key),
+                not_local: !crate::browse::is_local_name(&owner),
                 key,
-                owner.clone(),
-            ));
+                name: owner,
+                announcer,
+            });
         }
-        ranked.sort();
-        DeviceName {
-            names: ranked.into_iter().map(|r| r.4).collect(),
-            inferred,
+        ranked.sort_by(|a, b| {
+            (a.not_own, a.not_host_key, a.not_local, &a.key).cmp(&(
+                b.not_own,
+                b.not_host_key,
+                b.not_local,
+                &b.key,
+            ))
+        });
+        ranked
+    }
+}
+
+/// Observations of one address on one ingress interface, gathered for
+/// `entries`: the lowest kernel index seen, the latest remaining TTL,
+/// and every (owner, announcer) pair.
+struct AddressGroup {
+    ifindex: u32,
+    ttl: u32,
+    found: Vec<(String, IpAddr)>,
+}
+
+impl Default for AddressGroup {
+    fn default() -> Self {
+        // `ifindex` folds by `min`, so start above every real index.
+        Self {
+            ifindex: u32::MAX,
+            ttl: 0,
+            found: Vec::new(),
         }
     }
+}
+
+/// One candidate owner during ranking, with the preference key kept as
+/// separate fields so the final order reads like the old tuple sort.
+struct RankedOwner {
+    not_own: bool,
+    not_host_key: bool,
+    not_local: bool,
+    key: String,
+    name: String,
+    announcer: IpAddr,
 }
 
 /// Interface name of a source label, when it carries one (`@eth0`,
@@ -349,6 +631,21 @@ fn is_global_or_ula(a: Ipv6Addr) -> bool {
 
 fn interface_id(a: Ipv6Addr) -> u64 {
     (u128::from(a) & u128::from(u64::MAX)) as u64
+}
+
+/// The link-local address sharing `iid` as its interface ID: what a
+/// global/ULA entry correlates with by inference.
+fn link_local_with_iid(iid: u64) -> Ipv6Addr {
+    Ipv6Addr::from((u128::from(0xfe80u16) << 112) | u128::from(iid))
+}
+
+/// The preferred (first-ranked) owner name of an entry, `""` when none.
+fn preferred_name(entry: &AddressEntry) -> &str {
+    entry
+        .owners
+        .first()
+        .map(|o| o.name.as_str())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -498,6 +795,109 @@ mod tests {
             parse_source_ip("192.168.1.5"),
             Some("192.168.1.5".parse().unwrap())
         );
+    }
+
+    /// Rows group per address and ingress interface, owner names ranked
+    /// own-first then by the Hosts-pane tiebreaks, and interfaces
+    /// keep their links apart.
+    #[test]
+    fn entries_group_and_rank_per_interface() {
+        let mut host_keys = HashSet::new();
+        host_keys.insert(crate::anomalies::host_id("Host.local"));
+        let mut book = AddressBook::new(host_keys);
+        book.add(&a(
+            "Zzz.local.",
+            "192.168.1.9",
+            "192.168.1.50:5353",
+            "eth0",
+            3,
+        ));
+        // The address itself announces a preferred name too: own wins
+        // over another address's announcement.
+        book.add(&a(
+            "Host.local.",
+            "192.168.1.9",
+            "192.168.1.9:5353",
+            "eth0",
+            3,
+        ));
+        // The same address on another link is another row.
+        book.add(&a(
+            "Other.local.",
+            "192.168.1.9",
+            "192.168.1.9:5353",
+            "wlan0",
+            4,
+        ));
+        let entries = book.entries();
+        assert_eq!(entries.len(), 2);
+        let eth0 = entries.iter().find(|e| e.iface == "eth0").unwrap();
+        assert_eq!(eth0.iface_text(), "@eth0[3]");
+        assert_eq!(
+            eth0.owners
+                .iter()
+                .map(|o| o.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Host.local", "Zzz.local"]
+        );
+        assert!(eth0.owners[0].own, "own announcement ranks first");
+        assert_eq!(eth0.owners[0].basis(), "own,host,local");
+        assert_eq!(eth0.owners[1].basis(), "local");
+        assert_eq!(eth0.inferred_from, None);
+        // Sorted by interface, then address: eth0 before wlan0.
+        assert_eq!(entries[0].iface, "eth0");
+        assert_eq!(entries[1].iface, "wlan0");
+    }
+
+    /// A global/ULA entry names the link-local source it also answers by
+    /// interface ID, but only once such a source was actually heard; an
+    /// unnamed ingress for an entry falls back to its kernel index.
+    #[test]
+    fn entries_mark_inference_and_unnamed_interfaces() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&aaaa("H.local.", "fd00::7", "192.168.1.9:5353", "eth0", 3));
+        book.add(&a("V4.local.", "192.168.1.5", "192.168.1.5:5353", "", 7));
+        let entries = book.entries();
+        let global = entries
+            .iter()
+            .find(|e| e.address == "fd00::7".parse::<IpAddr>().unwrap())
+            .unwrap();
+        assert_eq!(global.inferred_from, None, "no link-local source heard");
+        // A link-local source sharing the interface ID makes the
+        // correlation evidence, not a guess.
+        book.add(&aaaa("Peer.local.", "fd00::7", "[fe80::7]:5353", "eth0", 3));
+        let entries = book.entries();
+        let global = entries
+            .iter()
+            .find(|e| e.address == "fd00::7".parse::<IpAddr>().unwrap())
+            .unwrap();
+        assert_eq!(global.inferred_from, Some("fe80::7".parse().unwrap()));
+        let bare = entries
+            .iter()
+            .find(|e| e.address == "192.168.1.5".parse::<IpAddr>().unwrap())
+            .unwrap();
+        assert_eq!(bare.iface_text(), "if#7");
+    }
+
+    /// An address heard on two links marks each row with the other, the
+    /// reach of a bare (interface-less) source label's fallback.
+    #[test]
+    fn entries_mark_the_other_links_of_an_address() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&a("A.local.", "192.168.1.9", "192.168.1.9:5353", "eth0", 2));
+        book.add(&a(
+            "B.local.",
+            "192.168.1.9",
+            "192.168.1.9:5353",
+            "wlan0",
+            3,
+        ));
+        let entries = book.entries();
+        assert_eq!(entries.len(), 2);
+        let eth0 = entries.iter().find(|e| e.iface == "eth0").unwrap();
+        assert_eq!(eth0.also_on, ["wlan0"]);
+        let wlan = entries.iter().find(|e| e.iface == "wlan0").unwrap();
+        assert_eq!(wlan.also_on, ["eth0"]);
     }
 
     /// `add` files only live A/AAAA announcements, once.
