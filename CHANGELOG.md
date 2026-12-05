@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.3.0](https://github.com/hrzlgnm/mex/compare/v3.2.2...v3.3.0) (2026-12-05)
+
+
+### Features
+
+* **ui:** give self queries their own color ([#604](https://github.com/hrzlgnm/mex/issues/604)) ([e447118](https://github.com/hrzlgnm/mex/commit/e4471185b8f7eb1b2efbd44872cfca7c041aed59))
+
+
+### Continuous Integration
+
+* keep Codecov status checks informational ([#609](https://github.com/hrzlgnm/mex/issues/609)) ([8efe5a8](https://github.com/hrzlgnm/mex/commit/8efe5a862ef6e00608def6f8af7c45f8ded7fcd4))
+
 ## [3.2.2](https://github.com/hrzlgnm/mex/compare/v3.2.1...v3.2.2) (2026-12-05)
 
 
