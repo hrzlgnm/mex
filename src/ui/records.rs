@@ -310,10 +310,6 @@ pub(super) fn detail_table_rows<'a>(
     // TXT pair children show verbatim wire content, so they stay
     // upright: only the constructed header rows are italic.
     let pair_style = Style::default().fg(Color::Green);
-    let dim = Style::default().fg(Color::Gray);
-    let local_style = Style::default()
-        .fg(Color::Green)
-        .add_modifier(Modifier::BOLD);
 
     // Raw answers, deduped and sorted by type then TTL (ordering lives on
     // the target so the j/k cursor and hex lookup share it). The layout
@@ -409,13 +405,10 @@ pub(super) fn detail_table_rows<'a>(
                     format!("{rem}s")
                 };
                 // Records announced by this host (source is a local
-                // interface address) get a brighter style so own
-                // publications stand out.
-                let style = if app.is_local_record(rec) {
-                    local_style
-                } else {
-                    dim
-                };
+                // interface address) get the same-host color so own
+                // publications stand out. Records never carry the `self`
+                // sentinel: our sent copies are dropped by the listener.
+                let style = source_style(false, app.is_local_record(rec));
                 raw_positions.push(rows.len());
                 let ttl_style = match ttl_cell_color(rem, rec.ttl) {
                     Some(color) => Style::default().fg(color),

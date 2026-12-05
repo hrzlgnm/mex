@@ -31,11 +31,6 @@ pub(super) fn draw_questions_tab(
         return;
     };
 
-    let dim = Style::default().fg(Color::Gray);
-    let local_style = Style::default()
-        .fg(Color::Green)
-        .add_modifier(Modifier::BOLD);
-
     // By type, newest first — same grouping as the Answers table. Each
     // row is followed by its findings (keys are name, type, querier: each
     // querier keeps its own finding) and marked with the worst one.
@@ -93,14 +88,10 @@ pub(super) fn draw_questions_tab(
             }
             None => "—".to_string(),
         };
-        // Questions asked from this host's own addresses (including our
-        // own looped-back queries) get the same highlight as local answers.
-        // Our own inferred sends render as `self`.
-        let style = if self_row || app.is_local_source(source) {
-            local_style
-        } else {
-            dim
-        };
+        // Our own inferred sends render as `self`, in their own color;
+        // questions from this host's other queriers (including our own
+        // looped-back copies) share the same-host color.
+        let style = source_style(self_row, app.is_local_source(source));
         // Port 0 is never a real querier, so inferred self sends never
         // match a finding.
         marks.push(worst_of(&per_question[q]).map(|(_, s)| s));
