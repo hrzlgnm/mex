@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.2.2](https://github.com/hrzlgnm/mex/compare/v3.2.1...v3.2.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* fail the AUR probe on any failed curl request ([#595](https://github.com/hrzlgnm/mex/issues/595)) ([3f96c4b](https://github.com/hrzlgnm/mex/commit/3f96c4b4e451115c846ae880de09bc6f7dfb6bcd))
+
+
+### Dependencies
+
+* replace unmaintained chrono with jiff ([dab04e3](https://github.com/hrzlgnm/mex/commit/dab04e30f5fc8789455ab344f36b8617feab2f42))
+* update dependency sccache to v0.21.0 ([#602](https://github.com/hrzlgnm/mex/issues/602)) ([855a0ea](https://github.com/hrzlgnm/mex/commit/855a0ea51ad7c9783087ca00df380a348d0c9f5d))
+* update taiki-e/install-action action to v2.90.14 ([#601](https://github.com/hrzlgnm/mex/issues/601)) ([4173102](https://github.com/hrzlgnm/mex/commit/4173102a63a853c45015b9a0717e9044f3af07cf))
+
+
+### Code Refactoring
+
+* remove the temporary signature-availability probe ([#598](https://github.com/hrzlgnm/mex/issues/598)) ([95307d8](https://github.com/hrzlgnm/mex/commit/95307d81ba20389ce4341a3708f3f054d3347fd2))
+
 ## [3.2.1](https://github.com/hrzlgnm/mex/compare/v3.2.0...v3.2.1) (2026-12-04)
 
 
