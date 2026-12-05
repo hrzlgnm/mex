@@ -669,6 +669,22 @@ fn source_label(rec: &crate::browse::RawRecord) -> String {
     rec.source_label()
 }
 
+/// Row style by provenance: our own sends (`self`) stand apart from other
+/// queriers on this host, and both from foreign traffic. `self` dominates
+/// by design, even though `SELF_SOURCE` is a sentinel that never matches a
+/// real address today.
+fn source_style(is_self: bool, is_local: bool) -> Style {
+    if is_self {
+        Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD)
+    } else if is_local {
+        Style::default().fg(Color::Magenta)
+    } else {
+        Style::default().fg(Color::Gray)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,6 +749,23 @@ mod tests {
         let mut rec = test_record("eth0");
         rec.source = "[fe80::1%2]:5353".parse().unwrap();
         assert_eq!(source_label(&rec), "[fe80::1%2]:5353");
+    }
+
+    #[test]
+    fn source_style_separates_self_from_same_host() {
+        let self_style = Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD);
+        assert_eq!(source_style(true, false), self_style);
+
+        let same_host = Style::default().fg(Color::Magenta);
+        assert_eq!(source_style(false, true), same_host);
+
+        // `self` is the dominant provenance even if a caller ever passes a
+        // local address alongside it.
+        assert_eq!(source_style(true, true), self_style);
+
+        assert_eq!(source_style(false, false), Style::default().fg(Color::Gray));
     }
 
     #[test]
