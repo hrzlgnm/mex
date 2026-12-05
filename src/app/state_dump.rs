@@ -563,6 +563,34 @@ impl App {
                 })
                 .collect(),
             records: self.dump_records(&book),
+            address_book: book
+                .entries()
+                .into_iter()
+                .map(|e| dump::DumpAddressBookEntry {
+                    // Same safe-sharing policy as every address literal.
+                    address: dump::redact_ip_literal(&e.address.to_string()),
+                    iface: e.iface,
+                    ifindex: e.ifindex,
+                    inferred_from: e
+                        .inferred_from
+                        .map(|a| dump::redact_ip_literal(&a.to_string())),
+                    ttl_remaining_secs: e.ttl_remaining_secs,
+                    also_on: e.also_on,
+                    owners: e
+                        .owners
+                        .into_iter()
+                        .map(|o| {
+                            let basis = o.basis();
+                            dump::DumpAddressOwner {
+                                name: o.name,
+                                announcer: dump::redact_ip_literal(&o.announcer.to_string()),
+                                own: o.own,
+                                basis,
+                            }
+                        })
+                        .collect(),
+                })
+                .collect(),
         }
     }
 

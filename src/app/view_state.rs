@@ -44,9 +44,13 @@ pub struct ViewState {
     pub show_diagnostics: bool,
     /// Scheduler overlay popup (#548: `s` toggles, `s`/`Esc` closes;
     /// `s` does nothing in passive/capture mode, where nothing is ever
-    /// scheduled). The two overlays are mutually exclusive: each owns
-    /// all input while open.
+    /// scheduled).
     pub show_scheduler: bool,
+    /// Address-book overlay popup (#575: `a` toggles, `a`/`Esc` closes;
+    /// it is traffic-derived, so it works in passive/capture mode too).
+    /// The three overlays are mutually exclusive: each owns all input
+    /// while open.
+    pub show_address_book: bool,
 }
 
 impl Default for ViewState {
@@ -64,6 +68,7 @@ impl Default for ViewState {
             hover: Cell::new(DragMode::None),
             show_diagnostics: false,
             show_scheduler: false,
+            show_address_book: false,
         }
     }
 }

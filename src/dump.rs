@@ -272,6 +272,43 @@ pub struct DumpOwner {
     pub answers: Vec<DumpAnswer>,
 }
 
+/// One entry of the device address book (#575): an announced address on
+/// one ingress interface with every owner name that claimed it, ranked as
+/// the panes rank them. Explains every `source_names` field in the dump.
+#[derive(serde::Serialize)]
+pub struct DumpAddressBookEntry {
+    /// The announced address, redacted like other address literals.
+    pub address: String,
+    pub iface: String,
+    pub ifindex: u32,
+    /// The link-local source that resolves here by interface-ID inference
+    /// (the `~` display form), for IPv6 global/ULA entries, once such a
+    /// source was actually heard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inferred_from: Option<String>,
+    /// Remaining TTL of the latest announcement: why the entry is live.
+    pub ttl_remaining_secs: u32,
+    /// Other ingress interfaces the same address was announced on: what a
+    /// bare source label's cross-interface fallback can reach.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_on: Vec<String>,
+    /// Owner names, preferred first.
+    pub owners: Vec<DumpAddressOwner>,
+}
+
+/// One candidate owner name of an address-book entry.
+#[derive(serde::Serialize)]
+pub struct DumpAddressOwner {
+    pub name: String,
+    /// Announcing source: the owner itself, or another address
+    /// announcing it.
+    pub announcer: String,
+    /// Announced by the address itself, not a third party.
+    pub own: bool,
+    /// Why the name ranks where it does (own, host, local, alpha).
+    pub basis: String,
+}
+
 #[derive(serde::Serialize)]
 pub struct StateDump {
     pub metadata: Metadata,
@@ -294,6 +331,9 @@ pub struct StateDump {
     pub anomalies: Vec<DumpAnomaly>,
     /// The record cache itself, whatever the views show (#473).
     pub records: DumpRecords,
+    /// What the device address book knows (#575), the same snapshot the
+    /// overlay shows: every `source_names` field resolves from here.
+    pub address_book: Vec<DumpAddressBookEntry>,
 }
 
 /// Wall-clock ISO8601 (`%Y-%m-%dT%H:%M:%S%.6fZ`) for an `Instant` by

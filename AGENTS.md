@@ -269,10 +269,12 @@ sighting no longer creates it.
   what the Questions pane's
   DUE column used to show; the title offers `j/k ↕` and `h/l ↔` only
   when the list scrolls or a cell clips, and the pan walks the question
-  names first, then the third-width-capped IFACES list); `ui.rs` keeps
-  terminal
-  init/restore/suspend, the frame layout and shared cell/finding
-  helpers.
+  names first, then the third-width-capped IFACES list);
+  `address_book` (overlay, #575: the device book's entries with their
+  remaining TTL, ranked owner names, announcing source with its interface,
+  and inferred link-local correlation; `a` toggles it and it works in
+  passive mode too); `ui.rs` keeps terminal init/restore/suspend, the
+  frame layout and shared cell/finding helpers.
 
 ## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 

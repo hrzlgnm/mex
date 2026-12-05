@@ -80,7 +80,7 @@ impl App {
             // A modal owns every key while open: no dump, and no
             // confirmation popup drawn over the plan. Close the overlay
             // first (or `s`/`d`) to dump.
-            if self.view_state.show_diagnostics || self.view_state.show_scheduler {
+            if self.overlay_open() {
                 return;
             }
             let msg = match self.save_state_dump() {
@@ -120,8 +120,9 @@ impl App {
             self.view_state.show_diagnostics = !self.view_state.show_diagnostics;
             if self.view_state.show_diagnostics {
                 // Mutually exclusive: each overlay owns all input while
-                // open (#548).
+                // open (#548, #575).
                 self.view_state.show_scheduler = false;
+                self.view_state.show_address_book = false;
                 self.layout.diagnostics_scroll.set(0);
                 self.layout.diagnostics_hscroll.set(0);
                 // The overlay owns all input while open: drop any active
@@ -144,8 +145,28 @@ impl App {
                 // unscrolled either way. Opening is the only moment this
                 // clears anything, and closing finds it already clear.
                 self.view_state.show_diagnostics = false;
+                self.view_state.show_address_book = false;
                 self.layout.scheduler_scroll.set(0);
                 self.layout.scheduler_hscroll.set(0);
+                // The overlay owns all input while open: drop any active
+                // resize so borders behind it never glow.
+                self.view_state.drag = DragMode::None;
+                self.view_state.hover.set(DragMode::None);
+            }
+            return;
+        }
+        // `a` toggles the address-book overlay from anywhere (#575). The
+        // book is built from heard A/AAAA traffic, not schedules, so
+        // unlike `s` it works in passive mode and capture replay too.
+        if no_ctrl_alt && matches!(key.code, KeyCode::Char('a') | KeyCode::Char('A')) {
+            self.view_state.show_address_book = !self.view_state.show_address_book;
+            if self.view_state.show_address_book {
+                // Mutually exclusive: each overlay owns all input while
+                // open.
+                self.view_state.show_diagnostics = false;
+                self.view_state.show_scheduler = false;
+                self.layout.address_book_scroll.set(0);
+                self.layout.address_book_hscroll.set(0);
                 // The overlay owns all input while open: drop any active
                 // resize so borders behind it never glow.
                 self.view_state.drag = DragMode::None;
@@ -222,6 +243,44 @@ impl App {
                         1
                     }),
                 KeyCode::Char('0') => self.layout.scheduler_hscroll.set(0),
+                _ => {}
+            }
+            return;
+        }
+        // The address-book overlay owns its keys the same way (#575):
+        // `a`/`Esc` closes (the toggle above already handled `a`), `q`
+        // quits, the rest scrolls or pans.
+        if self.view_state.show_address_book {
+            match key.code {
+                KeyCode::Esc => self.view_state.show_address_book = false,
+                KeyCode::Char('q') => self.running = false,
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
+                    self.scroll_address_book(-1)
+                }
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
+                    self.scroll_address_book(1)
+                }
+                KeyCode::Home => self.scroll_address_book_edge(true),
+                KeyCode::End => self.scroll_address_book_edge(false),
+                KeyCode::PageUp | KeyCode::Char('b') => self.page_address_book(-1),
+                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => {
+                    self.page_address_book(1)
+                }
+                // Horizontal pan over long names and section headers:
+                // Ctrl jumps ten chars, `0` jumps back.
+                KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('H') => self
+                    .scroll_address_book_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        -10
+                    } else {
+                        -1
+                    }),
+                KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('L') => self
+                    .scroll_address_book_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        10
+                    } else {
+                        1
+                    }),
+                KeyCode::Char('0') => self.layout.address_book_hscroll.set(0),
                 _ => {}
             }
             return;
@@ -434,6 +493,10 @@ impl App {
             self.scroll_scheduler(delta);
             return;
         }
+        if self.view_state.show_address_book {
+            self.scroll_address_book(delta);
+            return;
+        }
         match self.view_state.focus {
             Focus::Services => self.move_selection(delta),
             Focus::Answers | Focus::Questions => self.move_detail_cursor(delta),
@@ -448,6 +511,8 @@ impl App {
             self.scroll_diagnostics_h(delta);
         } else if self.view_state.show_scheduler {
             self.scroll_scheduler_h(delta);
+        } else if self.view_state.show_address_book {
+            self.scroll_address_book_h(delta);
         }
     }
 
@@ -1176,6 +1241,31 @@ impl App {
     /// upper clamping happens at render time against the longest name.
     pub(super) fn scroll_scheduler_h(&mut self, delta: isize) {
         Self::bump_offset(&self.layout.scheduler_hscroll, delta);
+    }
+
+    /// Scroll the address-book overlay (#575); upper clamping happens at
+    /// render time.
+    pub(super) fn scroll_address_book(&mut self, delta: isize) {
+        Self::bump_offset(&self.layout.address_book_scroll, delta);
+    }
+
+    pub(super) fn scroll_address_book_edge(&mut self, first: bool) {
+        if first {
+            self.layout.address_book_scroll.set(0);
+        } else {
+            self.layout.address_book_scroll.set(usize::MAX / 2);
+        }
+    }
+
+    pub(super) fn page_address_book(&mut self, pages: isize) {
+        let steps = Self::page_offset(&self.layout.address_book_viewport, pages);
+        self.scroll_address_book(steps);
+    }
+
+    /// Pan the address-book overlay horizontally (chars); upper clamping
+    /// happens at render time against the longest cell.
+    pub(super) fn scroll_address_book_h(&mut self, delta: isize) {
+        Self::bump_offset(&self.layout.address_book_hscroll, delta);
     }
 
     /// Identity of the table row at an index (raw answers first, then

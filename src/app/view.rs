@@ -502,6 +502,14 @@ impl App {
         ReverseOwners { owner }
     }
 
+    /// The address book as render-ready rows (#575): one entry per
+    /// address and ingress interface, owner names ranked. Rebuilt on
+    /// demand from the same live records the panes resolve against;
+    /// never cached, so it always matches them.
+    pub fn address_book_entries(&self) -> Vec<crate::devices::AddressEntry> {
+        self.address_book().entries()
+    }
+
     /// Device names for source addresses (#246), from live A/AAAA
     /// records: every address lives once per host in the cache (#460).
     /// Rebuilt on demand; never cached.
@@ -1231,10 +1239,13 @@ impl App {
         self.query_ifaces().into_iter().collect()
     }
 
-    /// Whether a modal overlay (diagnostics, or the scheduler #548) owns
-    /// all input. While one is open, mouse and resize events leave the
-    /// panes alone, and panes never glow behind it.
+    /// Whether a modal overlay (diagnostics, the scheduler #548, or the
+    /// address book #575) owns all input. While one is open, mouse and
+    /// resize events leave the panes alone, and panes never glow behind
+    /// it.
     pub fn overlay_open(&self) -> bool {
-        self.view_state.show_diagnostics || self.view_state.show_scheduler
+        self.view_state.show_diagnostics
+            || self.view_state.show_scheduler
+            || self.view_state.show_address_book
     }
 }

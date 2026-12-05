@@ -52,6 +52,13 @@ pub struct Layout {
     /// every column but the question name stays frozen while long
     /// names pan left.
     pub scheduler_hscroll: Cell<usize>,
+    /// Scroll offset inside the address-book popup (#575, viewport
+    /// recorded at draw).
+    pub address_book_scroll: Cell<usize>,
+    pub address_book_viewport: Cell<usize>,
+    /// Horizontal scroll offset inside the address-book popup, in chars:
+    /// each cell pans as far as its own text overflows.
+    pub address_book_hscroll: Cell<usize>,
     /// Rows of the Answers table as last drawn (owner: record index),
     /// so a click hits what was on screen even if findings changed
     /// since. `None` before the first draw.
