@@ -154,12 +154,12 @@ fn overlay_scroll_clamps_at_render_time() {
     screen(&app, 160, 40);
     assert_eq!(app.layout.address_book_scroll.get(), 0);
     // A short terminal really scrolls, and Home returns to the top.
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     press(&mut app, KeyCode::End);
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     assert!(app.layout.address_book_scroll.get() > 0);
     press(&mut app, KeyCode::Home);
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     assert_eq!(app.layout.address_book_scroll.get(), 0);
 }
 
@@ -215,14 +215,14 @@ fn a_long_source_pans_into_view_after_the_names() {
 #[test]
 fn the_header_drops_hints_that_do_not_fit_instead_of_clipping() {
     let app = two_link_app();
-    let text = screen(&app, 70, 40).join("\n");
+    let text = screen(&app, 54, 40).join("\n");
     let header = text
         .lines()
         .find(|l| l.contains(" mex "))
         .unwrap_or_else(|| panic!("no header:\n{text}"));
     assert!(header.contains("[q] quit"), "{header}");
-    // Low-priority hints go whole on a narrow terminal.
-    assert!(!header.contains("[s] scheduler"), "{header}");
+    // The help hint goes whole on a narrow terminal.
+    assert!(!header.contains("help"), "{header}");
     // No hint is cut mid-word: every opened bracket is closed.
     assert_eq!(
         header.matches('[').count(),
@@ -385,7 +385,7 @@ fn a_link_local_querier_marks_the_inference() {
 fn the_overlay_pages_pans_back_by_ten_and_quits() {
     let mut app = two_link_app();
     press(&mut app, KeyCode::Char('a'));
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     let page = app.layout.address_book_viewport.get();
     assert!(page > 0);
     for key in [KeyCode::PageDown, KeyCode::Char('f'), KeyCode::Char(' ')] {

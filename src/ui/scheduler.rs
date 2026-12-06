@@ -8,8 +8,8 @@ use super::*;
 /// the home of what the Questions pane's DUE column used to show. The
 /// rows come grouped into one section per timer word, so the plan reads
 /// in blocks instead of a busy table.
-pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App) {
-    let area = centered_rect(80, 85, frame.area());
+pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App, body: Rect) {
+    let area = centered_rect(80, 85, body);
     frame.render_widget(Clear, area);
 
     let rows = app.scheduler_rows();

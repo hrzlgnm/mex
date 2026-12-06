@@ -2062,6 +2062,7 @@ mod cache;
 mod denials;
 mod diagnostics;
 mod findings;
+mod help;
 mod ingest;
 mod input;
 mod layout;

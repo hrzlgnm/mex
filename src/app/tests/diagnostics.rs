@@ -577,14 +577,16 @@ fn diagnostics_overlay_scrolls_to_the_ends_and_by_pages() {
     use crossterm::event::KeyCode;
     // 20 rows leave the overlay far fewer lines than it has rows.
     let mut app = two_group_app();
+    // The popup's lines only: the header above it shows `uptime` too.
+    let overlay_lines = |app: &App| screen(app, 100, 20).split_off(3);
     press(&mut app, KeyCode::Char('d'));
     let last_key = app.diagnostics_rows().last().expect("rows").0.clone();
-    let first_page = screen(&app, 100, 20);
+    let first_page = overlay_lines(&app);
     assert!(first_page.iter().any(|l| l.contains("uptime")));
     assert!(!first_page.iter().any(|l| l.contains(&last_key)));
 
     press(&mut app, KeyCode::End);
-    let end = screen(&app, 100, 20);
+    let end = overlay_lines(&app);
     assert!(
         end.iter().any(|l| l.contains(&last_key)),
         "End shows the last row"
@@ -598,12 +600,12 @@ fn diagnostics_overlay_scrolls_to_the_ends_and_by_pages() {
 
     press(&mut app, KeyCode::Home);
     assert!(
-        on_first_page(&screen(&app, 100, 20)),
+        on_first_page(&overlay_lines(&app)),
         "Home returns to the top"
     );
 
     press(&mut app, KeyCode::PageDown);
-    let paged = screen(&app, 100, 20);
+    let paged = overlay_lines(&app);
     assert!(
         !paged.iter().any(|l| l.contains("uptime")),
         "a page down leaves the first page"
@@ -613,10 +615,7 @@ fn diagnostics_overlay_scrolls_to_the_ends_and_by_pages() {
         "not to the end"
     );
     press(&mut app, KeyCode::PageUp);
-    assert!(
-        on_first_page(&screen(&app, 100, 20)),
-        "a page up comes back"
-    );
+    assert!(on_first_page(&overlay_lines(&app)), "a page up comes back");
 }
 
 #[test]

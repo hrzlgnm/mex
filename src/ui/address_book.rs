@@ -9,8 +9,8 @@ use crate::devices::AddressEntry;
 /// name that claimed it in rank order. The diagnostics overlay says what
 /// arrived and the scheduler what is asked; this says what a source
 /// address means. Rendering only: the rows come from `App`.
-pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App) {
-    let area = centered_rect(80, 85, frame.area());
+pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App, body: Rect) {
+    let area = centered_rect(80, 85, body);
     frame.render_widget(Clear, area);
 
     let entries = app.address_book_entries();

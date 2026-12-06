@@ -1228,8 +1228,11 @@ fn ctrl_j_does_not_dump_while_an_overlay_owns_the_keys() {
     let dir = ScratchDir::new("mex-ctrl-j-overlay");
     let mut app = App::new().unwrap();
     app.state_dump_dir = dir.path.clone();
-    for open in [KeyCode::Char('s'), KeyCode::Char('d')] {
+    // Each toggle opens its overlay (closing the previous one), help
+    // included (#606).
+    for open in ['s', 'd', 'a', '?'].map(KeyCode::Char) {
         press(&mut app, open);
+        assert!(app.overlay_open());
         press_with(&mut app, KeyCode::Char('j'), KeyModifiers::CONTROL);
         assert!(app.status_msg.is_none(), "no popup over the overlay");
     }

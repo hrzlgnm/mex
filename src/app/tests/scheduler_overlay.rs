@@ -788,38 +788,6 @@ fn a_plan_that_fits_advertises_no_pan() {
 }
 
 #[test]
-fn an_open_overlay_drops_the_pane_hints_from_the_header() {
-    // Tab, j/k and Enter would name moves an overlay never makes; `q`,
-    // `d` and `s` still work from it, so their hints stay.
-    let mut app = scheduler_app(&["eth0"], 120);
-    let closed = screen(&app, 160, 40).join("\n");
-    let header = closed
-        .lines()
-        .find(|l| l.contains(" mex "))
-        .unwrap_or_else(|| panic!("no header:\n{closed}"));
-    assert!(header.contains("[tab] pane"), "{header}");
-    assert!(header.contains("[enter] fold"), "{header}");
-    press(&mut app, KeyCode::Char('s'));
-    let open = screen(&app, 160, 40).join("\n");
-    let header = open
-        .lines()
-        .find(|l| l.contains(" mex "))
-        .unwrap_or_else(|| panic!("no header:\n{open}"));
-    assert!(header.contains("[q] quit"), "{header}");
-    assert!(header.contains("[d] diagnostics"), "{header}");
-    assert!(header.contains("[s] scheduler"), "{header}");
-    for stale in ["[tab] pane", "[j/k] move", "[enter] fold", "[*] all"] {
-        assert!(!header.contains(stale), "{stale} while open:\n{header}");
-    }
-    // The overlay title carries the keys the header dropped.
-    let title = open
-        .lines()
-        .find(|l| l.contains(" Scheduler"))
-        .unwrap_or_else(|| panic!("no title:\n{open}"));
-    assert!(title.contains("s/Esc close"), "{title}");
-}
-
-#[test]
 fn a_many_interface_host_abbreviates_the_stage() {
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["a0", "b1", "c2", "d3", "e4"]);
@@ -891,10 +859,11 @@ fn rows_due_within_one_second_order_by_their_exact_deadlines() {
 
 #[test]
 fn a_three_line_terminal_reports_no_range() {
-    // No body rows fit, so there is no valid `1-0 of N` to report.
+    // No body rows fit (three lines below the header leave the popup
+    // only its borders), so there is no valid `1-0 of N` to report.
     let mut app = scrollable_overlay_app();
     press(&mut app, KeyCode::Char('s'));
-    let text = screen(&app, 60, 3).join("\n");
+    let text = screen(&app, 60, 6).join("\n");
     let title = text
         .lines()
         .find(|l| l.contains(" Scheduler"))

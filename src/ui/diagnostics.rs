@@ -3,8 +3,13 @@
 
 use super::*;
 
-pub(super) fn draw_diagnostics_overlay(frame: &mut Frame, app: &App, found: &[Anomaly]) {
-    let area = centered_rect(80, 85, frame.area());
+pub(super) fn draw_diagnostics_overlay(
+    frame: &mut Frame,
+    app: &App,
+    body: Rect,
+    found: &[Anomaly],
+) {
+    let area = centered_rect(80, 85, body);
     frame.render_widget(Clear, area);
 
     let rows = app.diagnostics_rows_in(found);
