@@ -355,6 +355,7 @@ state dump lists every finding.
 
 | Finding | Meaning |
 | --- | --- |
+| `non-utf8-name` (warning) | record name with bytes that aren't valid UTF-8 ([RFC 6762 §16](https://www.rfc-editor.org/rfc/rfc6762#section-16), MUST NOT) |
 | `type-format` (warning) | malformed service type, subtype or enumerated type ([RFC 6763 §7](https://www.rfc-editor.org/rfc/rfc6763#section-7), MUST) |
 | `enum-subtype` (warning) | subtype listed in service enumeration instead of a base type ([RFC 6763 §9](https://www.rfc-editor.org/rfc/rfc6763#section-9)) |
 | `conflicting-answers` (warning, or info for shared records outside mDNS domains) | responders on one link announce different A or AAAA sets for the same hostname. One device on several transports or interfaces counts as one responder ([RFC 6762 §9](https://www.rfc-editor.org/rfc/rfc6762#section-9)) |
@@ -383,9 +384,9 @@ mex decodes a fixed set of types:
 - **Answers:** A, AAAA, NS, CNAME, PTR, TXT, SRV, NSEC and HINFO.
 - **Questions:** A, AAAA, NS, CNAME, PTR, TXT, SRV, HINFO and ANY.
 
-Every other type is out of scope. It's named by number only (`TYPE6` for
-SOA) and keeps only its length (`rdlength=<n>`), so a malformed one can't
-break the rest of its packet. It never becomes an Answers or Questions
+Every other type is out of scope, except EDNS0 OPT, which mex skips. It's
+named by number only (`TYPE6` for SOA) and keeps only its length
+(`rdlength=<n>`), so a malformed one can't break the rest of its packet. It never becomes an Answers or Questions
 row, only a `unicast-style-response`, `unsupported-type` or
 `unsupported-question` finding. The finding goes to the service or host
 whose name it was seen for, or to `(unattributed)`, e.g. a router's
