@@ -247,9 +247,9 @@ label. An IPv6 link-local source that no record names exactly is
 matched by its interface ID against the device's global/ULA AAAA and
 marked inferred (`(~fritz)`). Unannounced addresses stay bare.
 
-Queriers (Questions) and block / `(unattributed)` finding rows are
-always named; answer rows (Answers) only when the responder is not the
-service's own host. Dumps carry every candidate name (`source_names`,
+Querier sources (Questions) and the source a block or `(unattributed)`
+finding row shows are always named; answer-row sources (Answers) only
+when the responder is not the service's own host. Dumps carry every candidate name (`source_names`,
 `source_name_inferred`). The address-book overlay (`a`, see
 [Keys](#keys)) lists what the device book knows.
 
