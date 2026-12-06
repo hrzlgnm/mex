@@ -312,11 +312,12 @@ impl App {
             DisplayItem::Enum { index } => {
                 let entry = &self.enum_entries[*index];
                 let mut fields = vec![entry.name.clone()];
-                fields.extend(
-                    self.enum_ordered_answers(entry)
-                        .into_iter()
-                        .map(|r| r.rdata.clone()),
-                );
+                // Its PTR targets as the Answers pane shows them
+                // (`display_rdata`: escaped dots unescaped), and raw.
+                for r in self.enum_ordered_answers(entry) {
+                    fields.push(browse::display_rdata(r.rtype, &r.rdata));
+                    fields.push(r.rdata.clone());
+                }
                 fields
             }
             // The last analysis's text (`App::anomalies`, run every

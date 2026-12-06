@@ -546,3 +546,25 @@ fn a_type_with_nothing_left_after_shortening_keeps_its_label() {
     assert_eq!(App::short_service_type("_http._tcp.local."), "http.tcp");
     assert_eq!(App::short_service_type("."), ".");
 }
+
+#[test]
+fn an_enumeration_row_matches_its_targets_as_the_answers_pane_shows_them() {
+    let mut app = two_hosts();
+    ingest(
+        &mut app,
+        &raw_record(
+            "_services._dns-sd._udp.local.",
+            rtype::PTR,
+            "PTR",
+            r"_my\.app._tcp.local.",
+            120,
+        ),
+    );
+    app.evict_expired();
+    // `y.a` is contiguous only in the unescaped target.
+    filter(&mut app, "y.a");
+    assert!(app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Enum { .. })));
+}
