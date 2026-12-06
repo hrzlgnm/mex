@@ -985,6 +985,10 @@ pub struct App {
     /// only when it moved past `clamped_gen`, not on every idle tick.
     state_gen: u64,
     clamped_gen: Option<u64>,
+    /// When an idle tick last rechecked the quick filter (#618) for
+    /// lapsed matches; `None` after a query change, so the next tick
+    /// checks.
+    filter_checked_at: Option<Instant>,
     /// Cached usable/skipped interface snapshot, refreshed on the 10s tick.
     iface_stats: browse::InterfaceStats,
     /// The usable interfaces the last eviction pass saw, each with its
@@ -1479,6 +1483,7 @@ impl App {
             scheduler: Scheduler::default(),
             state_gen: 0,
             clamped_gen: None,
+            filter_checked_at: None,
             seen_ifaces: BTreeMap::new(),
             iface_stats,
             #[cfg(test)]
@@ -2081,10 +2086,17 @@ impl App {
         if self.clamped_gen != Some(self.state_gen) {
             self.clamp_selection();
             self.clamped_gen = Some(self.state_gen);
-        } else if !self.main_filter().is_empty() {
+        } else if !self.main_filter().is_empty()
+            && self
+                .filter_checked_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
             // A row can stop matching the quick filter (#618) as its data
             // lapses, which touches nothing: the cursor stays in range and
-            // the detail target the query hides goes.
+            // the detail target the query hides goes. TTLs count whole
+            // seconds, so once a second sees every lapse in time without
+            // rebuilding the filtered list on every tick.
+            self.filter_checked_at = Some(Instant::now());
             self.clamp_selection();
         }
     }

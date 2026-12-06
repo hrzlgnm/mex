@@ -745,3 +745,27 @@ fn a_lapsed_match_under_the_cursor_brings_the_cursor_back_in_range() {
     assert!(app.display_items().is_empty());
     assert_eq!(app.view_state.selected_display, 0);
 }
+
+#[test]
+fn idle_ticks_recheck_the_filter_once_a_second() {
+    let mut app = two_hosts();
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    app.view_state.selected_display = app.display_items().len() - 1;
+    app.clamp_selection();
+    let selected = app.view_state.selected_display;
+    app.evict_expired();
+    // An idle tick checks: nothing has lapsed yet.
+    app.evict_expired();
+    assert_eq!(app.view_state.selected_display, selected);
+    for rec in app.records.host_rows_mut("nas.local") {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
+    }
+    // Within the second: not rechecked.
+    app.evict_expired();
+    assert_eq!(app.view_state.selected_display, selected);
+    // A second later: the lapse is seen.
+    app.filter_checked_at = Some(Instant::now() - Duration::from_secs(1));
+    app.evict_expired();
+    assert_eq!(app.view_state.selected_display, 0);
+}

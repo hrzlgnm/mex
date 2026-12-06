@@ -160,6 +160,7 @@ impl App {
         }
         let before = self.selected_identity();
         self.view_state.main_filter = query;
+        self.filter_checked_at = None;
         let items = self.display_items();
         self.view_state.selected_display = before
             .and_then(|id| items.iter().position(|it| self.item_identity(it) == id))
