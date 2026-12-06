@@ -72,7 +72,9 @@ summary to stderr and exit, without the TUI.
 .B \-\-log\-file \fIPATH\fR
 Override the default log file (see \fBFILES\fR). Appended; rotated past
 5 MiB with 3 backups kept. Without it, both modes log to the default
-file; headless mode additionally logs warnings to stderr.
+file; headless mode additionally logs warnings to stderr. Without a usable
+default log directory, headless mode logs to stderr only and the TUI
+discards logs.
 .TP
 .B \-\-log\-level \fILEVEL\fR
 Minimum log level recorded by every active sink (off, error, warn, info,
@@ -294,7 +296,9 @@ pan the open overlay
 .SH QUICK FILTER
 \fB/\fR narrows the Hosts pane as you type; Enter keeps the filter, Esc
 clears it. Every space-separated term must match some field of a row:
-instance, type, subtype, host, port, TXT or address. ASCII case is
+instance, type, subtype, host, port, TXT or address. The [enum] row
+matches its name and the types it lists, (unattributed) its findings'
+text. ASCII case is
 ignored. A term of up to three characters matches as written, a longer
 one matches its characters in order with gaps allowed. A matching host
 header keeps its whole group. The filter only changes what's shown, never
@@ -380,8 +384,9 @@ A state dump is a JSON snapshot of mex's state, for bug reports and
 debugging; the format is experimental. \fBCtrl+J\fR writes one to
 <timestamp>\-mex\-<version>.json in the current directory;
 \fB\-\-dump\-state\fR writes one after a capture replay. Redaction is
-heuristic, so review a dump before sharing it: TXT values that look like
-tokens or public URLs become key=*REDACTED*, and public IPv6 addresses
+heuristic, so review a dump before sharing it: a TXT key=value pair whose
+value looks like a token or public URL becomes key=*REDACTED* (a bare TXT
+string without = stays as it is), and public IPv6 addresses
 keep only their first and last hextet (2003:*REDACTED*:7927). Everything
 else stays: hostnames, host-only devices, CNAME/NS targets, IPv4,
 link-local and unique-local addresses.

@@ -781,31 +781,36 @@ mod tests {
             .into_iter()
             .map(FindingFlags::flag_id)
             .collect();
-        let mut expected: Vec<String> = cmd
-            .get_arguments()
-            .filter(|a| a.get_long().is_some_and(|l| !kind_flags.contains(l)))
-            .map(|a| {
-                let mut line = String::new();
-                if let Some(short) = a.get_short() {
-                    line.push_str(&format!(r"\-{short}, "));
+        // In clap's order; the generated `--no-<kind>` flags share one
+        // entry, where the first of them stands.
+        let mut expected: Vec<String> = Vec::new();
+        let kind_entry = r"\-\-no\-\fIKIND\fR".to_string();
+        for arg in cmd.get_arguments() {
+            let Some(long) = arg.get_long() else {
+                continue;
+            };
+            if kind_flags.contains(long) {
+                if !expected.contains(&kind_entry) {
+                    expected.push(kind_entry.clone());
                 }
-                line.push_str(&format!(r"\-\-{}", roff(a.get_long().unwrap())));
-                if a.get_action().takes_values() {
-                    for value in a.get_value_names().into_iter().flatten() {
-                        line.push_str(&format!(r" \fI{value}\fR"));
-                    }
+                continue;
+            }
+            let mut line = String::new();
+            if let Some(short) = arg.get_short() {
+                line.push_str(&format!(r"\-{short}, "));
+            }
+            line.push_str(&format!(r"\-\-{}", roff(long)));
+            if arg.get_action().takes_values() {
+                for value in arg.get_value_names().into_iter().flatten() {
+                    line.push_str(&format!(r" \fI{value}\fR"));
                 }
-                line
-            })
-            .collect();
-        // The generated `--no-<kind>` flags share one entry.
-        expected.push(r"\-\-no\-\fIKIND\fR".to_string());
-        expected.sort();
-        let mut documented: Vec<String> = man_entries(man_section("OPTIONS"))
+            }
+            expected.push(line);
+        }
+        let documented: Vec<String> = man_entries(man_section("OPTIONS"))
             .into_iter()
             .map(String::from)
             .collect();
-        documented.sort();
         assert_eq!(documented, expected, "docs/mex.1 OPTIONS vs mex --help");
     }
 
@@ -842,23 +847,46 @@ mod tests {
         );
     }
 
+    /// The finding identifiers of the README's Anomalies table, in its
+    /// order, each row's `/`-joined kinds in their own order.
+    fn readme_finding_kinds() -> Vec<String> {
+        let readme = include_str!("../README.md");
+        let start = readme
+            .find("\n## Anomalies\n")
+            .expect("README has an Anomalies section");
+        let section = &readme[start + 1..];
+        let section = &section[..section[1..].find("\n#").map_or(section.len(), |e| e + 1)];
+        section
+            .lines()
+            .filter_map(|l| l.strip_prefix("| `"))
+            .flat_map(|l| {
+                let cell = l.split(" |").next().unwrap_or("");
+                cell.split(" / ")
+                    .map(|k| k.trim_matches('`').to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     #[test]
     fn man_page_lists_every_finding_kind() {
-        let documented: HashSet<String> = man_entries(man_section("FINDINGS"))
+        let readme = readme_finding_kinds();
+        let mut sorted = readme.clone();
+        sorted.sort();
+        let mut kinds: Vec<String> = anomalies::AnomalyKind::ALL
+            .into_iter()
+            .map(|k| k.as_str().to_string())
+            .collect();
+        kinds.sort();
+        assert_eq!(sorted, kinds, "README Anomalies table vs AnomalyKind::ALL");
+        let documented: Vec<&str> = man_entries(man_section("FINDINGS"))
             .into_iter()
             .flat_map(|head| head.split(" / "))
-            .map(String::from)
             .collect();
-        for kind in anomalies::AnomalyKind::ALL {
-            assert!(
-                documented.contains(&roff(kind.as_str())),
-                "docs/mex.1 FINDINGS lacks {kind}"
-            );
-        }
+        let expected: Vec<String> = readme.iter().map(|k| roff(k)).collect();
         assert_eq!(
-            documented.len(),
-            anomalies::AnomalyKind::ALL.len(),
-            "docs/mex.1 FINDINGS lists a kind mex doesn't have"
+            documented, expected,
+            "docs/mex.1 FINDINGS vs the README's Anomalies table"
         );
     }
 }
