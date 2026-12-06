@@ -1,0 +1,814 @@
+// Copyright 2026 hrzlgnm
+// SPDX-License-Identifier: MIT
+
+//! The Hosts pane's quick filter (#618): keys in through `handle_key`,
+//! assertions on the item list the pane draws.
+
+use super::*;
+use crossterm::event::{KeyCode, KeyModifiers};
+
+fn announce(app: &mut App, instance: &str, stype: &str, host: &str, port: u16) {
+    let full = format!("{instance}.{stype}");
+    ingest(app, &raw_record(stype, rtype::PTR, "PTR", &full, 120));
+    let mut srv = raw_record(&full, rtype::SRV, "SRV", &format!("0 0 {port} {host}"), 120);
+    srv.flush_bit = true;
+    ingest(app, &srv);
+}
+
+/// Two hosts: `printer.local` with an IPP printer, `nas.local` with a
+/// web UI and an SMB share.
+fn two_hosts() -> App {
+    let mut app = App::new().unwrap();
+    announce(
+        &mut app,
+        "Office Printer",
+        "_ipp._tcp.local.",
+        "printer.local.",
+        631,
+    );
+    announce(&mut app, "NAS Web", "_http._tcp.local.", "nas.local.", 5000);
+    announce(&mut app, "NAS Share", "_smb._tcp.local.", "nas.local.", 445);
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.20", 120),
+    );
+    app.evict_expired();
+    app
+}
+
+fn type_str(app: &mut App, text: &str) {
+    for c in text.chars() {
+        press(app, KeyCode::Char(c));
+    }
+}
+
+fn filter(app: &mut App, text: &str) {
+    press(app, KeyCode::Char('/'));
+    type_str(app, text);
+}
+
+/// The instance names listed, in order.
+fn instances(app: &App) -> Vec<String> {
+    app.display_items()
+        .iter()
+        .filter_map(|it| match it {
+            DisplayItem::Instance { index } => Some(app.services[*index].instance.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The host headers listed, in order.
+fn headers(app: &App) -> Vec<String> {
+    app.display_items()
+        .into_iter()
+        .filter_map(|it| match it {
+            DisplayItem::Host { label } => Some(label),
+            _ => None,
+        })
+        .collect()
+}
+
+fn selected(app: &App) -> Option<DisplayItem> {
+    app.display_items()
+        .get(app.view_state.selected_display)
+        .cloned()
+}
+
+// The matcher.
+
+#[test]
+fn an_empty_or_blank_query_matches_everything() {
+    for text in ["", "   ", "\t"] {
+        let q = FilterQuery::new(text);
+        assert!(q.is_empty());
+        assert!(q.matches(&["anything"]));
+        assert!(q.matches::<&str>(&[]));
+    }
+}
+
+#[test]
+fn every_term_must_match_some_field_in_any_order() {
+    let fields = ["Office Printer", "_ipp._tcp.local."];
+    assert!(FilterQuery::new("office ipp").matches(&fields));
+    assert!(FilterQuery::new("ipp office").matches(&fields));
+    assert!(!FilterQuery::new("office smb").matches(&fields));
+}
+
+#[test]
+fn a_term_never_spans_two_fields() {
+    assert!(!FilterQuery::new("abcd").matches(&["ab", "cd"]));
+}
+
+#[test]
+fn terms_match_contiguously_or_as_an_ordered_subsequence() {
+    assert!(FilterQuery::new("print").matches(&["Office Printer"]));
+    assert!(FilterQuery::new("offp").matches(&["Office Printer"]));
+    assert!(!FilterQuery::new("poff").matches(&["Office Printer"]));
+}
+
+#[test]
+fn short_terms_match_only_contiguously() {
+    assert!(FilterQuery::new("srv").matches(&["SRV"]));
+    assert!(!FilterQuery::new("srv").matches(&["_services._dns-sd._udp.local."]));
+    assert!(!FilterQuery::new("ofp").matches(&["Office Printer"]));
+    assert!(FilterQuery::new("e p").matches(&["Office Printer"]));
+    // From four characters on, an ordered subsequence matches again.
+    assert!(FilterQuery::new("srvc").matches(&["_services"]));
+}
+
+#[test]
+fn case_folds_ascii_only_and_punctuation_matches_literally() {
+    assert!(FilterQuery::new("OFFICE").matches(&["office"]));
+    assert!(FilterQuery::new("_ipp._tcp").matches(&["_ipp._tcp.local."]));
+    assert!(!FilterQuery::new("é").matches(&["É"]));
+    assert!(FilterQuery::new("É").matches(&["Café É"]));
+}
+
+// The Hosts pane.
+
+#[test]
+fn slash_narrows_the_list_as_you_type() {
+    let mut app = two_hosts();
+    assert_eq!(instances(&app).len(), 3);
+    filter(&mut app, "nas");
+    assert!(app.filter_editing());
+    assert_eq!(app.main_filter().text(), "nas");
+    // `nas.local` matches as a header: its whole group stays.
+    assert_eq!(instances(&app), ["NAS Share", "NAS Web"]);
+    type_str(&mut app, " web");
+    assert_eq!(instances(&app), ["NAS Web"]);
+}
+
+#[test]
+fn enter_keeps_the_filter_and_esc_clears_it() {
+    let mut app = two_hosts();
+    filter(&mut app, "ipp");
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.filter_editing());
+    assert_eq!(instances(&app), ["Office Printer"]);
+    // Applied, `j` moves again rather than typing.
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.main_filter().text(), "ipp");
+
+    press(&mut app, KeyCode::Char('/'));
+    type_str(&mut app, "x");
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.filter_editing());
+    assert!(app.main_filter().text().is_empty());
+    assert_eq!(instances(&app).len(), 3);
+    assert!(app.running, "Esc cancels the filter, it doesn't quit");
+}
+
+#[test]
+fn n_clears_an_applied_filter() {
+    let mut app = two_hosts();
+    filter(&mut app, "ipp");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('n'));
+    assert!(app.main_filter().text().is_empty());
+    assert_eq!(instances(&app).len(), 3);
+}
+
+#[test]
+fn backspace_widens_the_filter_again() {
+    let mut app = two_hosts();
+    filter(&mut app, "smbx");
+    assert!(instances(&app).is_empty());
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(instances(&app), ["NAS Share"]);
+}
+
+#[test]
+fn every_printable_key_is_text_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "q?dsaFj*n/");
+    assert_eq!(app.main_filter().text(), "q?dsaFj*n/");
+    assert!(app.running);
+    assert!(app.open_overlay().is_none());
+    assert!(app.findings_enabled);
+    assert!(app.collapsed_hosts.is_empty());
+}
+
+#[test]
+fn ctrl_c_still_quits_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "x");
+    press_with(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!app.running);
+}
+
+#[test]
+fn a_matching_child_keeps_its_header_with_only_the_matches() {
+    let mut app = two_hosts();
+    filter(&mut app, "share");
+    assert_eq!(headers(&app), ["nas.local"]);
+    assert_eq!(instances(&app), ["NAS Share"]);
+    assert_eq!(app.host_service_count("nas.local"), 1);
+    assert_eq!(app.host_service_count("printer.local"), 0);
+}
+
+#[test]
+fn a_header_address_keeps_the_whole_group() {
+    let mut app = two_hosts();
+    filter(&mut app, "192.168.1.20");
+    assert_eq!(headers(&app), ["nas.local"]);
+    assert_eq!(app.host_service_count("nas.local"), 2);
+}
+
+#[test]
+fn rows_match_by_port_type_and_txt() {
+    let mut app = two_hosts();
+    filter(&mut app, "631");
+    assert_eq!(instances(&app), ["Office Printer"]);
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "smb.tcp");
+    assert_eq!(instances(&app), ["NAS Share"]);
+    press(&mut app, KeyCode::Esc);
+
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "model=LaserJet; color=T");
+    announce(&mut app, "Other", "_http._tcp.local.", "other.local.", 80);
+    app.evict_expired();
+    filter(&mut app, "laserjet");
+    assert_eq!(instances(&app), ["Test"]);
+}
+
+#[test]
+fn the_enumeration_group_filters_by_its_types() {
+    let mut app = two_hosts();
+    for stype in ["_ipp._tcp.local.", "_http._tcp.local."] {
+        ingest(
+            &mut app,
+            &raw_record(
+                "_services._dns-sd._udp.local.",
+                rtype::PTR,
+                "PTR",
+                stype,
+                120,
+            ),
+        );
+    }
+    app.evict_expired();
+    assert!(headers(&app).contains(&ENUM_HOST.to_string()));
+    filter(&mut app, "printer");
+    assert!(
+        !headers(&app).contains(&ENUM_HOST.to_string()),
+        "no enumeration row names a printer"
+    );
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "_ipp");
+    let enums = app
+        .display_items()
+        .iter()
+        .filter(|it| matches!(it, DisplayItem::Enum { .. }))
+        .count();
+    assert!(enums >= 1);
+    assert!(app.host_service_count(ENUM_HOST) <= app.enum_entries.len());
+    assert_eq!(app.host_service_count(ENUM_HOST), enums);
+}
+
+#[test]
+fn the_unattributed_row_matches_its_findings_text() {
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "a=1; b=2");
+    ingest(
+        &mut app,
+        &raw_record(
+            "router.fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=30",
+            4500,
+        ),
+    );
+    // The row's text is the last analysis's, which every draw runs.
+    app.anomalies();
+    filter(&mut app, "fritz");
+    let items = app.display_items();
+    assert!(items
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+    assert!(instances(&app).is_empty());
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "zzz");
+    assert!(!app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
+
+#[test]
+fn a_gone_service_still_matches() {
+    let mut app = two_hosts();
+    ingest(
+        &mut app,
+        &raw_record(
+            "_ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Office Printer._ipp._tcp.local.",
+            0,
+        ),
+    );
+    app.evict_expired();
+    assert!(app
+        .services
+        .iter()
+        .any(|s| s.instance == "Office Printer" && !s.is_active));
+    filter(&mut app, "office");
+    assert_eq!(instances(&app), ["Office Printer"]);
+}
+
+#[test]
+fn the_cursor_stays_on_its_row_when_it_survives() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    filter(&mut app, "nas");
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "NAS Web"
+    ));
+    assert_eq!(
+        app.display_service().map(|s| s.instance.as_str()),
+        Some("NAS Web")
+    );
+}
+
+#[test]
+fn the_cursor_takes_the_first_stop_when_its_row_drops_out() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    filter(&mut app, "printer");
+    let sel = selected(&app).expect("a row is selected");
+    assert!(app.is_selectable(&sel));
+    assert!(matches!(
+        sel,
+        DisplayItem::Instance { index } if app.services[index].instance == "Office Printer"
+    ));
+    assert_eq!(
+        app.display_service().map(|s| s.instance.as_str()),
+        Some("Office Printer"),
+        "the detail panes follow the cursor"
+    );
+}
+
+#[test]
+fn navigation_stays_inside_the_filtered_list() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    let len = app.display_items().len();
+    for _ in 0..5 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    assert!(app.view_state.selected_display < len);
+    assert_eq!(app.group_labels(), ["nas.local"]);
+    press(&mut app, KeyCode::Char('L'));
+    press(&mut app, KeyCode::End);
+    assert!(app.view_state.selected_display < len);
+    // Folding works on the filtered group.
+    press(&mut app, KeyCode::Char('*'));
+    assert!(instances(&app).is_empty());
+    assert_eq!(headers(&app), ["nas.local"]);
+}
+
+#[test]
+fn nothing_matching_leaves_an_empty_list() {
+    let mut app = two_hosts();
+    filter(&mut app, "zzzz");
+    assert!(app.display_items().is_empty());
+    press(&mut app, KeyCode::Char('j'));
+    assert!(app.display_detail().is_none() || app.display_service().is_none());
+}
+
+#[test]
+fn filtering_sends_nothing_and_changes_no_interest() {
+    let mut app = two_hosts();
+    let rx = capture(&mut app);
+    app.send_queries();
+    while rx.try_recv().is_ok() {}
+    // Wall-clock times are converted per dump, so they may differ by a
+    // microsecond between two dumps: compare without them.
+    fn untimed(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                map.retain(|k, _| k != "received_at");
+                map.values_mut().for_each(untimed);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(untimed),
+            _ => {}
+        }
+    }
+    let interests = |app: &App| {
+        let mut v = serde_json::to_value(app.state_dump()).unwrap();
+        untimed(&mut v);
+        (
+            v["services"].clone(),
+            v["interests"].as_array().map(Vec::len),
+            v["anomalies"].clone(),
+        )
+    };
+    let before = interests(&app);
+    let rows = app.scheduler_rows().len();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    app.send_queries();
+    assert!(rx.try_recv().is_err(), "the filter queued no query");
+    assert_eq!(app.scheduler_rows().len(), rows);
+    assert_eq!(interests(&app), before);
+}
+
+#[test]
+fn filtering_works_in_passive_mode() {
+    let mut app = two_hosts();
+    app.passive = true;
+    filter(&mut app, "ipp");
+    assert_eq!(instances(&app), ["Office Printer"]);
+}
+
+#[test]
+fn a_query_that_hides_the_shown_service_clears_the_detail_panes() {
+    let mut app = two_hosts();
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Instance { index } if app.services[*index].instance == "NAS Web"))
+        .unwrap();
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+    assert!(app.display_detail().is_some());
+    filter(&mut app, "zzzz");
+    assert!(app.display_items().is_empty());
+    assert!(
+        app.display_detail().is_none(),
+        "no filtered-out service in the detail panes"
+    );
+    assert_eq!(app.view_state.detail_selected, 0);
+}
+
+#[test]
+fn folding_keeps_the_detail_target_the_query_still_shows() {
+    let mut app = two_hosts();
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Instance { index } if app.services[*index].instance == "NAS Web"))
+        .unwrap();
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    // Fold the NAS group: the cursor sits on its header, and the
+    // remembered target still shows.
+    app.view_state.selected_display = 0;
+    app.toggle_collapse();
+    assert!(app.display_detail().is_some());
+    press(&mut app, KeyCode::Char('/'));
+    type_str(&mut app, " w");
+    assert!(
+        matches!(app.display_detail(), Some(DetailTarget::Service(s)) if s.instance == "NAS Web"),
+        "a target hidden only by folding stays"
+    );
+}
+
+#[test]
+fn a_long_query_keeps_its_end_visible_in_the_header() {
+    let mut app = two_hosts();
+    filter(&mut app, &format!("{}tail-end", "x".repeat(200)));
+    let text = screen(&app, 100, 30).join("\n");
+    assert!(text.contains("…"), "{text}");
+    assert!(text.contains("tail-end▏"), "{text}");
+}
+
+#[test]
+fn ctrl_and_alt_chords_leave_the_query_alone_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    for code in [
+        KeyCode::Enter,
+        KeyCode::Esc,
+        KeyCode::Backspace,
+        KeyCode::Char('x'),
+    ] {
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            press_with(&mut app, code, modifiers);
+            assert!(app.filter_editing(), "{code:?} {modifiers:?}");
+            assert_eq!(app.main_filter().text(), "nas", "{code:?} {modifiers:?}");
+        }
+    }
+    // Ctrl+Alt together is AltGr only for a character: other keys with
+    // it do nothing either.
+    for code in [KeyCode::Enter, KeyCode::Esc, KeyCode::Backspace] {
+        let modifiers = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        press_with(&mut app, code, modifiers);
+        assert!(app.filter_editing(), "{code:?}");
+        assert_eq!(app.main_filter().text(), "nas", "{code:?}");
+    }
+}
+
+#[test]
+fn a_subtype_matches_as_the_answers_pane_shows_it() {
+    let mut app = two_hosts();
+    let index = app
+        .services
+        .iter()
+        .position(|s| s.instance == "NAS Web")
+        .unwrap();
+    app.services[index]
+        .subtypes
+        .push(b"_pr\xffint\\er".to_vec());
+    filter(&mut app, r"_pr\xFFint\\er");
+    assert_eq!(instances(&app), ["NAS Web"]);
+}
+
+#[test]
+fn a_narrow_header_drops_the_counters_for_the_query() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas web");
+    let narrow = screen(&app, 40, 20)[1].clone();
+    assert!(narrow.contains("│ filter: nas web▏"), "{narrow}");
+    assert!(!narrow.contains("pkts"), "{narrow}");
+    // A hint that would squeeze the query goes too, whole.
+    assert!(!narrow.contains("[?] help"), "{narrow}");
+    assert!(narrow.contains("│ mex [q] quit │ filter"), "{narrow}");
+    let wide = screen(&app, 120, 20)[1].clone();
+    assert!(wide.contains("pkts"), "{wide}");
+    assert!(wide.contains("filter: nas web▏"), "{wide}");
+}
+
+#[test]
+fn other_keys_do_nothing_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    let focus = app.view_state.focus;
+    let selected = app.view_state.selected_display;
+    for code in [KeyCode::Tab, KeyCode::Up, KeyCode::Down, KeyCode::PageDown] {
+        press(&mut app, code);
+        assert!(app.filter_editing(), "{code:?}");
+        assert_eq!(app.main_filter().text(), "nas", "{code:?}");
+        assert_eq!(app.view_state.focus, focus, "{code:?}");
+        assert_eq!(app.view_state.selected_display, selected, "{code:?}");
+    }
+}
+
+#[test]
+fn a_type_with_nothing_left_after_shortening_keeps_its_label() {
+    assert_eq!(App::short_service_type("_http._tcp.local."), "http.tcp");
+    assert_eq!(App::short_service_type("."), ".");
+}
+
+#[test]
+fn an_enumeration_row_matches_its_targets_as_the_answers_pane_shows_them() {
+    let mut app = two_hosts();
+    ingest(
+        &mut app,
+        &raw_record(
+            "_services._dns-sd._udp.local.",
+            rtype::PTR,
+            "PTR",
+            r"_my\.app._tcp.local.",
+            120,
+        ),
+    );
+    app.evict_expired();
+    // `y.a` is contiguous only in the unescaped target.
+    filter(&mut app, "y.a");
+    assert!(app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Enum { .. })));
+}
+
+#[test]
+fn a_header_row_stands_for_its_header_fields() {
+    // The list never filters a header as a member, but a header row's
+    // fields are what its header shows: name, key and addresses.
+    let app = two_hosts();
+    let hosts = crate::app::filter::HostFields::default();
+    let fields = app.item_fields(
+        &DisplayItem::Host {
+            label: "nas.local".to_string(),
+        },
+        &hosts,
+    );
+    assert_eq!(fields, ["nas", "nas.local", "192.168.1.20"]);
+}
+
+/// The header row and the style of the cell where `needle` starts.
+fn header_cell(app: &App, width: u16, needle: &str) -> (String, ratatui::style::Style) {
+    let buf = render_to_buffer(app, width, 20);
+    let row: String = (0..width)
+        .map(|x| buf[(x, 1)].symbol().to_string())
+        .collect();
+    let col = row[..row
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle} in {row}"))]
+        .chars()
+        .count() as u16;
+    (row, buf[(col, 1)].style())
+}
+
+#[test]
+fn the_filter_comes_last_in_the_header_and_stands_out() {
+    use ratatui::style::{Color, Modifier};
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    let (row, style) = header_cell(&app, 120, "filter: nas▏");
+    assert!(
+        row.find("[?] help").unwrap() < row.find("filter:").unwrap(),
+        "the filter follows the hints: {row}"
+    );
+    assert_eq!(style.bg, Some(Color::Yellow));
+    assert_eq!(style.fg, Some(Color::Black), "editing: black on yellow");
+    assert!(style.add_modifier.contains(Modifier::BOLD));
+    // Applied, it stays last in bold yellow, with no cursor.
+    press(&mut app, KeyCode::Enter);
+    let (row, style) = header_cell(&app, 120, "filter: nas");
+    assert!(!row.contains("nas▏"), "{row}");
+    assert_eq!(style.fg, Some(Color::Yellow));
+    assert_ne!(style.bg, Some(Color::Yellow));
+    assert!(style.add_modifier.contains(Modifier::BOLD));
+    // No filter, no field.
+    press(&mut app, KeyCode::Char('n'));
+    let row = screen(&app, 120, 20)[1].clone();
+    assert!(!row.contains("filter:"), "{row}");
+}
+
+fn select_instance(app: &mut App, name: &str) {
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Instance { index } if app.services[*index].instance == name))
+        .unwrap();
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+}
+
+#[test]
+fn a_row_that_stops_matching_takes_its_detail_target_along() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    // Matches by its host's address only.
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(app.display_detail(), Some(DetailTarget::Service(s)) if s.instance == "NAS Web")
+    );
+    // The address says goodbye: the row no longer matches.
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.20", 0),
+    );
+    app.evict_expired();
+    assert!(instances(&app).is_empty());
+    assert!(
+        app.display_detail().is_none(),
+        "no detail for a row the filter hides"
+    );
+}
+
+#[test]
+fn a_lapsed_match_drops_the_detail_target_on_an_idle_tick() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    app.evict_expired();
+    // Nothing arrives: the address's TTL just runs out.
+    for rec in app.records.host_rows_mut("nas.local") {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
+    }
+    app.evict_expired();
+    assert!(instances(&app).is_empty(), "the row no longer matches");
+    assert!(app.display_detail().is_none());
+}
+
+#[test]
+fn n_on_no_filter_and_backspace_on_an_empty_input_keep_the_scroll() {
+    let mut app = two_hosts();
+    app.layout.list_offset.set(2);
+    let selected = app.view_state.selected_display;
+    press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(app.layout.list_offset.get(), 2);
+    assert_eq!(app.view_state.selected_display, selected);
+}
+
+#[test]
+fn shifted_n_clears_the_filter_too() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('N'));
+    assert!(app.main_filter().is_empty());
+}
+
+#[test]
+fn a_very_narrow_header_shortens_the_label_to_keep_the_query() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    let row = screen(&app, 20, 20)[1].clone();
+    assert!(row.contains("│ / nas▏"), "{row}");
+    let row = screen(&app, 40, 20)[1].clone();
+    assert!(row.contains("│ filter: nas▏"), "{row}");
+}
+
+#[test]
+fn the_unattributed_row_matches_the_device_its_pane_names() {
+    let mut app = App::new().unwrap();
+    // A finding from 192.168.1.2, which `router.local.` announces: the
+    // pane shows its source as `192.168.1.2:5353 (router)`.
+    ingest(
+        &mut app,
+        &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=30", 4500),
+    );
+    ingest(
+        &mut app,
+        &raw_record("router.local.", rtype::A, "A", "192.168.1.2", 120),
+    );
+    app.anomalies();
+    filter(&mut app, "router");
+    assert!(app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
+
+#[test]
+fn a_lapsed_match_under_the_cursor_brings_the_cursor_back_in_range() {
+    let mut app = two_hosts();
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    // The last row the query lists: the address lapsing empties the list.
+    app.view_state.selected_display = app.display_items().len() - 1;
+    app.clamp_selection();
+    assert!(app.view_state.selected_display > 0);
+    app.evict_expired();
+    for rec in app.records.host_rows_mut("nas.local") {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
+    }
+    app.evict_expired();
+    assert!(app.display_items().is_empty());
+    assert_eq!(app.view_state.selected_display, 0);
+}
+
+#[test]
+fn idle_ticks_recheck_the_filter_once_a_second() {
+    let mut app = two_hosts();
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    app.view_state.selected_display = app.display_items().len() - 1;
+    app.clamp_selection();
+    let selected = app.view_state.selected_display;
+    app.evict_expired();
+    // An idle tick checks: nothing has lapsed yet.
+    app.evict_expired();
+    assert_eq!(app.view_state.selected_display, selected);
+    for rec in app.records.host_rows_mut("nas.local") {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
+    }
+    // Within the second: not rechecked.
+    app.evict_expired();
+    assert_eq!(app.view_state.selected_display, selected);
+    // A second later: the lapse is seen.
+    app.filter_checked_at = Some(Instant::now() - Duration::from_secs(1));
+    app.evict_expired();
+    assert_eq!(app.view_state.selected_display, 0);
+}
+
+#[test]
+fn altgr_characters_reported_as_ctrl_alt_are_text() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    press_with(
+        &mut app,
+        KeyCode::Char('@'),
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    );
+    assert_eq!(app.main_filter().text(), "nas@");
+}
+
+#[test]
+fn the_unattributed_row_matches_its_findings_scope_as_shown() {
+    let mut app = App::new().unwrap();
+    ingest(
+        &mut app,
+        &raw_record(
+            "router.fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=30",
+            4500,
+        ),
+    );
+    app.anomalies();
+    // Only the row's scope, `TYPE6 router.fritz.box.`, holds both in
+    // order within one field.
+    filter(&mut app, "type6router");
+    assert!(app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}

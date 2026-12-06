@@ -3,24 +3,6 @@
 
 use super::*;
 
-/// Short display form for a service type: `_http._tcp.local.` → `http.tcp`.
-/// Only used for rendering; grouping and collapse keys keep the full name.
-pub(super) fn short_service_type(label: &str) -> String {
-    let label = crate::browse::unescape_name(label);
-    let trimmed = label.trim_end_matches('.');
-    let base = crate::browse::strip_local_suffix(trimmed).unwrap_or(trimmed);
-    let joined: Vec<&str> = base
-        .split('.')
-        .map(|part| part.strip_prefix('_').unwrap_or(part))
-        .collect();
-    let joined = joined.join(".");
-    if joined.is_empty() {
-        label.to_string()
-    } else {
-        joined
-    }
-}
-
 pub(super) fn draw_service_list(
     frame: &mut Frame,
     area: ratatui::layout::Rect,
@@ -33,7 +15,13 @@ pub(super) fn draw_service_list(
     // Gone hosts (#531) once per frame: for the sort, the headers and
     // the title alike.
     let gone_hosts = app.gone_hosts();
-    let items = app.display_items_with(&gone_hosts);
+    let groups = app.host_groups_with(&gone_hosts);
+    let items = app.flatten_groups(&groups);
+    // Header counts from the same pass: what each group lists.
+    let counts: std::collections::HashMap<&str, usize> = groups
+        .iter()
+        .map(|(label, members)| (label.as_str(), members.len()))
+        .collect();
     let anomaly_counts = App::anomaly_counts_in(found);
 
     // An Instance is last in its group if the next row is not another
@@ -57,7 +45,7 @@ pub(super) fn draw_service_list(
                     let collapsed = app.is_host_collapsed(label);
                     let glyph = if collapsed { "▸" } else { "▾" };
                     let display = app.host_display_name(label);
-                    let count = app.host_service_count(label);
+                    let count = counts.get(label.as_str()).copied().unwrap_or(0);
                     let addrs = app.host_addresses(label);
                     let addr_suffix = match addrs.as_slice() {
                         [] => String::new(),
@@ -107,7 +95,7 @@ pub(super) fn draw_service_list(
                     // Host context lives in the group header, so rows lead
                     // with the graspable instance name; type and port share
                     // one badge: [type:port].
-                    let short = short_service_type(&svc.service_type);
+                    let short = App::short_service_type(&svc.service_type);
                     let badge = if svc.port > 0 {
                         format!("[{}:{}]", short, svc.port)
                     } else {

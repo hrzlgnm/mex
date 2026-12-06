@@ -3,9 +3,11 @@
 
 use crate::browse::rtype;
 use denials::AddressDenials;
+pub use filter::FilterQuery;
+use filter::HostFields;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -67,6 +69,9 @@ pub enum DisplayItem {
     /// whose evidence names no known service, host or enumeration row.
     Unattributed,
 }
+
+/// One Hosts-pane group: its header label and the rows it lists.
+pub type HostGroup = (String, Vec<DisplayItem>);
 
 /// Row selected by the j/k cursor in the Records table.
 pub enum DetailEntry<'a> {
@@ -980,6 +985,10 @@ pub struct App {
     /// only when it moved past `clamped_gen`, not on every idle tick.
     state_gen: u64,
     clamped_gen: Option<u64>,
+    /// When an idle tick last rechecked the quick filter (#618) for
+    /// lapsed matches; `None` after a query change, so the next tick
+    /// checks.
+    filter_checked_at: Option<Instant>,
     /// Cached usable/skipped interface snapshot, refreshed on the 10s tick.
     iface_stats: browse::InterfaceStats,
     /// The usable interfaces the last eviction pass saw, each with its
@@ -1019,6 +1028,13 @@ pub struct App {
     /// that heads no host (#442). Set by `anomalies()`, which every draw
     /// runs.
     unattributed_findings: Cell<bool>,
+    /// The searchable text of those findings (kind, message, RFC,
+    /// requirement, record, rdata, source), for the Hosts quick filter
+    /// (#618). Set beside `unattributed_findings`.
+    unattributed_text: RefCell<Vec<String>>,
+    /// Their sources, which the `(unattributed)` pane names with the
+    /// device behind them (#246): the filter matches that name too.
+    unattributed_sources: RefCell<Vec<String>>,
     /// Query scheduling state (RFC 6762 §5.2/§5.4/§7.1/§7.3); see
     /// [`Scheduler`].
     scheduler: Scheduler,
@@ -1336,6 +1352,8 @@ impl App {
             // The last analysis may have filed a finding under
             // `(unattributed)`; none stands once findings are off.
             self.unattributed_findings.set(false);
+            self.unattributed_text.borrow_mut().clear();
+            self.unattributed_sources.borrow_mut().clear();
         }
         self.touch();
     }
@@ -1431,6 +1449,8 @@ impl App {
             query_tx,
             outbox: Vec::new(),
             unattributed_findings: Cell::new(false),
+            unattributed_text: RefCell::new(Vec::new()),
+            unattributed_sources: RefCell::new(Vec::new()),
             last_ip_refresh: Instant::now(),
             collapsed_hosts: HashSet::new(),
             expanded_txt: HashSet::new(),
@@ -1463,6 +1483,7 @@ impl App {
             scheduler: Scheduler::default(),
             state_gen: 0,
             clamped_gen: None,
+            filter_checked_at: None,
             seen_ifaces: BTreeMap::new(),
             iface_stats,
             #[cfg(test)]
@@ -2065,6 +2086,18 @@ impl App {
         if self.clamped_gen != Some(self.state_gen) {
             self.clamp_selection();
             self.clamped_gen = Some(self.state_gen);
+        } else if !self.main_filter().is_empty()
+            && self
+                .filter_checked_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            // A row can stop matching the quick filter (#618) as its data
+            // lapses, which touches nothing: the cursor stays in range and
+            // the detail target the query hides goes. TTLs count whole
+            // seconds, so once a second sees every lapse in time without
+            // rebuilding the filtered list on every tick.
+            self.filter_checked_at = Some(Instant::now());
+            self.clamp_selection();
         }
     }
 }
@@ -2072,6 +2105,7 @@ impl App {
 mod cache;
 mod denials;
 mod diagnostics;
+mod filter;
 mod findings;
 mod help;
 mod ingest;

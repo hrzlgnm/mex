@@ -167,44 +167,99 @@ fn fmt_uptime(secs: u64) -> String {
     )
 }
 
+/// The fewest cells the header's filter query keeps before the status
+/// counters make way for it.
+const MIN_FILTER_ROOM: usize = 8;
+
 fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let uptime_str = fmt_uptime(app.start_time().elapsed().as_secs());
 
     // Status plus two hints (#606): how to quit and where every other
     // key is explained. The help overlay lists the rest, so nothing here
-    // depends on focus, mode or an open overlay. The paragraph does not
-    // wrap, so on a very narrow terminal a hint that does not fit is
-    // dropped whole: one clipped mid-word reads as a broken key.
+    // depends on focus, mode or an open overlay.
     let hints = ["[q] quit", "[?] help"];
-    let status = format!(
+    let counters = format!(
         "│ {} pkts │ {} svcs │ uptime {}{}",
         app.packet_count(),
         app.services().len(),
         uptime_str,
         if app.is_passive() { " │ passive" } else { "" },
     );
+    // The quick filter (#618) goes last, set off in its own colors so it
+    // can't be missed: black on yellow while it edits (with a cursor
+    // mark), bold yellow once applied. It comes first for room, then the
+    // counters, then the hints: each of those goes whole when it would
+    // leave the query fewer than a few cells. A query wider than what's
+    // left keeps its end, where the typing happens, behind a leading `…`.
+    let query = app.main_filter().text();
+    let editing = app.filter_editing();
+    let shown = editing || !query.is_empty();
+    let cursor = if editing { "▏" } else { "" };
+    let sep = " │ ";
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;
-    let mut used = name_width(" mex ") + name_width(&status);
+    let mut left = avail.saturating_sub(name_width(" mex "));
+    let need = MIN_FILTER_ROOM.min(name_width(query).max(1));
+    // A header too narrow for `filter: ` and a few cells of query says
+    // `/ ` instead, the key that opens it.
+    let label = if left >= name_width(sep) + name_width("filter: ") + name_width(cursor) + need {
+        "filter: "
+    } else {
+        "/ "
+    };
+    let need = if shown {
+        left = left.saturating_sub(name_width(sep) + name_width(label) + name_width(cursor));
+        need
+    } else {
+        0
+    };
+    let status = if left >= name_width(&counters) + need {
+        counters
+    } else {
+        String::new()
+    };
+    left -= name_width(&status);
+    // The paragraph does not wrap, so on a narrow terminal a hint that
+    // does not fit is dropped whole: one clipped mid-word reads as a
+    // broken key.
     let mut hint_text = String::new();
     for hint in hints {
         let next = format!(" {hint}");
         let width = name_width(&next);
-        if used + width > avail {
+        if width + need > left {
             break;
         }
-        used += width;
+        left -= width;
         hint_text.push_str(&next);
     }
-    let line = Line::from(vec![
+    let mut spans = vec![
         Span::styled(
             " mex ",
             Style::default()
                 .add_modifier(Modifier::BOLD)
                 .fg(Color::Cyan),
         ),
-        Span::raw(status + &hint_text),
-    ]);
+        // No double gap after ` mex ` when the counters made way.
+        Span::raw(if status.is_empty() {
+            hint_text.trim_start().to_string()
+        } else {
+            status + &hint_text
+        }),
+    ];
+    if shown {
+        let style = if editing {
+            Style::default().fg(Color::Black).bg(Color::Yellow)
+        } else {
+            Style::default().fg(Color::Yellow)
+        }
+        .add_modifier(Modifier::BOLD);
+        spans.push(Span::raw(sep));
+        spans.push(Span::styled(
+            format!("{label}{}{cursor}", tail_fit(query, left)),
+            style,
+        ));
+    }
+    let line = Line::from(spans);
 
     let header = Paragraph::new(line).block(
         Block::default()
@@ -267,6 +322,35 @@ fn clamp_scroll(offset: usize, total: usize, viewport: usize) -> usize {
 fn name_width(name: &str) -> usize {
     use unicode_width::UnicodeWidthStr;
     name.width()
+}
+
+/// `text` when it fits `width` display cells, else its longest tail that
+/// fits behind a leading `…`.
+fn tail_fit(text: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    if name_width(text) <= width {
+        return text.to_string();
+    }
+    let mut room = width.saturating_sub(1);
+    let mut start = text.len();
+    for (i, c) in text.char_indices().rev() {
+        let w = c.width().unwrap_or(0);
+        if w > room {
+            break;
+        }
+        room -= w;
+        start = i;
+    }
+    if width == 0 {
+        return String::new();
+    }
+    // A combining mark whose base was cut would sit on the `…`.
+    start += text[start..]
+        .chars()
+        .take_while(|c| c.width() == Some(0))
+        .map(char::len_utf8)
+        .sum::<usize>();
+    format!("…{}", &text[start..])
 }
 
 /// How far a cell can pan: the fewest characters `shift_str` must skip
@@ -711,6 +795,20 @@ mod tests {
     use super::*;
     use crate::browse::rtype;
     use std::time::Instant;
+
+    #[test]
+    fn tail_fit_keeps_the_end_behind_an_ellipsis() {
+        assert_eq!(tail_fit("nas web", 10), "nas web");
+        assert_eq!(tail_fit("nas web", 4), "…web");
+        // A wide character that doesn't fit whole stays out.
+        assert_eq!(tail_fit("ab漢", 2), "…");
+        // No room at all: nothing, not even the ellipsis.
+        assert_eq!(tail_fit("nas", 0), "");
+        assert_eq!(tail_fit("", 0), "");
+        // A combining mark never outlives its cut base letter.
+        assert_eq!(tail_fit("xe\u{301}abc", 4), "…abc");
+        assert_eq!(tail_fit("yxe\u{301}abc", 5), "…e\u{301}abc");
+    }
 
     #[test]
     fn fmt_uptime_pins_the_header_format() {

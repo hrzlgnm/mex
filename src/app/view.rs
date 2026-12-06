@@ -70,6 +70,15 @@ impl App {
     /// `display_items` with the gone hosts (#531) already known, so a
     /// frame that also marks the headers finds them once.
     pub fn display_items_with(&self, gone: &HashSet<String>) -> Vec<DisplayItem> {
+        self.flatten_groups(&self.host_groups_with(gone))
+    }
+
+    /// The Hosts pane's groups in display order, each with the rows the
+    /// quick filter (#618) leaves it, before folding: a group whose
+    /// header matches keeps every row, one whose header doesn't keeps
+    /// its matching rows, and one with neither drops out; nothing is
+    /// reordered. A header counts its group's rows.
+    pub fn host_groups_with(&self, gone: &HashSet<String>) -> Vec<HostGroup> {
         struct G {
             label: String,
             indices: Vec<usize>,
@@ -87,18 +96,16 @@ impl App {
             }
         }
 
-        let mut items = Vec::new();
+        let hosts = HostFields::default();
+        let mut out = Vec::new();
+        let mut push_group = |label: &str, members: Vec<DisplayItem>| {
+            if let Some(kept) = self.filter_group(label, members, &hosts) {
+                out.push((label.to_string(), kept));
+            }
+        };
         // Enumeration group first: global browse state, always present so
         // our own enumeration demand has a home even before any answer.
-        items.push(DisplayItem::Host {
-            label: ENUM_HOST.to_string(),
-        });
-        if !self.collapsed_hosts.contains(ENUM_HOST) {
-            for (idx, entry) in self.enum_entries.iter().enumerate() {
-                let _ = entry;
-                items.push(DisplayItem::Enum { index: idx });
-            }
-        }
+        push_group(ENUM_HOST, self.enum_members());
         // Unknown hosts (empty key) sort last; gone hosts (#531) after
         // the live ones, so the live network stays on top.
         groups
@@ -110,24 +117,30 @@ impl App {
                 let (a, b) = (&self.services[a], &self.services[b]);
                 (!a.is_active, &a.instance).cmp(&(!b.is_active, &b.instance))
             });
-            items.push(DisplayItem::Host {
-                label: g.label.clone(),
-            });
-            if self.collapsed_hosts.contains(&g.label) {
-                continue;
-            }
-            for idx in sorted {
-                items.push(DisplayItem::Instance { index: idx });
-            }
+            let members = sorted
+                .into_iter()
+                .map(|index| DisplayItem::Instance { index })
+                .collect();
+            push_group(&g.label, members);
         }
         // Findings with no owner, after the host groups; only while any
         // exist, so a clean network shows no extra entry.
         if self.has_unattributed() {
+            push_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed]);
+        }
+        out
+    }
+
+    /// The Hosts pane's rows: each group's header, then its rows unless
+    /// it is folded.
+    pub fn flatten_groups(&self, groups: &[HostGroup]) -> Vec<DisplayItem> {
+        let mut items = Vec::new();
+        for (label, members) in groups {
             items.push(DisplayItem::Host {
-                label: UNATTRIBUTED_HOST.to_string(),
+                label: label.clone(),
             });
-            if !self.collapsed_hosts.contains(UNATTRIBUTED_HOST) {
-                items.push(DisplayItem::Unattributed);
+            if !self.collapsed_hosts.contains(label) {
+                items.extend(members.iter().cloned());
             }
         }
         items
@@ -620,6 +633,24 @@ impl App {
         Self::short_hostname(key)
     }
 
+    /// Short display form for a service type: `_http._tcp.local.` →
+    /// `http.tcp`.
+    pub fn short_service_type(label: &str) -> String {
+        let label = crate::browse::unescape_name(label);
+        let trimmed = label.trim_end_matches('.');
+        let base = crate::browse::strip_local_suffix(trimmed).unwrap_or(trimmed);
+        let joined: Vec<&str> = base
+            .split('.')
+            .map(|part| part.strip_prefix('_').unwrap_or(part))
+            .collect();
+        let joined = joined.join(".");
+        if joined.is_empty() {
+            label.to_string()
+        } else {
+            joined
+        }
+    }
+
     /// Short display form of a hostname: the redundant `.local` suffix
     /// removed (`printer.local.` → `printer`). Case-insensitive; names
     /// that merely contain `local` elsewhere are untouched.
@@ -786,17 +817,22 @@ impl App {
         self.gone_hosts().contains(key)
     }
 
+    /// Rows the group `key` lists, as the filter (#618) leaves them:
+    /// the count its header shows, folded or not. The pane reads the
+    /// counts off `host_groups_with` instead.
+    #[cfg(test)]
     pub fn host_service_count(&self, key: &str) -> usize {
-        if key == ENUM_HOST {
-            return self.enum_entries.len();
-        }
-        if key == UNATTRIBUTED_HOST {
-            return 1;
-        }
-        self.services
-            .iter()
-            .filter(|s| Self::host_key(&s.hostname) == key)
-            .count()
+        self.host_groups_with(&self.gone_hosts())
+            .into_iter()
+            .find(|(label, _)| label == key)
+            .map_or(0, |(_, members)| members.len())
+    }
+
+    /// The enumeration group's rows, unfiltered.
+    pub(super) fn enum_members(&self) -> Vec<DisplayItem> {
+        (0..self.enum_entries.len())
+            .map(|index| DisplayItem::Enum { index })
+            .collect()
     }
 
     /// Confirmation popup text while fresh (3s); `None` once expired.
