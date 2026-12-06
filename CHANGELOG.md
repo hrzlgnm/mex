@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.4.0](https://github.com/hrzlgnm/mex/compare/v3.3.0...v3.4.0) (2026-12-06)
+
+
+### Features
+
+* keep the address-book inference marker for link-local queriers ([#617](https://github.com/hrzlgnm/mex/issues/617)) ([6a78dc5](https://github.com/hrzlgnm/mex/commit/6a78dc50e0cf63e56e01c4e2c19430402dabbba2))
+* show the device address book as an overlay ([#607](https://github.com/hrzlgnm/mex/issues/607)) ([12bfb0b](https://github.com/hrzlgnm/mex/commit/12bfb0beeab338bad060a2b58b8fbd7d5bb66b03))
+* slim the top bar and move key hints into a help overlay ([#613](https://github.com/hrzlgnm/mex/issues/613)) ([446e84c](https://github.com/hrzlgnm/mex/commit/446e84cf79e3f0a4aba466b781c718a4e5124dcd))
+
+
+### Dependencies
+
+* lock file maintenance ([#616](https://github.com/hrzlgnm/mex/issues/616)) ([bbfc03a](https://github.com/hrzlgnm/mex/commit/bbfc03a4a568351f65824a86d848d5683dacfb85))
+* update taiki-e/install-action action to v2.90.15 ([#610](https://github.com/hrzlgnm/mex/issues/610)) ([4f6a6e5](https://github.com/hrzlgnm/mex/commit/4f6a6e5a7010f0f4c3710b983e08bc4a4421b173))
+
+
+### Continuous Integration
+
+* leave the help key table out of coverage ([#614](https://github.com/hrzlgnm/mex/issues/614)) ([4a8c73d](https://github.com/hrzlgnm/mex/commit/4a8c73df4ea667a781717e6e95c987ddb29fa6cc))
+
 ## [3.3.0](https://github.com/hrzlgnm/mex/compare/v3.2.2...v3.3.0) (2026-12-05)
 
 
