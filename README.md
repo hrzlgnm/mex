@@ -328,8 +328,8 @@ reports each deviation as a finding with a severity:
 
 - **error**: a definite RFC violation, e.g. a shared record with the
   cache-flush bit set.
-- **warning**: a likely misconfiguration, e.g. a subtype listed in
-  service enumeration.
+- **warning**: a likely problem, or a violation mex can't fully confirm,
+  e.g. a subtype listed in service enumeration.
 - **info**: a SHOULD-level deviation or an observation, e.g. a PTR
   announced with a 120 s TTL instead of 4500 s.
 
