@@ -344,6 +344,12 @@ fn tail_fit(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
     }
+    // A combining mark whose base was cut would sit on the `…`.
+    start += text[start..]
+        .chars()
+        .take_while(|c| c.width() == Some(0))
+        .map(char::len_utf8)
+        .sum::<usize>();
     format!("…{}", &text[start..])
 }
 
@@ -799,6 +805,9 @@ mod tests {
         // No room at all: nothing, not even the ellipsis.
         assert_eq!(tail_fit("nas", 0), "");
         assert_eq!(tail_fit("", 0), "");
+        // A combining mark never outlives its cut base letter.
+        assert_eq!(tail_fit("xe\u{301}abc", 4), "…abc");
+        assert_eq!(tail_fit("yxe\u{301}abc", 5), "…e\u{301}abc");
     }
 
     #[test]

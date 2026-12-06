@@ -727,3 +727,21 @@ fn the_unattributed_row_matches_the_device_its_pane_names() {
         .iter()
         .any(|it| matches!(it, DisplayItem::Unattributed)));
 }
+
+#[test]
+fn a_lapsed_match_under_the_cursor_brings_the_cursor_back_in_range() {
+    let mut app = two_hosts();
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    // The last row the query lists: the address lapsing empties the list.
+    app.view_state.selected_display = app.display_items().len() - 1;
+    app.clamp_selection();
+    assert!(app.view_state.selected_display > 0);
+    app.evict_expired();
+    for rec in app.records.host_rows_mut("nas.local") {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
+    }
+    app.evict_expired();
+    assert!(app.display_items().is_empty());
+    assert_eq!(app.view_state.selected_display, 0);
+}

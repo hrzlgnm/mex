@@ -2083,8 +2083,9 @@ impl App {
             self.clamped_gen = Some(self.state_gen);
         } else if !self.main_filter().is_empty() {
             // A row can stop matching the quick filter (#618) as its data
-            // lapses, which touches nothing: its detail target goes too.
-            self.drop_filtered_out_detail();
+            // lapses, which touches nothing: the cursor stays in range and
+            // the detail target the query hides goes.
+            self.clamp_selection();
         }
     }
 }
