@@ -525,3 +525,24 @@ fn a_narrow_header_drops_the_counters_for_the_query() {
     assert!(wide.contains("pkts"), "{wide}");
     assert!(wide.contains("filter: nas web▏"), "{wide}");
 }
+
+#[test]
+fn other_keys_do_nothing_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    let focus = app.view_state.focus;
+    let selected = app.view_state.selected_display;
+    for code in [KeyCode::Tab, KeyCode::Up, KeyCode::Down, KeyCode::PageDown] {
+        press(&mut app, code);
+        assert!(app.filter_editing(), "{code:?}");
+        assert_eq!(app.main_filter().text(), "nas", "{code:?}");
+        assert_eq!(app.view_state.focus, focus, "{code:?}");
+        assert_eq!(app.view_state.selected_display, selected, "{code:?}");
+    }
+}
+
+#[test]
+fn a_type_with_nothing_left_after_shortening_keeps_its_label() {
+    assert_eq!(App::short_service_type("_http._tcp.local."), "http.tcp");
+    assert_eq!(App::short_service_type("."), ".");
+}
