@@ -1132,3 +1132,20 @@ fn a_scheduler_row_with_no_due_matches_no_interface() {
     filter(&mut app, "paused");
     assert!(paused(&app) > 0);
 }
+
+#[test]
+fn diagnostics_rows_before_any_section_form_their_own_group() {
+    // The overlay's rows open with a section today; rows ahead of the
+    // first one still filter, as a group with no title.
+    let mut app = App::new().unwrap();
+    press(&mut app, KeyCode::Char('d'));
+    filter(&mut app, "lead");
+    let row = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let rows = vec![
+        row("leading", "1"),
+        row("other", "2"),
+        row("Section", ""),
+        row("inside", "3"),
+    ];
+    assert_eq!(app.filter_diagnostics_rows(rows), [row("leading", "1")]);
+}
