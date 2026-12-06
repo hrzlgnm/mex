@@ -25,7 +25,8 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App) {
     let inner = area.width.saturating_sub(2);
     // SOURCE and RANK size to their content (SOURCE capped at a third, so
     // the owner name keeps its room on a narrow terminal); NAME takes the
-    // rest and is what pans.
+    // rest. NAME pans first, then SOURCE, so the cap hides nothing for
+    // good.
     let sources: Vec<String> = entries
         .iter()
         .flat_map(|e| e.owners.iter().map(|o| e.source_text(o)))
@@ -47,16 +48,24 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App) {
     let name_w = inner.saturating_sub(source_w + basis_w + 2);
 
     let entry_texts: Vec<String> = entries.iter().map(entry_text).collect();
-    let max_pan = entry_texts
+    // The pan walks the owner names first, then the SOURCE column: each
+    // stops at its own last character instead of being clipped for good.
+    let name_pan = entries
         .iter()
-        .map(|t| pan_of(t, inner))
-        .chain(
-            entries
-                .iter()
-                .flat_map(|e| e.owners.iter().map(|o| pan_of(&o.name, name_w))),
-        )
+        .flat_map(|e| e.owners.iter().map(|o| pan_of(&o.name, name_w)))
         .max()
         .unwrap_or(0);
+    let source_pan = sources
+        .iter()
+        .map(|s| pan_of(s, source_w))
+        .max()
+        .unwrap_or(0);
+    let header_pan = entry_texts
+        .iter()
+        .map(|t| pan_of(t, inner))
+        .max()
+        .unwrap_or(0);
+    let max_pan = (name_pan + source_pan).max(header_pan);
     let hscroll = app.layout().address_book_hscroll.get().min(max_pan);
     app.layout().address_book_hscroll.set(hscroll);
 
@@ -74,6 +83,7 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App) {
             .style(section_style),
         );
         for owner in &entry.owners {
+            let source = entry.source_text(owner);
             body.push(
                 Row::new(vec![
                     Cell::from(shift_str(
@@ -85,7 +95,13 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App) {
                     } else {
                         Style::default().fg(Color::Gray)
                     }),
-                    Cell::from(entry.source_text(owner)).style(Style::default().fg(Color::Gray)),
+                    Cell::from(shift_str(
+                        &source,
+                        hscroll
+                            .saturating_sub(name_pan)
+                            .min(pan_of(&source, source_w)),
+                    ))
+                    .style(Style::default().fg(Color::Gray)),
                     Cell::from(owner.basis()).style(Style::default().fg(Color::Gray)),
                 ])
                 .style(Style::default().fg(Color::White)),

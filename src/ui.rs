@@ -167,6 +167,54 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     // the global keys: `q`, `d` and `s` still work from an overlay, and
     // the popup's own title carries its scroll keys.
     let overlay_open = app.overlay_open();
+    // Hints in priority order. The header paragraph does not wrap, so
+    // whatever does not fit is dropped whole: a hint clipped mid-word
+    // reads as a broken key.
+    let mut hints: Vec<&str> = vec!["[q] quit"];
+    if !overlay_open {
+        hints.extend(["[tab] pane", "[j/k] move", "[enter] fold", "[*] all"]);
+    }
+    hints.push("[d] diagnostics");
+    // The address book is traffic-derived (#575): it works in passive
+    // mode too, unlike the scheduler.
+    hints.push("[a] addresses");
+    // The scheduler overlay schedules nothing in passive mode (#548):
+    // hint `s` only where it works.
+    if !app.is_passive() {
+        hints.push("[s] scheduler");
+    }
+    // `r` acts only on a `self` question in the Questions pane (#394):
+    // hint it only there, and never while an overlay owns the key.
+    if !overlay_open
+        && app.view_state().focus == Focus::Questions
+        && matches!(
+            app.selected_detail_entry(),
+            Some(crate::app::DetailEntry::Question { source, .. })
+                if *source == crate::app::SELF_SOURCE
+        )
+    {
+        hints.push("[r] send");
+    }
+    let status = format!(
+        "│ {} pkts │ {} svcs │ uptime {}{}",
+        app.packet_count(),
+        app.services().len(),
+        uptime_str,
+        if app.is_passive() { " │ passive" } else { "" },
+    );
+    // One border cell each side: what the line can actually show.
+    let avail = area.width.saturating_sub(2) as usize;
+    let mut used = name_width(" mex ") + name_width(&status);
+    let mut hint_text = String::new();
+    for hint in hints {
+        let next = format!(" {hint}");
+        let width = name_width(&next);
+        if used + width > avail {
+            break;
+        }
+        used += width;
+        hint_text.push_str(&next);
+    }
     let line = Line::from(vec![
         Span::styled(
             " mex ",
@@ -174,44 +222,7 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
                 .add_modifier(Modifier::BOLD)
                 .fg(Color::Cyan),
         ),
-        Span::raw(format!(
-            "│ {} pkts │ {} svcs │ uptime {}{} {}{}{}{}{}",
-            app.packet_count(),
-            app.services().len(),
-            uptime_str,
-            if app.is_passive() { " │ passive" } else { "" },
-            if overlay_open {
-                "[q] quit"
-            } else {
-                "[q] quit [tab] pane [j/k] move [enter] fold [*] all"
-            },
-            " [d] diagnostics",
-            // The address book is traffic-derived (#575): it works in
-            // passive mode too, unlike the scheduler.
-            " [a] addresses",
-            // The scheduler overlay schedules nothing in passive mode
-            // (#548): hint `s` only where it works.
-            if app.is_passive() {
-                ""
-            } else {
-                " [s] scheduler"
-            },
-            // `r` acts only on a `self` question in the Questions pane
-            // (#394): hint it only there, and never while an overlay
-            // owns the key.
-            if !overlay_open
-                && app.view_state().focus == Focus::Questions
-                && matches!(
-                    app.selected_detail_entry(),
-                    Some(crate::app::DetailEntry::Question { source, .. })
-                        if *source == crate::app::SELF_SOURCE
-                )
-            {
-                " [r] send"
-            } else {
-                ""
-            },
-        )),
+        Span::raw(status + &hint_text),
     ]);
 
     let header = Paragraph::new(line).block(

@@ -192,6 +192,46 @@ fn horizontal_pan_clamps_at_render_time() {
 }
 
 #[test]
+fn a_long_source_pans_into_view_after_the_names() {
+    let mut app = App::new().unwrap();
+    let source = "[2001:db8:1234:5678:9abc:def0:1234:5678]:5353";
+    ingest(
+        &mut app,
+        &on_iface(aaaa("Host.local.", "fd00::7", source), "eth0", 2),
+    );
+    press(&mut app, KeyCode::Char('a'));
+    let unpanned = screen(&app, 120, 40).join("\n");
+    assert!(
+        unpanned.contains("2001:db8"),
+        "the head is visible at first"
+    );
+    // The SOURCE column is capped; the pan reaches its tail anyway.
+    app.layout.address_book_hscroll.set(usize::MAX);
+    let panned = screen(&app, 120, 40).join("\n");
+    assert!(!panned.contains("2001:db8"), "the head has panned away");
+    assert!(panned.contains("@eth0"), "the interface tail is reachable");
+}
+
+#[test]
+fn the_header_drops_hints_that_do_not_fit_instead_of_clipping() {
+    let app = two_link_app();
+    let text = screen(&app, 70, 40).join("\n");
+    let header = text
+        .lines()
+        .find(|l| l.contains(" mex "))
+        .unwrap_or_else(|| panic!("no header:\n{text}"));
+    assert!(header.contains("[q] quit"), "{header}");
+    // Low-priority hints go whole on a narrow terminal.
+    assert!(!header.contains("[s] scheduler"), "{header}");
+    // No hint is cut mid-word: every opened bracket is closed.
+    assert_eq!(
+        header.matches('[').count(),
+        header.matches(']').count(),
+        "{header}"
+    );
+}
+
+#[test]
 fn entries_rank_own_first_and_stay_per_link() {
     let mut app = App::new().unwrap();
     ingest(
@@ -303,4 +343,38 @@ fn dump_carries_the_address_book_snapshot() {
     let json = serde_json::to_value(&dump).unwrap();
     assert!(json["address_book"].is_array());
     assert_eq!(json["address_book"][0]["owners"][0]["name"], "Host.local");
+}
+
+/// A link-local source heard only asking (no address announcement of
+/// its own) is the evidence a global entry's `~fe80::…` marker needs.
+#[test]
+fn a_link_local_querier_marks_the_inference() {
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &["eth0"]);
+    ingest(
+        &mut app,
+        &on_iface(
+            from(
+                raw_record("Host.local.", rtype::AAAA, "AAAA", "fd00::7", 120),
+                "192.168.1.9:5353",
+            ),
+            "eth0",
+            2,
+        ),
+    );
+    let entry = |app: &App| app.address_book_entries()[0].inferred_from;
+    assert_eq!(entry(&app), None);
+    let source = "[fe80::7]:5353".parse().unwrap();
+    let mut query = query_event(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        false,
+        Vec::new(),
+        source,
+    );
+    query.questions[0].iface = "eth0".to_string();
+    query.questions[0].ifindex = 2;
+    ingest_packet(&mut app, query);
+    assert_eq!(entry(&app), Some("fe80::7".parse().unwrap()));
 }

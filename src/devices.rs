@@ -87,7 +87,8 @@ pub struct AddressEntry {
     pub inferred_from: Option<Ipv6Addr>,
     /// Other ingress interfaces the same address was announced on: what
     /// a bare (interface-less) source label's cross-interface fallback
-    /// can reach.
+    /// can reach; an unnamed one reads `if#<index>` (`unknown` without
+    /// an index).
     pub also_on: Vec<String>,
 }
 
@@ -209,12 +210,7 @@ impl AddressBook {
             return;
         }
         // A link-local announcer is the evidence inference rests on.
-        if let IpAddr::V6(v6) = rec.source.ip() {
-            if is_link_local(v6) {
-                self.link_local_sources
-                    .insert((rec.iface.clone(), rec.ifindex, interface_id(v6)));
-            }
-        }
+        self.note_source(rec.source, &rec.iface, rec.ifindex);
         let entry = (addr, owner, rec.source.ip(), rec.iface.clone(), rec.ifindex);
         let ttl = rec.remaining_ttl();
         match self.seen.get(&entry) {
@@ -228,9 +224,23 @@ impl AddressBook {
         }
     }
 
+    /// Record a packet source heard on an ingress interface (name and
+    /// index): a link-local one is evidence for `AddressEntry::inferred_from`
+    /// whatever the packet carried (a query, an SRV/TXT answer), not only
+    /// an address announcement. Changes no resolution.
+    pub fn note_source(&mut self, source: SocketAddr, iface: &str, ifindex: u32) {
+        if let IpAddr::V6(v6) = source.ip() {
+            if is_link_local(v6) {
+                self.link_local_sources
+                    .insert((iface.to_string(), ifindex, interface_id(v6)));
+            }
+        }
+    }
+
     /// The book as render-ready rows (#575): one entry per distinct
     /// address and ingress interface (a name with several kernel indices
-    /// keeps the lowest, since a source label carries one), every owner
+    /// keeps the lowest, since a source label carries one; unnamed
+    /// interfaces stay apart by index), every owner
     /// name that claimed it ranked as `resolve` ranks them. Sorted by
     /// interface, then address, then preferred name, so per-link behavior
     /// reads together and the order is deterministic across frames.
@@ -239,19 +249,27 @@ impl AddressBook {
         // Which links each address was heard on: what a bare source
         // label's cross-interface fallback can reach.
         let mut links: BTreeMap<IpAddr, BTreeSet<String>> = BTreeMap::new();
-        for (addr, _, _, iface, _) in &self.entries {
-            links.entry(*addr).or_default().insert(iface.clone());
+        for (addr, _, _, iface, ifindex) in &self.entries {
+            links
+                .entry(*addr)
+                .or_default()
+                .insert(link_name(iface, *ifindex));
         }
-        let mut groups: BTreeMap<(String, IpAddr), AddressGroup> = BTreeMap::new();
+        let mut groups: BTreeMap<(String, u32, IpAddr), AddressGroup> = BTreeMap::new();
         for ((addr, owner, announcer, iface, ifindex), ttl) in self.entries.iter().zip(&self.ttl) {
-            let group = groups.entry((iface.clone(), *addr)).or_default();
+            // A name is the link; without one, only the index tells
+            // links apart.
+            let unnamed_index = if iface.is_empty() { *ifindex } else { 0 };
+            let group = groups
+                .entry((iface.clone(), unnamed_index, *addr))
+                .or_default();
             group.ifindex = group.ifindex.min(*ifindex);
             group.ttl = group.ttl.max(*ttl);
             group.found.push((owner.clone(), *announcer));
         }
         let mut rows: Vec<AddressEntry> = groups
             .into_iter()
-            .map(|((iface, address), group)| {
+            .map(|((iface, _, address), group)| {
                 let AddressGroup {
                     ifindex,
                     ttl,
@@ -283,9 +301,15 @@ impl AddressBook {
                     }
                     _ => None,
                 };
+                let own_link = link_name(&iface, ifindex);
                 let also_on = links
                     .get(&address)
-                    .map(|set| set.iter().filter(|name| **name != iface).cloned().collect())
+                    .map(|set| {
+                        set.iter()
+                            .filter(|name| **name != own_link)
+                            .cloned()
+                            .collect()
+                    })
                     .unwrap_or_default();
                 AddressEntry {
                     address,
@@ -301,6 +325,7 @@ impl AddressBook {
         rows.sort_by(|a, b| {
             a.iface
                 .cmp(&b.iface)
+                .then(a.ifindex.cmp(&b.ifindex))
                 .then(a.address.cmp(&b.address))
                 .then_with(|| preferred_name(a).cmp(preferred_name(b)))
         });
@@ -633,6 +658,16 @@ fn interface_id(a: Ipv6Addr) -> u64 {
     (u128::from(a) & u128::from(u64::MAX)) as u64
 }
 
+/// A link as `also_on` lists it: its name, `if#<index>` when the name
+/// never resolved, `unknown` when neither is known.
+fn link_name(iface: &str, ifindex: u32) -> String {
+    match (iface.is_empty(), ifindex) {
+        (false, _) => iface.to_string(),
+        (true, 0) => "unknown".to_string(),
+        (true, index) => format!("if#{index}"),
+    }
+}
+
 /// The link-local address sharing `iid` as its interface ID: what a
 /// global/ULA entry correlates with by inference.
 fn link_local_with_iid(iid: u64) -> Ipv6Addr {
@@ -898,6 +933,80 @@ mod tests {
         assert_eq!(eth0.also_on, ["wlan0"]);
         let wlan = entries.iter().find(|e| e.iface == "wlan0").unwrap();
         assert_eq!(wlan.also_on, ["eth0"]);
+    }
+
+    /// A link-local source heard sending anything (`note_source`), not
+    /// only an address announcement, is inference evidence; resolution
+    /// does not change.
+    #[test]
+    fn noted_link_local_sources_mark_inference_without_changing_resolution() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&aaaa("H.local.", "fd00::7", "192.168.1.9:5353", "eth0", 3));
+        let resolved = book.resolve("fe80::7".parse().unwrap(), "eth0", 3);
+        // Another link, another index, or a non-link-local source is no
+        // evidence for this row.
+        book.note_source("[fe80::7]:5353".parse().unwrap(), "wlan0", 4);
+        book.note_source("[fd00::7]:5353".parse().unwrap(), "eth0", 3);
+        book.note_source("192.168.1.9:5353".parse().unwrap(), "eth0", 3);
+        assert_eq!(book.entries()[0].inferred_from, None);
+        book.note_source("[fe80::7]:5353".parse().unwrap(), "eth0", 3);
+        assert_eq!(
+            book.entries()[0].inferred_from,
+            Some("fe80::7".parse().unwrap())
+        );
+        assert_eq!(
+            book.resolve("fe80::7".parse().unwrap(), "eth0", 3),
+            resolved
+        );
+    }
+
+    /// Unnamed interfaces stay apart by index, and `also_on` labels
+    /// them `if#<index>` (`unknown` without one) instead of an empty
+    /// name.
+    #[test]
+    fn unnamed_links_stay_apart_and_are_labelled() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&a("A.local.", "192.168.1.9", "192.168.1.9:5353", "eth0", 2));
+        book.add(&a("B.local.", "192.168.1.9", "192.168.1.9:5353", "", 3));
+        book.add(&a("C.local.", "192.168.1.9", "192.168.1.9:5353", "", 4));
+        book.add(&a("D.local.", "192.168.1.9", "192.168.1.9:5353", "", 0));
+        let entries = book.entries();
+        let summary: Vec<(String, Vec<String>, Vec<String>)> = entries
+            .iter()
+            .map(|e| {
+                (
+                    e.iface_text(),
+                    e.owners.iter().map(|o| o.name.clone()).collect(),
+                    e.also_on.clone(),
+                )
+            })
+            .collect();
+        let labels = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "unknown".to_string(),
+                    labels(&["D.local"]),
+                    labels(&["eth0", "if#3", "if#4"])
+                ),
+                (
+                    "if#3".to_string(),
+                    labels(&["B.local"]),
+                    labels(&["eth0", "if#4", "unknown"])
+                ),
+                (
+                    "if#4".to_string(),
+                    labels(&["C.local"]),
+                    labels(&["eth0", "if#3", "unknown"])
+                ),
+                (
+                    "@eth0[2]".to_string(),
+                    labels(&["A.local"]),
+                    labels(&["if#3", "if#4", "unknown"])
+                ),
+            ]
+        );
     }
 
     /// `add` files only live A/AAAA announcements, once.
