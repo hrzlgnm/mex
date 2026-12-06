@@ -320,10 +320,11 @@ the start), and `Tab`/`Enter` do nothing.
 
 `/` narrows the Hosts pane as you type. Every space-separated term must
 match some field of a row: instance, type, subtype, host, port, TXT or
-address. Case is ignored. A term of up to three characters matches as
-written, a longer one matches its characters in order with gaps
-allowed. A matching host header keeps its whole group. The filter only
-changes what's shown, never what mex sends or reports.
+address, and for `(unattributed)` its findings' text. ASCII case is
+ignored. A term of up to three characters matches as written, a longer
+one matches its characters in order with gaps allowed. A matching host
+header keeps its whole group. The filter only changes what's shown,
+never what mex sends or reports.
 
 In an overlay, `/` filters that overlay with its own query, kept while
 it's closed. A section whose title matches stays whole, and the
