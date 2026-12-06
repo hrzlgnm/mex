@@ -5,3 +5,7 @@
 *.snap text eol=lf
 # Capture fixtures are binary pcap files.
 *.pcap binary
+# The man-page drift tests (#635) embed these with include_str! and
+# search for LF-delimited headings: keep LF on every checkout.
+docs/mex.1 text eol=lf
+README.md text eol=lf
