@@ -233,8 +233,11 @@ jobs:
       contents: read # Needed to checkout code
       id-token: write # Needed for tokenless Codecov upload via GitHub OIDC
     env:
-      # Report production code only: tests live in `src/*/tests/`.
-      COVERAGE_IGNORE_REGEX: "(^|/)src/.*/tests/"
+      # Report production code only: tests live in `src/*/tests/`. The
+      # help overlay's key table (`src/app/help.rs`, #606) is a constant
+      # built while compiling, so its row helper never runs under test;
+      # stable Rust has no `#[coverage(off)]` to mark it instead.
+      COVERAGE_IGNORE_REGEX: "(^|/)src/.*/tests/|(^|/)src/app/help\\.rs$"
     steps:
       - name: 🔄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
