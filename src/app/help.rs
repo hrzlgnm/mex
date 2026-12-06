@@ -86,8 +86,8 @@ const SECTIONS: &[HelpSection] = &[
             row("PageUp / PageDown, b / f, Space", "page"),
             row(
                 "r",
-                "send the self question under the cursor now (only on a self question; \
-                 at most once per second, never in passive mode)",
+                "send the self question under the cursor now \
+                 (at most once per second per question, never in passive mode)",
             ),
         ],
     },

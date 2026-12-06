@@ -281,7 +281,7 @@ devices, CNAME/NS targets, IPv4, link-local and unique-local addresses.
 | `PageUp` / `PageDown`, `b` / `f`, `Space` | page (viewport scroll in Hex) |
 | `Enter` | fold / unfold host (Hosts) or TXT record (Answers) |
 | `+` / `-` | fold / unfold host (Hosts) |
-| `r` | send the `self` question under the cursor now (Questions; at most once per second, never in passive mode) |
+| `r` | send the `self` question under the cursor now (Questions; at most once per second per question, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
 | `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
