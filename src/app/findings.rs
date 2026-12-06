@@ -58,6 +58,7 @@ impl App {
         if !self.findings_enabled {
             self.unattributed_findings.set(false);
             self.unattributed_text.borrow_mut().clear();
+            self.unattributed_sources.borrow_mut().clear();
             return Vec::new();
         }
         // Service views over the cache (#460, #461): each service's
@@ -307,6 +308,11 @@ impl App {
                 .iter()
                 .any(|a| a.service == anomalies::UNATTRIBUTED_SERVICE),
         );
+        *self.unattributed_sources.borrow_mut() = found
+            .iter()
+            .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)
+            .filter_map(|a| a.source.clone())
+            .collect();
         *self.unattributed_text.borrow_mut() = found
             .iter()
             .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)

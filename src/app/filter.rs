@@ -331,8 +331,22 @@ impl App {
             // The last analysis's text (`App::anomalies`, run every
             // draw), as `has_unattributed` reads its flag: rerunning the
             // analyzer for every list build would cost a full analysis
-            // per keypress and per lookup.
-            DisplayItem::Unattributed => self.unattributed_text.borrow().clone(),
+            // per keypress and per lookup. Each source also as the pane
+            // names it, `label (Device)`, and by its device alone.
+            DisplayItem::Unattributed => {
+                let mut fields = self.unattributed_text.borrow().clone();
+                let sources = self.unattributed_sources.borrow();
+                if !sources.is_empty() {
+                    let book = self.address_book();
+                    for src in sources.iter() {
+                        if let Some(device) = book.resolve_label(src) {
+                            fields.push(device.display());
+                            fields.push(format!("{src} ({})", device.display()));
+                        }
+                    }
+                }
+                fields
+            }
         }
     }
 }

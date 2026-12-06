@@ -1028,6 +1028,9 @@ pub struct App {
     /// requirement, record, rdata, source), for the Hosts quick filter
     /// (#618). Set beside `unattributed_findings`.
     unattributed_text: RefCell<Vec<String>>,
+    /// Their sources, which the `(unattributed)` pane names with the
+    /// device behind them (#246): the filter matches that name too.
+    unattributed_sources: RefCell<Vec<String>>,
     /// Query scheduling state (RFC 6762 §5.2/§5.4/§7.1/§7.3); see
     /// [`Scheduler`].
     scheduler: Scheduler,
@@ -1346,6 +1349,7 @@ impl App {
             // `(unattributed)`; none stands once findings are off.
             self.unattributed_findings.set(false);
             self.unattributed_text.borrow_mut().clear();
+            self.unattributed_sources.borrow_mut().clear();
         }
         self.touch();
     }
@@ -1442,6 +1446,7 @@ impl App {
             outbox: Vec::new(),
             unattributed_findings: Cell::new(false),
             unattributed_text: RefCell::new(Vec::new()),
+            unattributed_sources: RefCell::new(Vec::new()),
             last_ip_refresh: Instant::now(),
             collapsed_hosts: HashSet::new(),
             expanded_txt: HashSet::new(),

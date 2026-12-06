@@ -706,3 +706,24 @@ fn a_very_narrow_header_shortens_the_label_to_keep_the_query() {
     let row = screen(&app, 40, 20)[1].clone();
     assert!(row.contains("│ filter: nas▏"), "{row}");
 }
+
+#[test]
+fn the_unattributed_row_matches_the_device_its_pane_names() {
+    let mut app = App::new().unwrap();
+    // A finding from 192.168.1.2, which `router.local.` announces: the
+    // pane shows its source as `192.168.1.2:5353 (router)`.
+    ingest(
+        &mut app,
+        &raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=30", 4500),
+    );
+    ingest(
+        &mut app,
+        &raw_record("router.local.", rtype::A, "A", "192.168.1.2", 120),
+    );
+    app.anomalies();
+    filter(&mut app, "router");
+    assert!(app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
