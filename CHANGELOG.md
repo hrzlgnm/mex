@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.1](https://github.com/hrzlgnm/mex/compare/v3.5.0...v3.5.1) (2026-12-06)
+
+
+### Documentation
+
+* bring the man page back in line with the README and the binary ([#636](https://github.com/hrzlgnm/mex/issues/636)) ([ddc7758](https://github.com/hrzlgnm/mex/commit/ddc7758fa2ff08a9c068b7da1fb0368c5d6e2197))
+
 ## [3.5.0](https://github.com/hrzlgnm/mex/compare/v3.4.0...v3.5.0) (2026-12-06)
 
 
