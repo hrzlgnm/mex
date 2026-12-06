@@ -521,6 +521,9 @@ fn a_narrow_header_drops_the_counters_for_the_query() {
     let narrow = screen(&app, 40, 20)[1].clone();
     assert!(narrow.contains("│ filter: nas web▏"), "{narrow}");
     assert!(!narrow.contains("pkts"), "{narrow}");
+    // A hint that would squeeze the query goes too, whole.
+    assert!(!narrow.contains("[?] help"), "{narrow}");
+    assert!(narrow.contains("│ mex [q] quit │ filter"), "{narrow}");
     let wide = screen(&app, 120, 20)[1].clone();
     assert!(wide.contains("pkts"), "{wide}");
     assert!(wide.contains("filter: nas web▏"), "{wide}");
@@ -582,4 +585,44 @@ fn a_header_row_stands_for_its_header_fields() {
         &hosts,
     );
     assert_eq!(fields, ["nas", "nas.local", "192.168.1.20"]);
+}
+
+/// The header row and the style of the cell where `needle` starts.
+fn header_cell(app: &App, width: u16, needle: &str) -> (String, ratatui::style::Style) {
+    let buf = render_to_buffer(app, width, 20);
+    let row: String = (0..width)
+        .map(|x| buf[(x, 1)].symbol().to_string())
+        .collect();
+    let col = row[..row
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle} in {row}"))]
+        .chars()
+        .count() as u16;
+    (row, buf[(col, 1)].style())
+}
+
+#[test]
+fn the_filter_comes_last_in_the_header_and_stands_out() {
+    use ratatui::style::{Color, Modifier};
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    let (row, style) = header_cell(&app, 120, "filter: nas▏");
+    assert!(
+        row.find("[?] help").unwrap() < row.find("filter:").unwrap(),
+        "the filter follows the hints: {row}"
+    );
+    assert_eq!(style.bg, Some(Color::Yellow));
+    assert_eq!(style.fg, Some(Color::Black), "editing: black on yellow");
+    assert!(style.add_modifier.contains(Modifier::BOLD));
+    // Applied, it stays last in bold yellow, with no cursor.
+    press(&mut app, KeyCode::Enter);
+    let (row, style) = header_cell(&app, 120, "filter: nas");
+    assert!(!row.contains("nas▏"), "{row}");
+    assert_eq!(style.fg, Some(Color::Yellow));
+    assert_ne!(style.bg, Some(Color::Yellow));
+    assert!(style.add_modifier.contains(Modifier::BOLD));
+    // No filter, no field.
+    press(&mut app, KeyCode::Char('n'));
+    let row = screen(&app, 120, 20)[1].clone();
+    assert!(!row.contains("filter:"), "{row}");
 }

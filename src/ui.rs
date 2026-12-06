@@ -176,63 +176,82 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
 
     // Status plus two hints (#606): how to quit and where every other
     // key is explained. The help overlay lists the rest, so nothing here
-    // depends on focus, mode or an open overlay. The paragraph does not
-    // wrap, so on a very narrow terminal a hint that does not fit is
-    // dropped whole: one clipped mid-word reads as a broken key.
+    // depends on focus, mode or an open overlay.
     let hints = ["[q] quit", "[?] help"];
-    let base = format!(
+    let counters = format!(
         "│ {} pkts │ {} svcs │ uptime {}{}",
         app.packet_count(),
         app.services().len(),
         uptime_str,
         if app.is_passive() { " │ passive" } else { "" },
     );
-    // The quick filter (#618) while it has text, with a cursor mark
-    // while it edits. A query wider than the room left keeps its end,
-    // where the typing happens, behind a leading `…`.
+    // The quick filter (#618) goes last, set off in its own colors so it
+    // can't be missed: black on yellow while it edits (with a cursor
+    // mark), bold yellow once applied. It comes first for room, then the
+    // counters, then the hints: each of those goes whole when it would
+    // leave the query fewer than a few cells. A query wider than what's
+    // left keeps its end, where the typing happens, behind a leading `…`.
     let query = app.main_filter().text();
-    let cursor = if app.filter_editing() { "▏" } else { "" };
-    let status = if query.is_empty() && cursor.is_empty() {
-        base
-    } else {
-        let label = " │ filter: ";
-        let line = (area.width.saturating_sub(2) as usize)
-            .saturating_sub(name_width(" mex ") + name_width(label) + name_width(cursor));
-        // On a narrow terminal the query wins over the counters: they
-        // go when they'd leave the query fewer than a few cells.
-        let with_base = line.saturating_sub(name_width(&base));
-        if with_base >= MIN_FILTER_ROOM.min(name_width(query).max(1)) {
-            format!("{base}{label}{}{cursor}", tail_fit(query, with_base))
-        } else {
-            format!(
-                "{}{}{cursor}",
-                label.trim_start(),
-                tail_fit(query, line + 1)
-            )
-        }
-    };
+    let editing = app.filter_editing();
+    let shown = editing || !query.is_empty();
+    let cursor = if editing { "▏" } else { "" };
+    let (sep, label) = (" │ ", "filter: ");
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;
-    let mut used = name_width(" mex ") + name_width(&status);
+    let mut left = avail.saturating_sub(name_width(" mex "));
+    let need = if shown {
+        left = left.saturating_sub(name_width(sep) + name_width(label) + name_width(cursor));
+        MIN_FILTER_ROOM.min(name_width(query).max(1))
+    } else {
+        0
+    };
+    let status = if left >= name_width(&counters) + need {
+        counters
+    } else {
+        String::new()
+    };
+    left -= name_width(&status);
+    // The paragraph does not wrap, so on a narrow terminal a hint that
+    // does not fit is dropped whole: one clipped mid-word reads as a
+    // broken key.
     let mut hint_text = String::new();
     for hint in hints {
         let next = format!(" {hint}");
         let width = name_width(&next);
-        if used + width > avail {
+        if width + need > left {
             break;
         }
-        used += width;
+        left -= width;
         hint_text.push_str(&next);
     }
-    let line = Line::from(vec![
+    let mut spans = vec![
         Span::styled(
             " mex ",
             Style::default()
                 .add_modifier(Modifier::BOLD)
                 .fg(Color::Cyan),
         ),
-        Span::raw(status + &hint_text),
-    ]);
+        // No double gap after ` mex ` when the counters made way.
+        Span::raw(if status.is_empty() {
+            hint_text.trim_start().to_string()
+        } else {
+            status + &hint_text
+        }),
+    ];
+    if shown {
+        let style = if editing {
+            Style::default().fg(Color::Black).bg(Color::Yellow)
+        } else {
+            Style::default().fg(Color::Yellow)
+        }
+        .add_modifier(Modifier::BOLD);
+        spans.push(Span::raw(sep));
+        spans.push(Span::styled(
+            format!("{label}{}{cursor}", tail_fit(query, left)),
+            style,
+        ));
+    }
+    let line = Line::from(spans);
 
     let header = Paragraph::new(line).block(
         Block::default()
