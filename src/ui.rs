@@ -288,13 +288,16 @@ fn name_width(name: &str) -> usize {
     name.width()
 }
 
-/// How far a cell can pan: its overflow in display cells, bounded by the
-/// characters it can skip while keeping its last one in view (the shift
-/// skips characters, the width counts cells).
+/// How far a cell can pan: the fewest characters `shift_str` must skip
+/// for the rest to fit `width` display cells, keeping the last one in
+/// view. Cells and characters differ (a combining mark takes none, a wide
+/// character two), so the skip is measured on what remains.
 fn pan_of(text: &str, width: u16) -> usize {
-    name_width(text)
-        .saturating_sub(width as usize)
-        .min(text.chars().count().saturating_sub(1))
+    let last = text.chars().count().saturating_sub(1);
+    text.char_indices()
+        .position(|(at, _)| name_width(&text[at..]) <= width as usize)
+        .unwrap_or(last)
+        .min(last)
 }
 
 /// Severity color shared by markers, badges and finding rows.
@@ -1031,6 +1034,27 @@ mod tests {
     fn focused_pane_gets_thick_border() {
         assert_eq!(pane_border_type(true), BorderType::Thick);
         assert_eq!(pane_border_type(false), BorderType::Plain);
+    }
+
+    #[test]
+    fn pan_of_measures_what_remains() {
+        // ASCII: the overflow, keeping the last character in view.
+        assert_eq!(pan_of("hello", 3), 2);
+        assert_eq!(pan_of("hello", 5), 0);
+        assert_eq!(pan_of("hello", 0), 4);
+        // Combining marks take no cell: twenty `é`s spelled `e` + U+0301
+        // and `.local` are 26 cells but 46 characters; the pan skips
+        // until the rest fits, so `cal` comes into view.
+        let name = "e\u{0301}".repeat(20) + ".local";
+        let pan = pan_of(&name, 20);
+        let rest = shift_str(&name, pan);
+        assert!(
+            name_width(&rest) <= 20 && rest.ends_with(".local"),
+            "{rest}"
+        );
+        assert!(name_width(&shift_str(&name, pan - 1)) > 20);
+        // A wide character takes two cells: one skip frees both.
+        assert_eq!(pan_of("日本語", 4), 1);
     }
 
     #[test]

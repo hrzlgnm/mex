@@ -286,7 +286,8 @@ pub struct DumpAddressBookEntry {
     /// source was actually heard.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inferred_from: Option<String>,
-    /// Remaining TTL of the latest announcement: why the entry is live.
+    /// The longest remaining TTL among the owners' announcements: how
+    /// long the entry stays live.
     pub ttl_remaining_secs: u32,
     /// Other ingress interfaces the same address was announced on: what a
     /// bare source label's cross-interface fallback can reach; an unnamed

@@ -77,8 +77,8 @@ pub struct AddressEntry {
     pub ifindex: u32,
     /// Owner names, preferred first.
     pub owners: Vec<AddressOwner>,
-    /// Remaining TTL of the latest announcement: why the row reads as
-    /// live (the book only files live A/AAAA records).
+    /// The longest remaining TTL among the owners' announcements: how
+    /// long the row stays live (the book only files live A/AAAA records).
     pub ttl_remaining_secs: u32,
     /// A link-local source actually heard on this interface sharing the
     /// interface ID of a global/ULA address: the `~` display form. `None`
@@ -262,7 +262,7 @@ impl AddressBook {
             let group = groups
                 .entry((iface.clone(), unnamed_index, *addr))
                 .or_default();
-            group.ifindex = group.ifindex.min(*ifindex);
+            group.indices.insert(*ifindex);
             group.ttl = group.ttl.max(*ttl);
             group.found.push((owner.clone(), *announcer));
         }
@@ -270,10 +270,12 @@ impl AddressBook {
             .into_iter()
             .map(|((iface, _, address), group)| {
                 let AddressGroup {
-                    ifindex,
+                    indices,
                     ttl,
                     found,
                 } = group;
+                // A source label carries one index: show the lowest.
+                let ifindex = indices.first().copied().unwrap_or(0);
                 let owners = self
                     .ranked(address, found)
                     .into_iter()
@@ -286,15 +288,18 @@ impl AddressBook {
                     })
                     .collect();
                 // Only mark inference when a link-local source sharing the
-                // interface ID was actually heard on this link.
+                // interface ID was actually heard on this link, at any of
+                // the indices the row folds together.
                 let inferred_from = match address {
                     IpAddr::V6(v6)
                         if is_global_or_ula(v6)
-                            && self.link_local_sources.contains(&(
-                                iface.clone(),
-                                ifindex,
-                                interface_id(v6),
-                            )) =>
+                            && indices.iter().any(|index| {
+                                self.link_local_sources.contains(&(
+                                    iface.clone(),
+                                    *index,
+                                    interface_id(v6),
+                                ))
+                            }) =>
                     {
                         Some(link_local_with_iid(interface_id(v6)))
                     }
@@ -556,21 +561,12 @@ impl AddressBook {
 /// Observations of one address on one ingress interface, gathered for
 /// `entries`: the lowest kernel index seen, the latest remaining TTL,
 /// and every (owner, announcer) pair.
+#[derive(Default)]
 struct AddressGroup {
-    ifindex: u32,
+    /// Every kernel index the row's announcements came in on.
+    indices: BTreeSet<u32>,
     ttl: u32,
     found: Vec<(String, IpAddr)>,
-}
-
-impl Default for AddressGroup {
-    fn default() -> Self {
-        // `ifindex` folds by `min`, so start above every real index.
-        Self {
-            ifindex: u32::MAX,
-            ttl: 0,
-            found: Vec::new(),
-        }
-    }
 }
 
 /// One candidate owner during ranking, with the preference key kept as
@@ -1016,6 +1012,20 @@ mod tests {
         assert_eq!(named.owners[0].basis(), "alpha");
         let unnamed = entries.iter().find(|e| e.iface.is_empty()).unwrap();
         assert_eq!(unnamed.source_text(&unnamed.owners[0]), "192.168.1.8");
+    }
+
+    /// A name seen under two indices is one row showing the lowest, and
+    /// a link-local source heard at either index is its evidence.
+    #[test]
+    fn grouped_indices_all_count_as_inference_evidence() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&aaaa("H.local.", "fd00::7", "192.168.1.9:5353", "br0", 3));
+        book.add(&aaaa("H.local.", "fd00::7", "192.168.1.9:5353", "br0", 4));
+        book.note_source("[fe80::7]:5353".parse().unwrap(), "br0", 4);
+        let entries = book.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].ifindex, 3);
+        assert_eq!(entries[0].inferred_from, Some("fe80::7".parse().unwrap()));
     }
 
     /// `add` files only live A/AAAA announcements, once.

@@ -457,8 +457,9 @@ fn narrow_terminals_keep_the_fixed_columns_inside() {
 
 #[test]
 fn wide_utf8_names_pan_to_their_end() {
-    // The pan limit counts display cells, not characters: a name of
-    // wide characters must stay pannable to its end. The key also never
+    // The pan limit measures display cells on what remains: a name of
+    // wide characters stays pannable to its end, and stops at the
+    // longest tail that fits rather than skipping into its ASCII end. The key also never
     // saw a poll, so the row's candidates come from the computing
     // fallback.
     let mut app = scheduler_app(&["eth0"], 120);
@@ -476,14 +477,17 @@ fn wide_utf8_names_pan_to_their_end() {
     press(&mut app, KeyCode::Char('s'));
     app.layout.scheduler_hscroll.set(usize::MAX);
     let text = screen(&app, 160, 40).join("\n");
-    // At the limit the visible tail is the name's last characters and
-    // the head is gone; no other row matches, since the unpanned names
-    // keep their whole `local`.
+    // At the limit the head has panned away, the name's end is in view,
+    // and the wide characters that still fit stay shown.
+    assert!(
+        app.layout.scheduler_hscroll.get() > 0,
+        "the head has panned"
+    );
     let row = text
         .lines()
-        .find(|l| l.contains("PTR") && l.contains("l.") && !l.contains("local"))
+        .find(|l| l.contains("PTR") && l.contains("._zzz._tcp.local."))
         .unwrap_or_else(|| panic!("no panned wide-name row:\n{text}"));
-    assert!(!row.contains("日"), "the head has panned away:\n{row}");
+    assert!(row.contains('語'), "the fitting wide tail stays:\n{row}");
 }
 
 #[test]
@@ -687,10 +691,9 @@ fn wire_case_variants_of_one_interest_fold_to_earliest_and_highest() {
 
 #[test]
 fn a_wide_name_never_pans_to_blank() {
-    // The pan skips characters while its limit counts display cells: on
-    // a narrow popup the cells limit would pass a wide name's end and
-    // blank the cell, so the characters bound keeps the last character
-    // in view.
+    // The pan skips characters while the cell counts display cells: on a
+    // narrow popup it stops at the longest tail that fits, never past the
+    // name's end into a blank cell.
     let mut app = scheduler_app(&["eth0"], 120);
     let qname = format!("{}._zzz._tcp.local", "日本語".repeat(30));
     app.scheduler.continuous_mut().insert(
@@ -703,12 +706,16 @@ fn a_wide_name_never_pans_to_blank() {
     );
     press(&mut app, KeyCode::Char('s'));
     app.layout.scheduler_hscroll.set(usize::MAX);
-    screen(&app, 60, 20);
-    // The row name carries the root dot: one character short of it.
-    assert_eq!(
-        app.layout.scheduler_hscroll.get(),
-        qname.chars().count(),
-        "stops one character short of blank"
+    let text = screen(&app, 60, 20).join("\n");
+    // The row name carries the root dot; the pan stops well short of it.
+    assert!(
+        app.layout.scheduler_hscroll.get() < qname.chars().count(),
+        "stops before the last character"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.contains("PTR") && l.contains("zzz._tcp.local.")),
+        "the name's end stays in view:\n{text}"
     );
 }
 
