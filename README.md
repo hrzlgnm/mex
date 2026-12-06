@@ -233,8 +233,9 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   overlay (`s`).
 - **Device names.** A source address is named after the device that
   announces it: `192.168.178.109:5353 (FritzBoxRepeater)`. The name
-  comes from a live A/AAAA record carrying that address (the device's
-  own announcement wins over a proxy's), shortened to its first label.
+  comes from a live A/AAAA record carrying that address (an
+  announcement from the address itself wins over one from another
+  address), shortened to its first label.
   An IPv6 link-local source that no record names exactly is matched by
   its interface ID against the device's global/ULA AAAA and marked
   inferred (`(~fritz)`). Unannounced addresses stay bare. Queriers and
@@ -268,16 +269,17 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
 | `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
 | `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |
+| `a` | address-book overlay: what the device book knows, one section per announced address and ingress interface (`address @iface[index] (names) · ttl Ns`), each owner name ranked (own announcement first, then Hosts-pane group key, `.local`, alphabetical) with its announcing source (`ip@iface`, `ip%iface` for a link-local IPv6 source) and ranking basis; a global/ULA IPv6 entry marks a link-local source heard sending on the same link with the same interface ID (`~fe80::…`): a correlation only, since a source with an exact entry of its own still resolves to that entry first, and an address heard on several links lists the others (`also wlan0`) so a bare label's cross-interface fallback is visible; the title names the usable interfaces and the row count, an empty book says `No addresses yet`; `j/k`, paging, `Home`/`End` scroll and `h/l` pans, and it works in passive/capture mode too (the book is traffic-derived) |
 | `s` | scheduler overlay: every interest mex holds with the schedule that asks it, grouped into one section per timer word (`continuous`, `paused`, `cache refresh`, `expired`; interests never scheduled stay out, and a continuous interest a transmit hold stops reads `paused`, not `expired`), each header carrying its row count (`continuous (4)`, the Hosts pane's group-header notation) — rows show next-due age, missed cache-refresh count (`n/4`; the record expires after four misses), and the interfaces the next send asks, spelled out (the whole usable set when it asks everywhere; a QU send marked on its own interface); the title names the usable interfaces (`on eth0,wlan0`), the transmit hold, and the visible-line range whenever the list scrolls, and offers only the hints it can honour (`j/k ↕` when it scrolls, `h/l ↔` when a cell clips; the pan walks the question names first, then the third-width-capped interfaces list, so a docker host's many bridges stay reachable); does nothing in passive/capture mode, where nothing is ever scheduled |
-| `q` / `Esc` / `Ctrl+C` | quit (`d` / `s` / `Esc` closes the overlay first) |
+| `q` / `Esc` / `Ctrl+C` | quit (`Esc`, or the open overlay's own `d` / `a` / `s`, closes the overlay first; `s` does nothing in passive/capture mode, so there `a` or `Esc` closes the address book) |
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |
 | mouse drag on pane borders | resize panes |
 | mouse click | focus pane + move cursor (host header folds) |
 | mouse wheel | move cursor one row / scroll one line (focused pane; overlay when open) |
 
-The header always shows the live hints. In the diagnostics and scheduler
-overlays, `j`/`k` and paging keys scroll instead, and `Tab`/`Enter` do
-nothing.
+The header always shows the live hints. In the diagnostics, address-book
+and scheduler overlays, `j`/`k` and paging keys scroll instead, and
+`Tab`/`Enter` do nothing.
 
 ## Anomalies
 

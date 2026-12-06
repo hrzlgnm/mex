@@ -191,7 +191,7 @@ impl App {
 
     /// Snapshot of mex's own browse state.
     pub(super) fn state_dump(&self) -> dump::StateDump {
-        let book = self.address_book();
+        let book = self.address_book_with_evidence();
         let mut service_types: Vec<String> = self.scheduler.known_types().iter().cloned().collect();
         service_types.sort();
         let mut diagnostics = std::collections::BTreeMap::new();
@@ -563,6 +563,34 @@ impl App {
                 })
                 .collect(),
             records: self.dump_records(&book),
+            address_book: book
+                .entries()
+                .into_iter()
+                .map(|e| dump::DumpAddressBookEntry {
+                    // Same safe-sharing policy as every address literal.
+                    address: dump::redact_ip_literal(&e.address.to_string()),
+                    iface: e.iface,
+                    ifindex: e.ifindex,
+                    inferred_from: e
+                        .inferred_from
+                        .map(|a| dump::redact_ip_literal(&a.to_string())),
+                    ttl_remaining_secs: e.ttl_remaining_secs,
+                    also_on: e.also_on,
+                    owners: e
+                        .owners
+                        .into_iter()
+                        .map(|o| {
+                            let basis = o.basis();
+                            dump::DumpAddressOwner {
+                                name: o.name,
+                                announcer: dump::redact_ip_literal(&o.announcer.to_string()),
+                                own: o.own,
+                                basis,
+                            }
+                        })
+                        .collect(),
+                })
+                .collect(),
         }
     }
 

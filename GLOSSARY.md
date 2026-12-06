@@ -53,6 +53,16 @@ in the cache of each listener that hears them, without anyone asking.
 _Elsewhere_: avahi's announcer; mDNSResponder's announcements after
 probing.
 
+**Own announcement** (_mex_):
+An A/AAAA announcement whose source address is the address the record
+claims: the owner speaking for itself, rather than another address
+announcing the same mapping. It is a fact about the packet, not about
+device identity: one device may hold several addresses and announce from
+another of them, so a non-own announcement is not necessarily a
+different device. The address book ranks own announcements first and the
+overlay marks them `own`.
+_Avoid_: authoritative announcement, verified owner
+
 **Known answer**:
 A record mex already holds, listed in its query so responders don't
 repeat it (RFC 6762 §7.1 "Known-Answer Suppression"). mex lists shared

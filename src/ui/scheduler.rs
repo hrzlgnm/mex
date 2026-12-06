@@ -234,22 +234,6 @@ fn section_label(timer: &str, count: usize) -> String {
     format!("{timer} ({count})")
 }
 
-/// Display-cell width of a name: what the terminal actually shows, so a
-/// wide UTF-8 name pans to its end.
-fn name_width(name: &str) -> usize {
-    use unicode_width::UnicodeWidthStr;
-    name.width()
-}
-
-/// How far a cell can pan: its overflow in display cells, bounded by the
-/// characters it can skip while keeping its last one in view (the shift
-/// skips characters, the width counts cells).
-fn pan_of(text: &str, width: u16) -> usize {
-    name_width(text)
-        .saturating_sub(width as usize)
-        .min(text.chars().count().saturating_sub(1))
-}
-
 /// The DUE cell: compact age of the next send, blank when no schedule
 /// owns the row.
 fn due_text(r: &SchedulerRow) -> String {

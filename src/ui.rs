@@ -25,12 +25,14 @@ use crate::app::{App, DisplayItem, DragMode, Focus, SchedulerRow};
 use crate::devices::{AddressBook, DeviceName};
 use std::collections::HashSet;
 
+mod address_book;
 mod diagnostics;
 mod hex;
 mod questions;
 mod records;
 mod scheduler;
 mod services;
+use address_book::*;
 use diagnostics::*;
 use hex::*;
 use questions::*;
@@ -136,6 +138,11 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
     if app.view_state().show_scheduler {
         draw_scheduler_overlay(frame, app);
     }
+    // The third mechanism overlay (#575), mutually exclusive with both:
+    // what a source address means, beside what arrived and what is asked.
+    if app.view_state().show_address_book {
+        draw_address_book_overlay(frame, app);
+    }
     if let Some(text) = app.status_popup() {
         draw_status_popup(frame, text);
     }
@@ -159,7 +166,55 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     // it never makes (`j`/`k` scroll it, Tab and Enter do nothing). Keep
     // the global keys: `q`, `d` and `s` still work from an overlay, and
     // the popup's own title carries its scroll keys.
-    let overlay_open = app.view_state().show_diagnostics || app.view_state().show_scheduler;
+    let overlay_open = app.overlay_open();
+    // Hints in priority order. The header paragraph does not wrap, so
+    // whatever does not fit is dropped whole: a hint clipped mid-word
+    // reads as a broken key.
+    let mut hints: Vec<&str> = vec!["[q] quit"];
+    if !overlay_open {
+        hints.extend(["[tab] pane", "[j/k] move", "[enter] fold", "[*] all"]);
+    }
+    hints.push("[d] diagnostics");
+    // The address book is traffic-derived (#575): it works in passive
+    // mode too, unlike the scheduler.
+    hints.push("[a] addresses");
+    // The scheduler overlay schedules nothing in passive mode (#548):
+    // hint `s` only where it works.
+    if !app.is_passive() {
+        hints.push("[s] scheduler");
+    }
+    // `r` acts only on a `self` question in the Questions pane (#394):
+    // hint it only there, and never while an overlay owns the key.
+    if !overlay_open
+        && app.view_state().focus == Focus::Questions
+        && matches!(
+            app.selected_detail_entry(),
+            Some(crate::app::DetailEntry::Question { source, .. })
+                if *source == crate::app::SELF_SOURCE
+        )
+    {
+        hints.push("[r] send");
+    }
+    let status = format!(
+        "│ {} pkts │ {} svcs │ uptime {}{}",
+        app.packet_count(),
+        app.services().len(),
+        uptime_str,
+        if app.is_passive() { " │ passive" } else { "" },
+    );
+    // One border cell each side: what the line can actually show.
+    let avail = area.width.saturating_sub(2) as usize;
+    let mut used = name_width(" mex ") + name_width(&status);
+    let mut hint_text = String::new();
+    for hint in hints {
+        let next = format!(" {hint}");
+        let width = name_width(&next);
+        if used + width > avail {
+            break;
+        }
+        used += width;
+        hint_text.push_str(&next);
+    }
     let line = Line::from(vec![
         Span::styled(
             " mex ",
@@ -167,41 +222,7 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
                 .add_modifier(Modifier::BOLD)
                 .fg(Color::Cyan),
         ),
-        Span::raw(format!(
-            "│ {} pkts │ {} svcs │ uptime {}{} {}{}{}{}",
-            app.packet_count(),
-            app.services().len(),
-            uptime_str,
-            if app.is_passive() { " │ passive" } else { "" },
-            if overlay_open {
-                "[q] quit"
-            } else {
-                "[q] quit [tab] pane [j/k] move [enter] fold [*] all"
-            },
-            " [d] diagnostics",
-            // The scheduler overlay schedules nothing in passive mode
-            // (#548): hint `s` only where it works.
-            if app.is_passive() {
-                ""
-            } else {
-                " [s] scheduler"
-            },
-            // `r` acts only on a `self` question in the Questions pane
-            // (#394): hint it only there, and never while an overlay
-            // owns the key.
-            if !overlay_open
-                && app.view_state().focus == Focus::Questions
-                && matches!(
-                    app.selected_detail_entry(),
-                    Some(crate::app::DetailEntry::Question { source, .. })
-                        if *source == crate::app::SELF_SOURCE
-                )
-            {
-                " [r] send"
-            } else {
-                ""
-            },
-        )),
+        Span::raw(status + &hint_text),
     ]);
 
     let header = Paragraph::new(line).block(
@@ -258,6 +279,25 @@ fn clamp_scroll(offset: usize, total: usize, viewport: usize) -> usize {
         return 0;
     }
     offset.min(total - viewport)
+}
+
+/// Display-cell width of a name: what the terminal actually shows, so a
+/// wide UTF-8 name pans to its end. Shared by the overlays that pan cells.
+fn name_width(name: &str) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    name.width()
+}
+
+/// How far a cell can pan: the fewest characters `shift_str` must skip
+/// for the rest to fit `width` display cells, keeping the last one in
+/// view. Cells and characters differ (a combining mark takes none, a wide
+/// character two), so the skip is measured on what remains.
+fn pan_of(text: &str, width: u16) -> usize {
+    let last = text.chars().count().saturating_sub(1);
+    text.char_indices()
+        .position(|(at, _)| name_width(&text[at..]) <= width as usize)
+        .unwrap_or(last)
+        .min(last)
 }
 
 /// Severity color shared by markers, badges and finding rows.
@@ -994,6 +1034,27 @@ mod tests {
     fn focused_pane_gets_thick_border() {
         assert_eq!(pane_border_type(true), BorderType::Thick);
         assert_eq!(pane_border_type(false), BorderType::Plain);
+    }
+
+    #[test]
+    fn pan_of_measures_what_remains() {
+        // ASCII: the overflow, keeping the last character in view.
+        assert_eq!(pan_of("hello", 3), 2);
+        assert_eq!(pan_of("hello", 5), 0);
+        assert_eq!(pan_of("hello", 0), 4);
+        // Combining marks take no cell: twenty `é`s spelled `e` + U+0301
+        // and `.local` are 26 cells but 46 characters; the pan skips
+        // until the rest fits, so `cal` comes into view.
+        let name = "e\u{0301}".repeat(20) + ".local";
+        let pan = pan_of(&name, 20);
+        let rest = shift_str(&name, pan);
+        assert!(
+            name_width(&rest) <= 20 && rest.ends_with(".local"),
+            "{rest}"
+        );
+        assert!(name_width(&shift_str(&name, pan - 1)) > 20);
+        // A wide character takes two cells: one skip frees both.
+        assert_eq!(pan_of("日本語", 4), 1);
     }
 
     #[test]
