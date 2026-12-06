@@ -317,11 +317,26 @@ fn clamp_scroll(offset: usize, total: usize, viewport: usize) -> usize {
     offset.min(total - viewport)
 }
 
-/// Display-cell width of a name: what the terminal actually shows, so a
-/// wide UTF-8 name pans to its end. Shared by the overlays that pan cells.
+/// Display-cell width of a name: the cells the renderer lays it out in,
+/// cluster by cluster, so a wide UTF-8 name pans to its end and a cut
+/// fits what is drawn. ratatui counts a halfwidth (han)dakuten (U+FF9E,
+/// U+FF9F) as a cell of its own, which `unicode-width` gives none. Shared
+/// by the overlays that pan cells and the header's filter tail.
 fn name_width(name: &str) -> usize {
+    use ratatui::buffer::CellWidth;
+    use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
-    name.width()
+    name.graphemes(true)
+        .map(|g| {
+            // A single byte is ASCII: `cell_width` rejects control
+            // characters there, `unicode-width` measures them as before.
+            if g.len() == 1 {
+                g.width()
+            } else {
+                usize::from(g.cell_width())
+            }
+        })
+        .sum()
 }
 
 /// `text` when it fits `width` display cells, else its longest tail of
@@ -837,6 +852,20 @@ mod tests {
         // 👨‍👩‍👧 behind one cell too few: dropped whole, never a lone 👧.
         let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
         assert_eq!(tail_fit(&format!("abc{family}x"), 3), "…x");
+    }
+
+    #[test]
+    fn tail_fit_counts_a_halfwidth_sound_mark_as_drawn() {
+        // ratatui lays ｶﾞ out in three cells: the two `unicode-width`
+        // gives the cluster, plus one for U+FF9E. Behind 👩‍💻 it no longer
+        // fits five.
+        let text = "xx\u{ff76}\u{ff9e}\u{1f469}\u{200d}\u{1f4bb}";
+        assert_eq!(name_width(text), 7);
+        assert_eq!(tail_fit(text, 5), "…\u{1f469}\u{200d}\u{1f4bb}");
+        assert_eq!(
+            tail_fit(text, 6),
+            "…\u{ff76}\u{ff9e}\u{1f469}\u{200d}\u{1f4bb}"
+        );
     }
 
     #[test]

@@ -1020,6 +1020,21 @@ fn a_very_narrow_header_shortens_the_label_to_keep_the_query() {
 }
 
 #[test]
+fn a_halfwidth_sound_mark_still_leaves_room_for_the_cursor() {
+    // ｶﾞ: ratatui draws U+FF9E in a cell of its own, though
+    // `unicode-width` gives it none; the cut must count it as drawn.
+    let mut app = two_hosts();
+    filter(
+        &mut app,
+        "xxxxxxxx\u{ff76}\u{ff9e}\u{1f469}\u{200d}\u{1f4bb}",
+    );
+    for width in 14..40 {
+        let row = screen(&app, width, 20)[1].clone();
+        assert!(row.contains('▏'), "cursor clipped at width {width}: {row}");
+    }
+}
+
+#[test]
 fn a_cut_query_shows_its_zwj_emoji_whole_or_not_at_all() {
     // 👩‍💻 is 👩, ZWJ, 💻: one symbol the header must never halve. As
     // the header narrows, the cut walks across it.
