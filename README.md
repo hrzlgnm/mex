@@ -32,6 +32,8 @@ overheard answers, and refreshed as held rows.
 - [Usage](#usage)
   - [Replaying a capture](#replaying-a-capture)
 - [Layout](#layout)
+  - [Device names](#device-names)
+  - [Mouse](#mouse)
 - [Keys](#keys)
 - [Anomalies](#anomalies)
 - [Build & run](#build--run)
@@ -231,25 +233,33 @@ mex exits with an error (after writing the dump, with `--dump-state`).
   `manual`, `suppressed` by a duplicate question, RFC 6762 §7.3). When
   mex asks next, and which schedule asks, lives in the scheduler
   overlay (`s`).
-- **Device names.** A source address is named after the device that
-  announces it: `192.168.178.109:5353 (FritzBoxRepeater)`. The name
-  comes from a live A/AAAA record carrying that address (an
-  announcement from the address itself wins over one from another
-  address), shortened to its first label.
-  An IPv6 link-local source that no record names exactly is matched by
-  its interface ID against the device's global/ULA AAAA and marked
-  inferred (`(~fritz)`). Unannounced addresses stay bare. Queriers and
-  block / `(unattributed)` finding rows are always named; answer rows
-  only when the responder is not the service's own host. Dumps carry every candidate name
-  (`source_names`, `source_name_inferred`).
 - **Right bottom — Hex.** Wire bytes of the selected record or question
   packet, falling back to the service's latest packet. `Tab` focuses it
   for scrolling.
-- **Mouse.** Drag the shared pane borders to resize Hosts vs detail and
-  Answers / Questions / Hex (the seam lights up). Click a row to
-  focus its pane and move the cursor there; clicking a host header
-  folds it. While mouse input is captured, use Shift+drag to select
-  text in most terminals.
+
+### Device names
+
+A source address is named after the device that announces it:
+`192.168.178.109:5353 (FritzBoxRepeater)`. The name comes from a live
+A/AAAA record carrying that address (an announcement from the address
+itself wins over one from another address), shortened to its first
+label. An IPv6 link-local source that no record names exactly is
+matched by its interface ID against the device's global/ULA AAAA and
+marked inferred (`(~fritz)`). Unannounced addresses stay bare.
+
+Querier sources (Questions) and the source a block or `(unattributed)`
+finding row shows are always named; answer-row sources (Answers) only
+when the responder is not the service's own host. Dumps carry every candidate name (`source_names`,
+`source_name_inferred`). The address-book overlay (`a`, see
+[Keys](#keys)) lists what the device book knows.
+
+### Mouse
+
+Drag the shared pane borders to resize Hosts vs detail and
+Answers / Questions / Hex (the seam lights up). Click a row to
+focus its pane and move the cursor there; clicking a host header
+folds it. While mouse input is captured, use Shift+drag to select
+text in most terminals.
 
 ## Keys
 
