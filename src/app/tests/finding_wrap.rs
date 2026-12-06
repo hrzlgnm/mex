@@ -380,8 +380,8 @@ fn selected_question_pulls_its_wrapped_finding_into_view() {
     let (rtype, source) = {
         let target = app.display_detail().unwrap();
         let questions = target.ordered_questions();
-        let (_, rtype, source, _, _) = questions.last().expect("questions");
-        (rtype.clone(), *source)
+        let q = questions.last().expect("questions");
+        (q.rtype_str.clone(), q.source)
     };
     let injected = found.last_mut().unwrap();
     injected.rtype = crate::browse::rtype_from_str(&rtype);

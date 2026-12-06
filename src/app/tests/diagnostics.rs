@@ -58,6 +58,38 @@ fn diagnostics_questions_count_one_shot_queriers() {
     assert!(row.1.contains("(1 queriers, 1 one-shot)"), "got: {}", row.1);
 }
 
+/// Other queriers asking the enumeration name count in its own row and
+/// in the overall total, distinct by address; our own sends count in
+/// neither.
+#[test]
+fn diagnostics_count_enumeration_queriers() {
+    let mut app = App::new().unwrap();
+    let enumeration = "_services._dns-sd._udp.local.";
+    app.route_own_question(enumeration, rtype::PTR, false);
+    for source in ["192.168.1.9:5353", "192.168.1.9:5353", "192.168.1.10:5353"] {
+        app.ingest_event(&query_event(
+            enumeration,
+            rtype::PTR,
+            "PTR",
+            false,
+            vec![],
+            source.parse().unwrap(),
+        ));
+    }
+    let rows = app.diagnostics_rows();
+    let row = |key: &str| {
+        rows.iter()
+            .find(|(k, _)| k == key)
+            .unwrap_or_else(|| panic!("no {key} row: {rows:?}"))
+            .1
+            .clone()
+    };
+    let own = row("enum _services._dns-sd._udp.local");
+    assert!(own.starts_with("3 Q current (2 queriers)"), "got: {own}");
+    let total = row("questions");
+    assert!(total.starts_with("3 current (2 queriers)"), "got: {total}");
+}
+
 #[test]
 fn packet_diagnostics_count_by_type_and_iface() {
     let mut app = App::new().unwrap();

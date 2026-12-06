@@ -14,7 +14,7 @@ fn self_question_hex_title_matches_remote() {
             Some(DisplayItem::Instance { index }) => *index,
             _ => panic!("expected instance selected"),
         };
-        app.services[sel_idx].questions.push((
+        app.services[sel_idx].questions.push(question_row(
             "_ssh._tcp.local.".to_string(),
             "PTR".to_string(),
             remote,
@@ -43,11 +43,11 @@ fn self_question_hex_title_matches_remote() {
         let ordered = target.ordered_questions();
         let self_pos = ordered
             .iter()
-            .position(|q| q.2 == SELF_SOURCE)
+            .position(|q| q.source == SELF_SOURCE)
             .expect("self question filed");
         let remote_pos = ordered
             .iter()
-            .position(|q| q.2 == remote)
+            .position(|q| q.source == remote)
             .expect("remote question filed");
         (raws, self_pos, remote_pos)
     };
@@ -79,7 +79,7 @@ fn enum_self_question_hex_title_matches_remote() {
     app.view_state.selected_display = enum_pos;
     app.clamp_selection();
     let remote: std::net::SocketAddr = "192.168.1.99:5353".parse().unwrap();
-    app.enum_entries[0].questions.push((
+    app.enum_entries[0].questions.push(question_row(
         "_services._dns-sd._udp.local.".to_string(),
         "PTR".to_string(),
         remote,
@@ -93,7 +93,7 @@ fn enum_self_question_hex_title_matches_remote() {
         let ordered = target.ordered_questions();
         let self_pos = ordered
             .iter()
-            .position(|q| q.2 == SELF_SOURCE)
+            .position(|q| q.source == SELF_SOURCE)
             .expect("self enum question filed");
         (raws, self_pos)
     };
@@ -116,7 +116,7 @@ fn questions_table_marks_hex_source_when_hosts_focused() {
         let pos = target
             .ordered_questions()
             .iter()
-            .position(|q| q.2 == SELF_SOURCE)
+            .position(|q| q.source == SELF_SOURCE)
             .expect("self question filed");
         (raws, pos)
     };
@@ -154,7 +154,7 @@ fn questions_table_marks_hex_source_when_hosts_focused() {
             Some(DisplayItem::Instance { index }) => *index,
             _ => panic!("expected instance selected"),
         };
-        app.services[sel_idx].questions.push((
+        app.services[sel_idx].questions.push(question_row(
             "shell.local".to_string(),
             "A".to_string(),
             "192.168.1.99:5353".parse().unwrap(),
@@ -167,7 +167,7 @@ fn questions_table_marks_hex_source_when_hosts_focused() {
     let remote_pos = target
         .ordered_questions()
         .iter()
-        .position(|q| q.1 == "A")
+        .position(|q| q.rtype_str == "A")
         .expect("remote question filed");
     app.view_state.detail_selected = raws + remote_pos;
     let marked = questions_reversed_modifiers(&app);
@@ -978,7 +978,7 @@ fn snap_to_focused_table_resets_hex_scroll() {
             Some(DisplayItem::Instance { index }) => *index,
             _ => panic!("expected instance selected"),
         };
-        app.services[sel_idx].questions.push((
+        app.services[sel_idx].questions.push(question_row(
             "_http._tcp.local".to_string(),
             "PTR".to_string(),
             src,
@@ -1132,7 +1132,7 @@ fn select_question_row(app: &mut App, name: &str, rtype: &str, packet: Vec<u8>) 
         Some(DisplayItem::Instance { index }) => *index,
         _ => panic!("expected instance selected"),
     };
-    app.services[selected_service].questions.push((
+    app.services[selected_service].questions.push(question_row(
         name.to_string(),
         rtype.to_string(),
         "192.168.1.99:5353".parse().unwrap(),

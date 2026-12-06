@@ -644,15 +644,7 @@ impl App {
                 }
                 for q in p.questions {
                     let svc = &mut self.services[svc_idx];
-                    Self::file_question_counted(
-                        &mut svc.questions,
-                        &mut svc.questions_dropped,
-                        q.0,
-                        q.1,
-                        q.2,
-                        q.3,
-                        q.4,
-                    );
+                    Self::file_question_counted(&mut svc.questions, &mut svc.questions_dropped, q);
                 }
                 // Evicted pending rows never reappear: carry the count so
                 // the dump still marks the promoted list as truncated.

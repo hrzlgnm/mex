@@ -46,6 +46,7 @@ mod own_sends;
 mod per_iface;
 mod per_iface_copies;
 mod per_nic_answers;
+mod querier_inference;
 mod question_window;
 mod questions;
 mod reverse_ptrs;
@@ -778,5 +779,25 @@ fn age_srv_rows(app: &mut App, instance: &str, secs: u64) {
         if rec.rtype == rtype::SRV {
             rec.received_at = Instant::now() - Duration::from_secs(secs);
         }
+    }
+}
+
+/// A Questions row with no ingress interface, for tests that file or
+/// inject rows directly.
+fn question_row(
+    name: impl Into<String>,
+    rtype_str: impl Into<String>,
+    source: SocketAddr,
+    at: Instant,
+    bytes: Vec<u8>,
+) -> QuestionRow {
+    QuestionRow {
+        name: name.into(),
+        rtype_str: rtype_str.into(),
+        source,
+        at,
+        bytes,
+        iface: String::new(),
+        ifindex: 0,
     }
 }

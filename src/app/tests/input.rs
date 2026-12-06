@@ -153,14 +153,14 @@ fn questions_pane_moves_within_questions() {
             _ => panic!("expected instance selected"),
         };
         let svc = &mut app.services[sel_idx];
-        svc.questions.push((
+        svc.questions.push(question_row(
             "_http._tcp.local".to_string(),
             "PTR".to_string(),
             src,
             old,
             Vec::new(),
         ));
-        svc.questions.push((
+        svc.questions.push(question_row(
             "_http._tcp.local".to_string(),
             "PTR".to_string(),
             src,
@@ -839,7 +839,7 @@ fn mouse_wheel_moves_question_cursor() {
     };
     let raws = app.service_answers(&app.services[sel_idx]).len();
     for _ in 0..2 {
-        app.services[sel_idx].questions.push((
+        app.services[sel_idx].questions.push(question_row(
             "_http._tcp.local".to_string(),
             "PTR".to_string(),
             src,
@@ -1122,8 +1122,8 @@ fn cursor_on_an_aged_out_question_parks_on_the_last_answer() {
         .expect("monotonic clock far enough from boot");
     for svc in &mut app.services {
         for q in &mut svc.questions {
-            if q.2 == querier(1) {
-                q.3 = expired;
+            if q.source == querier(1) {
+                q.at = expired;
             }
         }
     }

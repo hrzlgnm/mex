@@ -11,10 +11,10 @@ fn own_questions_filed_on_type_full_and_host() {
     assert_eq!(app.services[0].questions.len(), 1);
     assert!(app.services[1].questions.is_empty());
     let q = &app.services[0].questions[0];
-    assert_eq!(q.0, "_http._tcp.local.");
-    assert_eq!(q.1, "PTR");
-    assert_eq!(q.2, SELF_SOURCE);
-    assert!(browse::question_fields(&q.4, &q.0, &q.1).is_some());
+    assert_eq!(q.name, "_http._tcp.local.");
+    assert_eq!(q.rtype_str, "PTR");
+    assert_eq!(q.source, SELF_SOURCE);
+    assert!(browse::question_fields(&q.bytes, &q.name, &q.rtype_str).is_some());
     // Full instance name and host name file further rows.
     app.route_own_question("Test._http._tcp.local.", rtype::SRV, false);
     app.route_own_question("test.local.", rtype::A, false);
@@ -39,15 +39,15 @@ fn own_question_packet_preserves_qu_bit() {
         .services
         .iter()
         .flat_map(|service| &service.questions)
-        .find(|question| question.2 == SELF_SOURCE)
+        .find(|question| question.source == SELF_SOURCE)
         .expect("self question was filed");
-    let fields = browse::question_fields(&question.4, &question.0, &question.1)
+    let fields = browse::question_fields(&question.bytes, &question.name, &question.rtype_str)
         .expect("inferred query packet has question fields");
     let qclass = fields
         .iter()
         .find(|field| field.label == "QCLASS / QU")
         .expect("question has QCLASS / QU field");
-    assert_eq!(&question.4[qclass.start..qclass.end], &[0x80, 0x01]);
+    assert_eq!(&question.bytes[qclass.start..qclass.end], &[0x80, 0x01]);
 }
 
 #[test]
@@ -67,10 +67,10 @@ fn discovery_self_question_survives_promotion() {
     let filed: Vec<_> = app.services[0]
         .questions
         .iter()
-        .filter(|q| q.2 == SELF_SOURCE)
+        .filter(|q| q.source == SELF_SOURCE)
         .collect();
     assert_eq!(filed.len(), 1);
-    assert_eq!(filed[0].1, "SRV");
+    assert_eq!(filed[0].rtype_str, "SRV");
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn active_sends_file_self_questions() {
     let filed: Vec<_> = app.services[0]
         .questions
         .iter()
-        .filter(|q| q.2 == SELF_SOURCE && q.1 == "PTR")
+        .filter(|q| q.source == SELF_SOURCE && q.rtype_str == "PTR")
         .collect();
     assert_eq!(filed.len(), 1);
 }
@@ -155,7 +155,7 @@ fn enum_questions_observed_and_own() {
     assert!(app.services.iter().all(|s| s.questions.is_empty()));
     app.route_own_question("_services._dns-sd._udp.local.", rtype::PTR, false);
     assert_eq!(app.enum_entries[0].questions.len(), 2);
-    assert_eq!(app.enum_entries[0].questions[1].2, SELF_SOURCE);
+    assert_eq!(app.enum_entries[0].questions[1].source, SELF_SOURCE);
 }
 
 #[test]
@@ -349,17 +349,17 @@ fn ordered_questions_sort_by_type_then_newest_first() {
     let new = Instant::now();
     let src: std::net::SocketAddr = "192.168.1.9:5353".parse().unwrap();
     svc.questions = vec![
-        ("h.local".to_string(), "SRV".to_string(), src, old, vec![]),
-        ("h.local".to_string(), "A".to_string(), src, old, vec![]),
-        ("h.local".to_string(), "A".to_string(), src, new, vec![]),
+        question_row("h.local".to_string(), "SRV".to_string(), src, old, vec![]),
+        question_row("h.local".to_string(), "A".to_string(), src, old, vec![]),
+        question_row("h.local".to_string(), "A".to_string(), src, new, vec![]),
     ];
     let ordered = app.services[0].ordered_questions();
     let got: Vec<(&str, bool)> = ordered
         .iter()
         .map(|q| {
             (
-                q.1.as_str(),
-                q.3.duration_since(old) > Duration::from_secs(1),
+                q.rtype_str.as_str(),
+                q.at.duration_since(old) > Duration::from_secs(1),
             )
         })
         .collect();
@@ -394,16 +394,12 @@ fn question_rows_dedup_names_case_insensitively() {
     for name in ["_HTTP._tcp.local", "_http._tcp.local"] {
         App::file_question_row(
             &mut rows,
-            name.to_string(),
-            "PTR".to_string(),
-            src,
-            Instant::now(),
-            Vec::new(),
+            question_row(name, "PTR", src, Instant::now(), Vec::new()),
         );
     }
     assert_eq!(rows.len(), 1);
     assert_eq!(
-        rows[0].0, "_http._tcp.local",
+        rows[0].name, "_http._tcp.local",
         "the latest asking's case is shown"
     );
 }
@@ -436,7 +432,7 @@ fn querier_repeating_a_question_gets_a_rate_finding_on_its_row() {
     let questions = target.ordered_questions();
     let row = questions
         .iter()
-        .position(|q| q.2 == chatty && q.1 == "SRV")
+        .position(|q| q.source == chatty && q.rtype_str == "SRV")
         .expect("the chatty querier's SRV row");
     let rate: Vec<_> = rows[row]
         .iter()
@@ -476,7 +472,7 @@ fn querier_setting_the_aa_bit_gets_a_finding_on_its_row() {
     let questions = target.ordered_questions();
     let row = questions
         .iter()
-        .position(|q| q.2 == querier && q.1 == "SRV")
+        .position(|q| q.source == querier && q.rtype_str == "SRV")
         .expect("the querier's SRV row");
     let aa: Vec<_> = rows[row]
         .iter()
@@ -516,7 +512,7 @@ fn querier_misplacing_a_known_answer_gets_a_finding_on_its_row() {
     let questions = target.ordered_questions();
     let row = questions
         .iter()
-        .position(|q| q.2 == querier && q.1 == "SRV")
+        .position(|q| q.source == querier && q.rtype_str == "SRV")
         .expect("the querier's SRV row");
     let misplaced: Vec<_> = rows[row]
         .iter()

@@ -1091,7 +1091,7 @@ impl App {
             .ordered_questions()
             .into_iter()
             .nth(index - raws.len())
-            .map(|q| DetailCursorKey::question(&q.0, &q.1, q.2))
+            .map(|q| DetailCursorKey::question(&q.name, &q.rtype_str, q.source))
     }
 
     /// Index of the row with an identity, if still present.
@@ -1108,7 +1108,7 @@ impl App {
             target
                 .ordered_questions()
                 .iter()
-                .position(|q| key.is_question(&q.0, &q.1, q.2))
+                .position(|q| key.is_question(&q.name, &q.rtype_str, q.source))
                 .map(|pos| pos + raws.len())
         })
     }

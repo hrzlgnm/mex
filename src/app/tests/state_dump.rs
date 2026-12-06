@@ -121,7 +121,7 @@ fn dump_redacts_high_entropy_txt_values() {
 #[test]
 fn dump_question_row_labels_self_source() {
     let now = Instant::now();
-    let own = (
+    let own = question_row(
         "_http._tcp.local".to_string(),
         "PTR".to_string(),
         SELF_SOURCE,
@@ -132,7 +132,7 @@ fn dump_question_row_labels_self_source() {
         App::dump_question_row(&own, &AddressBook::new(HashSet::new())).source,
         SELF_SOURCE_LABEL
     );
-    let remote = (
+    let remote = question_row(
         "_http._tcp.local".to_string(),
         "PTR".to_string(),
         "192.168.1.5:5353".parse().unwrap(),

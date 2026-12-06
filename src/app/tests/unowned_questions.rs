@@ -256,7 +256,7 @@ fn a_storm_for_an_unresolved_instance_parks_on_it_and_moves_on_promotion() {
     assert!(
         svc.questions
             .iter()
-            .any(|q| q.2 == chatty() && q.1 == "SRV"),
+            .any(|q| q.source == chatty() && q.rtype_str == "SRV"),
         "the parked question moved to the service's row"
     );
     let found = rate(&app);

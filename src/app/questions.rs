@@ -14,6 +14,20 @@ impl App {
             || svc.service_type.to_ascii_lowercase() == name
     }
 
+    /// The row an observed question files: its querier, its packet, and
+    /// the interface it came in on (#612).
+    fn observed_question_row(q: &browse::RawRecord, ev: &browse::Event) -> QuestionRow {
+        QuestionRow {
+            name: q.name.clone(),
+            rtype_str: q.rtype_str.clone(),
+            source: ev.source,
+            at: q.received_at,
+            bytes: ev.raw_bytes.clone(),
+            iface: q.iface.clone(),
+            ifindex: q.ifindex,
+        }
+    }
+
     /// File a question asking for a service, so the Records view can show
     /// who is asking (and the hex pane can show the query packet).
     /// Enumeration questions file on their selectable enumeration row.
@@ -29,11 +43,7 @@ impl App {
                     Self::file_question_counted(
                         &mut entry.questions,
                         &mut entry.questions_dropped,
-                        q.name.clone(),
-                        q.rtype_str.clone(),
-                        ev.source,
-                        q.received_at,
-                        ev.raw_bytes.clone(),
+                        Self::observed_question_row(q, ev),
                     );
                     entry.last_seen = Instant::now();
                     entry.last_event = Some(ev.clone());
@@ -47,11 +57,7 @@ impl App {
                     Self::file_question_counted(
                         &mut svc.questions,
                         &mut svc.questions_dropped,
-                        q.name.clone(),
-                        q.rtype_str.clone(),
-                        ev.source,
-                        q.received_at,
-                        ev.raw_bytes.clone(),
+                        Self::observed_question_row(q, ev),
                     );
                 }
             }
@@ -68,11 +74,7 @@ impl App {
                     Self::file_question_counted(
                         &mut p.questions,
                         &mut p.questions_dropped,
-                        q.name.clone(),
-                        q.rtype_str.clone(),
-                        ev.source,
-                        q.received_at,
-                        ev.raw_bytes.clone(),
+                        Self::observed_question_row(q, ev),
                     );
                 }
             }
@@ -95,45 +97,37 @@ impl App {
     pub(super) fn file_question_counted(
         rows: &mut Vec<QuestionRow>,
         drops: &mut u64,
-        name: String,
-        rtype_str: String,
-        source: std::net::SocketAddr,
-        at: Instant,
-        bytes: Vec<u8>,
+        row: QuestionRow,
     ) {
-        if Self::file_question_row(rows, name, rtype_str, source, at, bytes) {
+        if Self::file_question_row(rows, row) {
             *drops += 1;
         }
     }
 
-    /// File one question row, refreshing the timestamp when the same
-    /// (name, type, source) asks again. Caps the list at `QUESTION_CAP`
-    /// rows (the window ages rows out separately, in `evict_expired`).
-    /// Returns true when an old row was evicted, so callers can count
-    /// drops for the dump truncation marker.
+    /// File one question row, refreshing it in place (seen-at, case,
+    /// bytes and ingress) when the same (name, type, source) asks again.
+    /// Caps the list at `QUESTION_CAP` rows (the window ages rows out
+    /// separately, in `evict_expired`). Returns true when an old row was
+    /// evicted, so callers can count drops for the dump truncation
+    /// marker.
     ///
     /// Prefer `file_question_counted` at call sites: it files the row
     /// and bumps the entry's eviction counter in one call.
-    pub(super) fn file_question_row(
-        rows: &mut Vec<QuestionRow>,
-        name: String,
-        rtype_str: String,
-        source: std::net::SocketAddr,
-        at: Instant,
-        bytes: Vec<u8>,
-    ) -> bool {
+    pub(super) fn file_question_row(rows: &mut Vec<QuestionRow>, row: QuestionRow) -> bool {
         // DNS names compare case-insensitively (RFC 4343); the row keeps
         // the latest asking's case for display.
-        let key = name.to_ascii_lowercase();
-        match rows.iter().position(|(n, t, src, _, _)| {
-            n.to_ascii_lowercase() == key && t == &rtype_str && src == &source
+        let key = row.name.to_ascii_lowercase();
+        match rows.iter().position(|q| {
+            q.name.to_ascii_lowercase() == key
+                && q.rtype_str == row.rtype_str
+                && q.source == row.source
         }) {
             Some(pos) => {
-                rows[pos] = (name, rtype_str, source, at, bytes);
+                rows[pos] = row;
                 false
             }
             None => {
-                rows.push((name, rtype_str, source, at, bytes));
+                rows.push(row);
                 if rows.len() <= QUESTION_CAP {
                     return false;
                 }
@@ -141,7 +135,7 @@ impl App {
                 // expiry pass anyway: drop them first, uncounted, so they
                 // never cost a live row its slot.
                 let now = Instant::now();
-                rows.retain(|q| now.saturating_duration_since(q.3) <= QUESTION_WINDOW);
+                rows.retain(|q| now.saturating_duration_since(q.at) <= QUESTION_WINDOW);
                 if rows.len() <= QUESTION_CAP {
                     return false;
                 }
@@ -151,7 +145,7 @@ impl App {
                 if let Some(stalest) = rows
                     .iter()
                     .enumerate()
-                    .min_by_key(|(_, q)| q.3)
+                    .min_by_key(|(_, q)| q.at)
                     .map(|(i, _)| i)
                 {
                     rows.remove(stalest);
@@ -184,17 +178,23 @@ impl App {
             Vec::new()
         });
         let at = Instant::now();
+        // Our own send: no querier but us, no ingress.
+        let own_row = || QuestionRow {
+            name: display.clone(),
+            rtype_str: label.to_string(),
+            source: SELF_SOURCE,
+            at,
+            bytes: bytes.clone(),
+            iface: String::new(),
+            ifindex: 0,
+        };
         if is_enum_name(&key) {
             for entry in &mut self.enum_entries {
                 if entry.name.to_ascii_lowercase() == key {
                     Self::file_question_counted(
                         &mut entry.questions,
                         &mut entry.questions_dropped,
-                        display.clone(),
-                        label.to_string(),
-                        SELF_SOURCE,
-                        at,
-                        bytes.clone(),
+                        own_row(),
                     );
                     entry.last_seen = at;
                 }
@@ -207,11 +207,7 @@ impl App {
                 Self::file_question_counted(
                     &mut svc.questions,
                     &mut svc.questions_dropped,
-                    display.clone(),
-                    label.to_string(),
-                    SELF_SOURCE,
-                    at,
-                    bytes.clone(),
+                    own_row(),
                 );
             }
         }
@@ -219,15 +215,7 @@ impl App {
             let full =
                 crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
             if full == key || p.service_type.to_ascii_lowercase() == key {
-                Self::file_question_counted(
-                    &mut p.questions,
-                    &mut p.questions_dropped,
-                    display.clone(),
-                    label.to_string(),
-                    SELF_SOURCE,
-                    at,
-                    bytes.clone(),
-                );
+                Self::file_question_counted(&mut p.questions, &mut p.questions_dropped, own_row());
             }
         }
     }

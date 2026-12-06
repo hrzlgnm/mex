@@ -557,7 +557,7 @@ fn a_self_row_for_a_type_mex_never_queries_is_never_sent() {
     // with no name at all).
     for rtype_str in ["NSEC", "TYPE65"] {
         let mut app = app_with_self_ptr_row();
-        app.services[0].questions.push((
+        app.services[0].questions.push(question_row(
             "test.local.".to_string(),
             rtype_str.to_string(),
             SELF_SOURCE,

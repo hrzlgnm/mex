@@ -28,7 +28,13 @@ impl App {
         service: String,
         rows: &'a [QuestionRow],
     ) {
-        for (name, rtype_str, source, _, _) in rows {
+        for QuestionRow {
+            name,
+            rtype_str,
+            source,
+            ..
+        } in rows
+        {
             if let Some(rtype) = browse::rtype_from_str(rtype_str) {
                 out.push(anomalies::QuestionView {
                     service: service.clone(),
@@ -36,7 +42,9 @@ impl App {
                     rtype,
                     rtype_str,
                     source: *source,
-                    // Questions rows carry no ingress interface.
+                    // Labelled by address alone, as the Questions pane
+                    // labels it; the row's ingress (#612) is address-book
+                    // evidence only.
                     source_label: source.to_string(),
                     iface: None,
                 });
@@ -341,11 +349,11 @@ impl App {
         target
             .ordered_questions()
             .iter()
-            .map(|(name, rtype_str, source, _, _)| {
+            .map(|q| {
                 found
                     .iter()
                     .filter(|a| a.service == id)
-                    .filter(|a| finding_matches_question(a, name, rtype_str, source))
+                    .filter(|a| finding_matches_question(a, &q.name, &q.rtype_str, &q.source))
                     .cloned()
                     .collect()
             })

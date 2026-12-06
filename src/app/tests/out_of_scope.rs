@@ -613,7 +613,7 @@ fn nsec_question_is_finding_any_question_is_row() {
         querier,
     ));
     let svc = app.services.iter().find(|s| s.instance == "Test").unwrap();
-    let types: Vec<&str> = svc.questions.iter().map(|q| q.1.as_str()).collect();
+    let types: Vec<&str> = svc.questions.iter().map(|q| q.rtype_str.as_str()).collect();
     assert_eq!(types, vec!["ANY"], "only the ANY question is a row");
     let found = findings_of(&app, anomalies::AnomalyKind::UnsupportedQuestion);
     assert_eq!(found.len(), 1, "{found:?}");

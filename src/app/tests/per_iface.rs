@@ -161,13 +161,13 @@ fn per_iface_sends_keep_one_self_row_per_question() {
         .unresolved_instances
         .iter()
         .flat_map(|p| p.questions.iter())
-        .filter(|q| q.1 == "SRV" && q.2 == SELF_SOURCE)
+        .filter(|q| q.rtype_str == "SRV" && q.source == SELF_SOURCE)
         .count()
         + app
             .services
             .iter()
             .flat_map(|s| s.questions.iter())
-            .filter(|q| q.1 == "SRV" && q.2 == SELF_SOURCE)
+            .filter(|q| q.rtype_str == "SRV" && q.source == SELF_SOURCE)
             .count();
     assert_eq!(rows, 1);
 }

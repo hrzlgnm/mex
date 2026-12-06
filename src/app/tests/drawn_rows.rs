@@ -81,7 +81,7 @@ fn question_pos(app: &App, source: SocketAddr) -> Option<usize> {
     app.display_detail()?
         .ordered_questions()
         .iter()
-        .position(|q| q.2 == source)
+        .position(|q| q.source == source)
 }
 
 #[test]
@@ -101,8 +101,8 @@ fn click_on_a_question_aged_out_since_the_draw_selects_nothing() {
         .unwrap_or_else(|| panic!("{gone} row: {lines:#?}"));
     // The drawn question leaves the window before the click.
     for q in app.services.iter_mut().flat_map(|s| s.questions.iter_mut()) {
-        if q.2 == gone {
-            q.3 = Instant::now()
+        if q.source == gone {
+            q.at = Instant::now()
                 .checked_sub(QUESTION_WINDOW + Duration::from_secs(60))
                 .unwrap_or_else(Instant::now);
         }

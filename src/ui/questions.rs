@@ -44,7 +44,16 @@ pub(super) fn draw_questions_tab(
     // position that a newer question would shift (#413).
     let mut body: Vec<(Vec<String>, Style, crate::app::DetailCursorKey)> = Vec::new();
     let mut marks = Vec::new();
-    for (q, (name, rtype, source, seen_at, _)) in target.ordered_questions().into_iter().enumerate()
+    for (
+        q,
+        crate::app::QuestionRow {
+            name,
+            rtype_str: rtype,
+            source,
+            at: seen_at,
+            ..
+        },
+    ) in target.ordered_questions().into_iter().enumerate()
     {
         // Latest event for this interest, from the authoritative
         // per-interest state (app.rs): rows stay dumb. DUE moved to the
@@ -125,7 +134,7 @@ pub(super) fn draw_questions_tab(
             target
                 .ordered_questions()
                 .iter()
-                .map(|(_, _, source, _, _)| question_source_label(source, &book).len())
+                .map(|q| question_source_label(&q.source, &book).len())
                 .max()
                 .unwrap_or(14)
                 .clamp(14, 60) as u16,

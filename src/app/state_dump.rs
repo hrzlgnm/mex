@@ -75,23 +75,24 @@ impl App {
     }
 
     pub(super) fn dump_question_row(q: &QuestionRow, book: &AddressBook) -> dump::DumpQuestion {
-        // Our own inferred sends stay `self`, unnamed. Rows carry no
-        // ingress interface, so display resolution falls back by label.
-        let device = (q.2 != SELF_SOURCE)
-            .then(|| book.resolve_label(&q.2.to_string()))
+        // Our own inferred sends stay `self`, unnamed. A row's ingress is
+        // address-book evidence only (#612), so naming goes by label, as
+        // the Questions pane names it.
+        let device = (q.source != SELF_SOURCE)
+            .then(|| book.resolve_label(&q.source.to_string()))
             .flatten();
         dump::DumpQuestion {
             source_names: device.as_ref().map(|d| d.names.clone()).unwrap_or_default(),
             source_name_inferred: device.as_ref().is_some_and(|d| d.inferred),
-            name: q.0.clone(),
-            rtype_str: q.1.clone(),
-            source: if q.2 == SELF_SOURCE {
+            name: q.name.clone(),
+            rtype_str: q.rtype_str.clone(),
+            source: if q.source == SELF_SOURCE {
                 SELF_SOURCE_LABEL.to_string()
             } else {
-                q.2.to_string()
+                q.source.to_string()
             },
-            received_at: dump::instant_to_iso(q.3),
-            age_secs: q.3.elapsed().as_secs(),
+            received_at: dump::instant_to_iso(q.at),
+            age_secs: q.at.elapsed().as_secs(),
         }
     }
 

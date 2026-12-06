@@ -51,8 +51,9 @@ impl App {
     /// known answer is never a goodbye. Re-filing moves the sighting to
     /// the back, so the cap evicts the one seen least recently.
     /// Drop the question sightings a Questions row now stands for (#450):
-    /// same name (ASCII-folded), type and querier, on any interface, since the
-    /// row keeps none.
+    /// same name (ASCII-folded), type and querier, on any interface, since
+    /// the row is keyed by those alone and keeps only its latest asking's
+    /// interface (#612).
     pub(super) fn drop_question_sightings(&mut self, q: &browse::RawRecord) {
         let before = self.sightings.len();
         self.sightings.retain(|s| {
