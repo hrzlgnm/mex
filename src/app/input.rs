@@ -140,9 +140,9 @@ impl App {
             }
         }
         // While an overlay is open it owns every key not handled above
-        // (Ctrl+C, Ctrl+J, `F` and the overlay toggles; the caller takes
-        // Ctrl+Z first): `Esc` closes, `q` quits, the rest scrolls or
-        // pans. Uppercase and lowercase + SHIFT report the same intent
+        // (Ctrl+C, `F` and the overlay toggles; Ctrl+J returns above
+        // without dumping, and the caller takes Ctrl+Z first): `Esc`
+        // closes, `q` quits, the rest scrolls or pans. Uppercase and lowercase + SHIFT report the same intent
         // on all protocols.
         if let Some(overlay) = self.open_overlay() {
             match key.code {

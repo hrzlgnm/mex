@@ -39,7 +39,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             row(
                 "Tab / Shift+Tab",
-                "switch pane (Hosts → Answers → Questions → Hex)",
+                "switch pane (Hosts → Answers → Questions → Hex; no overlay open)",
             ),
             row(
                 "F",
@@ -47,7 +47,8 @@ const SECTIONS: &[HelpSection] = &[
             ),
             row(
                 "Ctrl+J",
-                "dump mex state to JSON (experimental; review before sharing)",
+                "dump mex state to JSON (experimental; review before sharing; \
+                 close an open overlay first)",
             ),
             row("Ctrl+Z", "suspend to shell (unix; fg resumes)"),
         ],
