@@ -125,12 +125,15 @@ impl App {
     /// deletes, Enter applies, Esc cancels (clears). Every other
     /// unmodified character, the overlay toggles and `q` included, is
     /// text; Ctrl or Alt chords and other keys do nothing (the caller
-    /// takes Ctrl+C and Ctrl+Z first). Ctrl and Alt together is text:
-    /// terminals that report AltGr (`@`, `{`, `\` on many layouts) send
-    /// it as that pair.
+    /// takes Ctrl+C and Ctrl+Z first). A character with Ctrl and Alt
+    /// together is text: terminals that report AltGr (`@`, `{`, `\` on
+    /// many layouts) send it as that pair. Any other key with Ctrl+Alt
+    /// does nothing too.
     pub(super) fn handle_filter_key(&mut self, key: &KeyEvent) {
         let chord = key.modifiers & (KeyModifiers::CONTROL | KeyModifiers::ALT);
-        if chord == KeyModifiers::CONTROL || chord == KeyModifiers::ALT {
+        let altgr_char = chord == KeyModifiers::CONTROL | KeyModifiers::ALT
+            && matches!(key.code, KeyCode::Char(_));
+        if !chord.is_empty() && !altgr_char {
             return;
         }
         match key.code {

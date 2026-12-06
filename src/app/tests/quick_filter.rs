@@ -497,6 +497,14 @@ fn ctrl_and_alt_chords_leave_the_query_alone_while_editing() {
             assert_eq!(app.main_filter().text(), "nas", "{code:?} {modifiers:?}");
         }
     }
+    // Ctrl+Alt together is AltGr only for a character: other keys with
+    // it do nothing either.
+    for code in [KeyCode::Enter, KeyCode::Esc, KeyCode::Backspace] {
+        let modifiers = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        press_with(&mut app, code, modifiers);
+        assert!(app.filter_editing(), "{code:?}");
+        assert_eq!(app.main_filter().text(), "nas", "{code:?}");
+    }
 }
 
 #[test]
