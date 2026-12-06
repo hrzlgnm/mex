@@ -473,6 +473,12 @@ terms where they exist, mex's own marked there.
 * `cargo fmt` before commit; clippy with `-D warnings` must pass.
 * Prefer editing existing files; no new deps without need
   (`simple-dns` exposes the mDNS QU bit and cache-flush bit natively).
+* README table rows stay one phrase: a Keys row says what the key does,
+  an Anomalies row what triggers the finding, plus at most one short
+  condition (pane, passive mode, severity split). No `;` chains, row
+  formats, dump fields or rationale. Behaviour a user needs goes in a
+  short README subsection the row links to (State dumps, Quick filter);
+  internals stay here. The help overlay's rows follow the same rule.
 * Random jitter uses the std-only `rand_u32` helper in `app.rs`.
 * DNS type codes are `browse::rtype` constants (`rtype::SRV`), never bare
   numbers; use them qualified, since an unqualified uppercase name not in

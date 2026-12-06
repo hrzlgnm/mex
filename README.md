@@ -36,6 +36,7 @@ overheard answers, and refreshed as held rows.
   - [Device names](#device-names)
   - [Mouse](#mouse)
 - [Keys](#keys)
+  - [Quick filter](#quick-filter)
 - [Anomalies](#anomalies)
 - [Build & run](#build--run)
 - [Known limitations](#known-limitations)
@@ -294,7 +295,7 @@ text in most terminals.
 | `+` / `-` | fold / unfold host (Hosts) |
 | `r` | send the `self` question under the cursor now (Questions; at most once per second per question, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
-| `/` | quick filter for the Hosts pane (from any pane): narrows the list as you type, `Enter` keeps the filter, `Esc` clears it, `Backspace` deletes; every whitespace-separated term must match one field of a row (instance, type, subtype, host, port, TXT, address; for the `(unattributed)` row, its findings' text), ASCII case ignored: a term of up to three characters as a contiguous run, a longer one with its characters in order; a host header that matches keeps its whole group, otherwise only its matching rows show, and the header counts what it lists; while editing, every other unmodified character (`q`, `?`, `d`, …) is text, `Ctrl+C` still quits and `Ctrl+Z` suspends, with any other modifier too, and other keys and `Ctrl` or `Alt` chords do nothing (`Ctrl`+`Alt` together is AltGr, so its characters are text); the header shows the query as its last item, black on yellow while editing and bold yellow once applied; presentation only, so nothing mex sends, caches or reports changes |
+| `/` | [quick filter](#quick-filter) for the Hosts pane, or the open overlay (`Enter` keeps it, `Esc` clears it) |
 | `n` | clear the Hosts filter (in an overlay, its own filter) |
 | `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
@@ -313,13 +314,23 @@ The header shows live status plus `[q] quit` and `[?] help`; `?` lists
 every other key. In the diagnostics, address-book, scheduler and help
 overlays, `j`/`k`, paging keys and `Home`/`End` scroll instead,
 `h`/`l` and `←`/`→` pan long cells (`Ctrl` ten characters, `0` back to
-the start), and `Tab`/`Enter` do nothing. `/` filters the open overlay
-with its own query, kept while it is closed and independent of the
-Hosts filter (`n` clears it): a diagnostics section, address-book entry
-or help section whose title matches stays whole, otherwise only its
-matching rows show and a section with none drops out; the scheduler
-matches each interest's type, name, timer word and interfaces, and its
-section counts follow. A query that matches nothing shows `No matches`.
+the start), and `Tab`/`Enter` do nothing.
+
+### Quick filter
+
+`/` narrows the Hosts pane as you type. Every space-separated term must
+match some field of a row: instance, type, subtype, host, port, TXT or
+address. The `[enum]` row matches its name and the types it lists,
+`(unattributed)` its findings' text. ASCII case is ignored. A term of up
+to three characters matches as written, a longer one matches its
+characters in order with gaps allowed. A matching host header keeps its
+whole group. The filter only changes what's shown, never what mex sends
+or reports.
+
+In an overlay, `/` filters that overlay with its own query, kept while
+it's closed. A section whose title matches stays whole, and the
+scheduler matches each interest's type, name, timer word and
+interfaces.
 
 ## Anomalies
 
