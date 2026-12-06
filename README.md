@@ -323,137 +323,96 @@ section counts follow. A query that matches nothing shows `No matches`.
 
 ## Anomalies
 
-mex continuously checks observed traffic against the mDNS/DNS-SD RFCs
-and surfaces each deviation as an anomaly with a severity:
+mex checks the traffic it sees against the mDNS and DNS-SD RFCs and
+reports each deviation as a finding with a severity:
 
-- **error** — a definite RFC violation in confirmed packet context
-  (e.g. a shared record with the cache-flush bit set, an ANY record in
-  a response).
-- **warning** — a likely misconfiguration (e.g. a `.local` service with
-  no address records, a subtype listed in service enumeration, an SOA
-  sent as a unicast-style negative answer).
-- **info** — a SHOULD-level deviation or an observation (e.g. a PTR
-  re-announced with a 120 s TTL instead of the recommended 4500 s, a
-  unique record missing its cache-flush bit, an SRV target outside
-  `.local`, a question for SOA).
+- **error**: a definite RFC violation, e.g. a shared record with the
+  cache-flush bit set.
+- **warning**: a likely problem, or a violation mex can't fully confirm,
+  e.g. a subtype listed in service enumeration.
+- **info**: a SHOULD-level deviation or an observation, e.g. a PTR
+  announced with a 120 s TTL instead of 4500 s.
 
-Findings sit next to their owner:
+Findings sit next to what they're about:
 
-- A record's findings follow its Answers row as child rows (before any
-  TXT pairs, never folded by `Enter`); the row itself carries the level
-  icon of its worst finding, severity-colored, on the TTL cell for TTL
-  kinds and on the type cell otherwise. Goodbye and expired rows carry
-  neither. A record announced from several sources (IPv4 and IPv6, or
-  several interfaces) carries its findings on each source's row.
-- Findings about the service as a whole sit in a `service` block at the
-  top of the Answers pane (an `enumeration` block on the enumeration
-  entry); findings owned by the service's host sit in a `host <name>`
-  block, on every service of that host.
-- Findings with no owner (no service, host or enumeration entry matches)
-  are listed under an `(unattributed)` Hosts-pane entry, grouped by
-  name, shown only while such findings exist.
-- The cursor skips finding rows and blocks.
-- Hosts-pane instances and `[enum]` carry a `[<worst icon> N]` badge
-  counting every finding, info included; host headers and
-  `(unattributed)` carry one for their own findings, counted once.
-- The Answers and Questions pane titles append `· <worst icon> N` for
-  the findings they show.
+- A record's findings sit under its Answers row, and the row shows the
+  icon of its worst finding. A record heard from several sources carries
+  them on each source's row.
+- Findings about a whole service sit in a `service` block at the top of
+  the Answers pane (`enumeration` on the enumeration entry). Findings
+  about its host sit under the matching record row, or in a
+  `host <name>` block when no row carries them, on every service of that
+  host.
+- Findings with no owner go under `(unattributed)` in the Hosts pane.
+- Hosts-pane entries with findings carry a `[<worst icon> N]` badge, and the Answers
+  and Questions titles add `· <worst icon> N`.
+- The cursor skips finding rows.
 
-A finding row reads `<kind> <record>: <message> (<rfc>, <requirement>)`
-— the requirement is omitted when the cited text has no RFC 2119 keyword,
-the level icon carries the severity (no severity word), and
-enumeration-row findings omit their constant scope. Under its record or
-question, a finding row starts in the second column (TTL / LAST) and
-repeats neither the source nor the icon: the parent row shows both. In
-`service` / `host` blocks and the `(unattributed)` view, where no parent
-row names the responder, it shows `<icon>` and the announcer/querier
-(with its device name) in the source column. The diagnostics overlay
-(`d`) shows only a session-wide summary (`N error · N warning · N info`);
-`Ctrl+J` state dumps include the full list. A question that asks for a
-name shared by several services (e.g. an SRV target) shows on each of
-their panes, but the summary and the dump count it once
-(`also_services`).
+A finding row names its kind and what it's about, then the message and
+the cited RFC with its requirement level. The requirement is left out
+when the cited text has no RFC 2119 keyword.
+In a block or under `(unattributed)`, the row also shows the icon and the
+source. The diagnostics overlay (`d`) shows the session's totals, and a
+state dump lists every finding.
 
-Omitting A/AAAA records from PTR/SRV replies is not flagged.
-`unresolved-srv-target` reports outcomes of transmitted address queries for live
-SRV targets on each mDNS interface (warning when NSEC denies both A and AAAA,
-info for inconclusive lookups).
-
-| Finding | Meaning |
-| --- | --- |
-| `type-format` (warning) | malformed service type, subtype, or enumerated type ([RFC 6763 §7](https://www.rfc-editor.org/rfc/rfc6763#section-7), MUST) |
-| `enum-subtype` (warning) | subtype listed in service enumeration instead of a base type ([RFC 6763 §9](https://www.rfc-editor.org/rfc/rfc6763#section-9)) |
-| `conflicting-answers` (warning: cache-flush bit or mDNS domain, info: shared records elsewhere) | responders on one link announce different live A or AAAA sets for a hostname a service points at; sources with identical sets count as one responder (one device on several transports), as do sources answering from an address the hostname announces on that link (one host with several NICs, answering per interface: [RFC 6762 §6.2](https://www.rfc-editor.org/rfc/rfc6762#section-6.2), [§14](https://www.rfc-editor.org/rfc/rfc6762#section-14)), and each group is named after its device; owned by the host ([RFC 6762 §9](https://www.rfc-editor.org/rfc/rfc6762#section-9)) |
-| `shared-flush` (error) | shared PTR record with the cache-flush bit set ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST NOT) |
-| `no-flush` (warning when confirmed, else info) | unique SRV/TXT record missing the cache-flush bit ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST when confirmed); confirmed in the answer or additional section of any response mex receives, including unicast replies, since mex only listens on port 5353 and so never gets legacy unicast responses ([RFC 6762 §6.7](https://www.rfc-editor.org/rfc/rfc6762#section-6.7)) |
-| `unicast-style-response` (error, warning or info) | an mDNS response carrying unicast DNS-style records, one finding per record, naming its section: ANY is error (a query type, never a record type, [RFC 1035 §3.2.3](https://www.rfc-editor.org/rfc/rfc1035#section-3.2.3)); SOA in the Authority section is a warning (a unicast-style negative answer, where mDNS uses NSEC, [RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)); other SOA is a warning for names in mDNS domains (`.local` and the link-local reverse zones; mDNS zones have none, [RFC 6762 §12](https://www.rfc-editor.org/rfc/rfc6762#section-12)) and info for names outside them, such as a router's `fritz.box` zone ([RFC 6762 §3](https://www.rfc-editor.org/rfc/rfc6762#section-3)); known answers are always info. State dumps add `section` and, when a question for the same name was seen up to 1 s before, `in_response_to` (`name TYPE`) and `in_response_to_own` (whether this mex instance asked) |
-| `unsupported-type` (warning; known answers info) | an mDNS response carrying any other out-of-scope record type (MX, unknown `TYPEnn`, …); DNS-SD over mDNS uses only the in-scope types ([RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)); state dumps add `section` and `in_response_to` like `unicast-style-response` |
-| `nsec-inverted-bitmap` (info) | an NSEC owned by a service instance whose bitmap lists only the *missing* address types (older python-zeroconf); RFC 6762 §6.1 has the bitmap list the types that exist ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)); mex still honours it as an address denial |
-| `unsupported-question` (info) | multicast question for an out-of-scope type: SOA never exists in mDNS ([RFC 6762 §12](https://www.rfc-editor.org/rfc/rfc6762#section-12)), others are outside mDNS scope ([RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)); asking is compliant, since [RFC 6762 §3](https://www.rfc-editor.org/rfc/rfc6762#section-3) requires `.local` queries on multicast; ANY questions are ownership probes and stay quiet; ephemeral-port queriers are tagged one-shot |
-| `query-rate-limit` (warning) | a querier on port 5353 asked the same question on one link again less than a second later, within the retained packets; the message gives the count and the shortest gap ([RFC 6762 §5.2](https://www.rfc-editor.org/rfc/rfc6762#section-5.2), MUST: at least 1 s, then doubling; only the 1 s floor is checked); probes and one-shot queriers stay quiet. A question for a name no service here names yet (a storm for some other device's host) goes on `(unattributed)` until a service claims it |
-| `multicast-storm` (warning) | a responder flooding the link with multicast responses: its responses keep coming, each within a second of the previous one, for at least 10 s, regardless of what they carry ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT). It judges §6 by its stated purpose (protecting the network against flooding) rather than its per-record wording, which a single link cannot apply reliably: a bridge sending once per port looks like repeats, and short bursts that stop (mesh repeaters, stacks answering twice) flood nothing yet made up every per-record finding. Every response packet to the multicast group that carries at least one record counts, one per packet (probe answers, goodbyes and additional-only packets included; unicast replies and empty/OPT-only packets left out). One finding per responder on its host header (or `(unattributed)`); the message gives how many responses in how long, at what rate and with what shortest gap, and names the question that triggered most of the run when one did |
-| `query-aa-bit` (warning) | a querier set the Authoritative Answer bit in a query, within the retained packets; the message gives how many of that question's queries carried it ([RFC 6762 §18.4](https://www.rfc-editor.org/rfc/rfc6762#section-18.4), MUST be zero in queries; receivers ignore it). Probes and one-shot queriers are held to it too; responses never raise it |
-| `misplaced-known-answer` (warning) | a querier put known answers (records answering its question) in its query's Additional section, within the retained packets; known answers belong in the Answer section, so responders don't suppress on them and answer anyway ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1)). The message names the record and counts the queries; EDNS0 OPT and probes never raise it |
-| `known-answer-ignored` (warning) | a responder multicast a record although every query asking it on that link in the second before already listed it as a known answer with at least half its TTL ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1), MUST NOT). Our own queries' known answers count as well as other queriers'; a query that didn't list it excuses the copy. Like the burst finding, one per responder, on its host header (or `(unattributed)`), with how many answers and records; probe answers, unicast replies and goodbyes stay quiet |
-| `ttl-low` / `ttl-high` (warning) | TTL below 10 s (churn risk) or above 7200 s (stale-cache risk) ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
-| `ttl-mismatch` (info) | service PTR at ≤ 120 s instead of the recommended 4500 s base ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
-| `ttl-unstable` (warning) | same name and type announced with different TTL bases ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10)) |
-| `srv-target` (warning: malformed, info: target needs unicast DNS or is `.`) | SRV target malformed (MUST), resolving outside mDNS, or `.` (service decidedly not available) ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)) |
-| `txt-oversize` (warning) | TXT RDATA (wire bytes) over 1300 B, risking fragmentation ([RFC 6763 §6.2](https://www.rfc-editor.org/rfc/rfc6763#section-6.2), SHOULD NOT) |
+| Finding | Severity | Meaning |
+| --- | --- | --- |
+| `non-utf8-name` | warning | a record's name, or a name in its data such as an SRV target, with bytes that aren't valid UTF-8 ([RFC 6762 §16](https://www.rfc-editor.org/rfc/rfc6762#section-16), MUST NOT) |
+| `type-format` | warning | malformed service type, subtype or enumerated type ([RFC 6763 §7](https://www.rfc-editor.org/rfc/rfc6763#section-7), MUST) |
+| `enum-subtype` | warning | subtype listed in service enumeration instead of a base type ([RFC 6763 §9](https://www.rfc-editor.org/rfc/rfc6763#section-9)) |
+| `conflicting-answers` | warning, or info for shared records outside mDNS domains | responders on one link announce different A or AAAA sets for the same hostname. On that link, one device on several transports or NICs counts as one responder ([RFC 6762 §9](https://www.rfc-editor.org/rfc/rfc6762#section-9)) |
+| `unresolved-srv-target` | warning when NSEC denies both A and AAAA, else info | a live SRV target whose addresses mex couldn't resolve over mDNS. Not raised when the service's own NSEC denies both ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)) |
+| `shared-flush` | error | shared PTR with the cache-flush bit set ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST NOT) |
+| `no-flush` | warning in a response's Answer or Additional section, else info | unique SRV/TXT record without the cache-flush bit ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST) |
+| `unicast-style-response` | error, warning or info | response carrying a unicast DNS record: ANY is an error ([RFC 1035 §3.2.3](https://www.rfc-editor.org/rfc/rfc1035#section-3.2.3)), SOA a warning, or info for a name outside mDNS domains such as a router's `fritz.box` unless it's in the Authority section ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1), [§12](https://www.rfc-editor.org/rfc/rfc6762#section-12)) |
+| `unsupported-type` | warning | response carrying another out-of-scope record type, such as MX or an unknown `TYPEnn` ([RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)) |
+| `nsec-inverted-bitmap` | info | instance NSEC listing the *missing* address types instead of the existing ones, as older python-zeroconf does. mex still honours it ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)) |
+| `unsupported-question` | info | question for an out-of-scope type. ANY questions are probes and stay quiet ([RFC 6762 §12](https://www.rfc-editor.org/rfc/rfc6762#section-12), [RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)) |
+| `query-rate-limit` | warning | querier repeated a question on one link within a second. Probes and one-shot queriers are exempt ([RFC 6762 §5.2](https://www.rfc-editor.org/rfc/rfc6762#section-5.2), MUST) |
+| `multicast-storm` | warning | responder sent multicast responses less than a second apart for at least 10 s ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT) |
+| `query-aa-bit` | warning | query with the Authoritative Answer bit set ([RFC 6762 §18.4](https://www.rfc-editor.org/rfc/rfc6762#section-18.4), MUST) |
+| `misplaced-known-answer` | warning | query carrying known answers in its Additional section instead of its Answer section, so responders answer anyway ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1)) |
+| `known-answer-ignored` | warning | responder multicast a record that every query on that link in the second before listed as a known answer ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1), MUST NOT) |
+| `ttl-low` / `ttl-high` | warning | TTL below 10 s or above 7200 s. Known answers, which carry the querier's remaining TTL, aren't checked ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
+| `ttl-mismatch` | info | service PTR at 120 s or less instead of 4500 s ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
+| `ttl-unstable` | warning | same name and type announced with different original TTLs ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10)) |
+| `srv-target` | warning when malformed, else info | SRV target malformed, outside mDNS, or `.` (service not available) ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)) |
+| `txt-oversize` | warning | TXT record over 1300 bytes ([RFC 6763 §6.2](https://www.rfc-editor.org/rfc/rfc6763#section-6.2), SHOULD NOT) |
 
 ### Out-of-scope types
 
-mex supports a fixed set of mDNS types:
+mex decodes a fixed set of types:
 
-- **Answers:** A, AAAA, NS, CNAME, PTR, TXT, SRV, NSEC (negative
-  answers, [RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1))
-  and HINFO (Avahi publishes it with `publish-hinfo=yes`).
+- **Answers:** A, AAAA, NS, CNAME, PTR, TXT, SRV, NSEC and HINFO.
 - **Questions:** A, AAAA, NS, CNAME, PTR, TXT, SRV, HINFO and ANY.
 
-Every other type is out of scope. Such a record or question (including
-a known answer carried in a query, whose finding names the Known-Answer
-section and stays info) never becomes an Answers or Questions row; it
-is kept only as evidence for a `unicast-style-response`,
-`unsupported-type` or `unsupported-question`
-finding, owned by the name
-it was seen for: a service instance, or a hostname (any live SRV target)
-once for all services on that host, or `enumeration` for the Service
-Type Enumeration name (`_services._dns-sd._udp.local.`), or
-`unattributed` when nothing
-matches (e.g. a router's `fritz.box.` SOA before any service points at
-it). Ownership is resolved live, so a service that appears later claims
-its host's earlier sightings for that host. A `multicast-storm` finding
-is never owned by a record's name: every response packet counts toward
-its responder's run, whatever section or type it carries, and the
-finding files on the responder's host header (or `(unattributed)`). Out-of-scope types are named only by number
-(`TYPE6` for SOA, `TYPE15` for MX), and their rdata is never decoded,
-so a malformed one cannot drop the rest of its packet: mex keeps only
-its length (`rdlength=<n>`). A record finding lives for its TTL and is
-cleared by a goodbye; repeated records from the same source in the same
-section (e.g. SOA serial bumps) stay one finding, while each responder
-keeps its own, named with its interface like an Answers row
-(`169.254.1.1:5353@enp0s25`). Findings from known
-answers are always info, and a known answer's TTL (the querier's
-remaining one) gets no TTL checks. EDNS0 OPT pseudo-records are not records and
-are ignored. At most 256 sightings are kept; the diagnostics overlay counts
-evictions.
+Every other type is out of scope, except EDNS0 OPT, which mex skips.
+It's named by number only (`TYPE6` for SOA) and keeps only its length
+(`rdlength=<n>`), so a malformed body can't break the rest of its
+packet. It never becomes an Answers or Questions row, at most a
+`unicast-style-response`, `unsupported-type` or `unsupported-question`
+finding. The finding goes to the service or host whose name it was seen
+for, or to `(unattributed)`, e.g. a router's `fritz.box.` SOA. Each
+responder keeps its own, until the record's TTL runs out or a goodbye
+clears it. mex keeps at most 256 such sightings and drops the least
+recently seen first. Findings from known answers in a query are always
+info.
 
-A message with a non-zero OPCODE (a DNS UPDATE or NOTIFY sent to the mDNS
-group) has no mDNS meaning and is silently ignored ([RFC 6762
-§18.3](https://www.rfc-editor.org/rfc/rfc6762#section-18.3), MUST): it
-stays in the packet log for the hex pane, but files no rows, sightings or
-questions, moves no query scheduling and counts in no finding. The
-diagnostics overlay and state dumps count such messages (`ignored opcode`,
-`opcode_ignored_packets`). A response with a non-zero RCODE is likewise
-kept off the panes and out of every finding ([§18.11](https://www.rfc-editor.org/rfc/rfc6762#section-18.11)).
-Ignored messages are kept for the hex pane apart from the 2000 packets the
-checks read, up to the newest 200, so a burst of them never pushes valid
-packets out of the findings' history.
+### Not flagged
 
-Reverse-mapping PTRs (`*.in-addr.arpa`, `*.ip6.arpa`) are exempt from
-the shared-record rules: they are unique records. Omitting the flush
-bit on A/AAAA records and publishing TXT records at 120 s are
-universal practice and stay quiet.
+- A/AAAA records left out of PTR/SRV replies (`unresolved-srv-target`
+  covers a live SRV target whose address lookups fail).
+- A/AAAA records without the cache-flush bit, and TXT records at 120 s.
+- Reverse-mapping PTRs (`*.in-addr.arpa`, `*.ip6.arpa`): they are unique
+  records, so the shared-record rules don't apply.
+- EDNS0 OPT pseudo-records.
+- Messages with a non-zero OPCODE ([RFC 6762
+  §18.3](https://www.rfc-editor.org/rfc/rfc6762#section-18.3)) and
+  responses with a non-zero RCODE
+  ([§18.11](https://www.rfc-editor.org/rfc/rfc6762#section-18.11)). mex
+  ignores them: they stay in the packet log for the Hex pane but file no
+  rows and raise no findings. The diagnostics overlay counts the ignored
+  OPCODEs.
 
 ## Build & run
 
