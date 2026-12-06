@@ -31,6 +31,7 @@ overheard answers, and refreshed as held rows.
 - [Install](#install)
 - [Usage](#usage)
   - [Replaying a capture](#replaying-a-capture)
+  - [State dumps](#state-dumps)
 - [Layout](#layout)
 - [Keys](#keys)
 - [Anomalies](#anomalies)
@@ -179,6 +180,22 @@ file is read. A capture on stdin replays once the pipe closes, so mex is
 no viewer for a live `tcpdump -w -` stream: listen live instead. A replay that a read error stops early keeps what it replayed, and
 mex exits with an error (after writing the dump, with `--dump-state`).
 
+### State dumps
+
+A state dump is a JSON snapshot of mex's state, for bug reports and
+debugging; the format is experimental. `Ctrl+J` writes one to
+`<timestamp>-mex-<version>.json` in the current directory (not while an
+overlay is open); `--dump-state` writes one after a capture replay (see
+above). Its `records` section lists the raw record cache by store
+(`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye
+rows included, whatever the panes show.
+
+Redaction is heuristic, so review a dump before sharing it. TXT values
+that look like tokens or public URLs become `key=*REDACTED*`, and public
+IPv6 addresses keep only their first and last hextet
+(`2003:*REDACTED*:7927`). Everything else stays: hostnames, host-only
+devices, CNAME/NS targets, IPv4, link-local and unique-local addresses.
+
 ## Layout
 
 - **Left — Hosts.** Collapsible tree grouped by hostname (`printer`,
@@ -268,7 +285,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `*` | collapse all host groups / unfold all |
 | `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
-| `Ctrl+J` | dump mex state to `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing; close an open overlay first) |
+| `Ctrl+J` | write a [state dump](#state-dumps) |
 | `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |
 | `a` | address-book overlay: what the device book knows about each source address (also in passive/capture mode) |
 | `s` | scheduler overlay: every interest and the schedule that asks it (does nothing in passive/capture mode) |
