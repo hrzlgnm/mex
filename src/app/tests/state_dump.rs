@@ -201,6 +201,29 @@ fn dump_redacts_public_ipv6_addresses() {
 }
 
 #[test]
+fn dump_redacts_public_ipv6_sources() {
+    let public: SocketAddr = "[2003:e8:bf10:9500::1]:5353".parse().unwrap();
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "a=1");
+    // A low TTL raises a finding carrying the record's source.
+    let mut txt = txt_record("b=2");
+    txt.ttl = 5;
+    txt.source = public;
+    ingest(&mut app, &txt);
+    ask(&mut app, "Test._http._tcp.local.", public);
+    let json = serde_json::to_string(&app.state_dump()).unwrap();
+    assert!(!json.contains("bf10"), "public IPv6 source leaked");
+    assert!(json.contains("\"[2003:*REDACTED*:1]:5353\""));
+    let dump = app.state_dump();
+    assert!(
+        dump.anomalies
+            .iter()
+            .any(|a| a.source.as_deref() == Some("[2003:*REDACTED*:1]:5353")),
+        "the finding's source is masked"
+    );
+}
+
+#[test]
 fn dump_reports_interest_query_state_and_truncation() {
     let mut app = App::new().unwrap();
     ingest(&mut app, &ptr_record(120));

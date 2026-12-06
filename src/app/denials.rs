@@ -261,7 +261,7 @@ impl AddressDenials {
                 rtype_str: browse::rtype_label(d.rtype),
                 form: d.form.as_str().to_string(),
                 host: d.host.clone(),
-                source: d.source.to_string(),
+                source: dump::redact_source(&d.source.to_string()),
                 ttl_remaining_secs: u64::from(d.ttl)
                     .saturating_sub(d.received_at.elapsed().as_secs()),
             })

@@ -319,6 +319,32 @@ fn dump_masks_prefix_overlapping_addresses_whole() {
 }
 
 #[test]
+fn dump_masks_public_ipv6_responder_labels() {
+    let mut app = fritz_mesh();
+    ingest(
+        &mut app,
+        &aaaa("fritz.box.", "fd00::1", "[2003:e8:bf10:9500::1]:5353"),
+    );
+    ingest(
+        &mut app,
+        &aaaa("fritz.box.", "fd00::2", "[2003:e8:bf10:9500::2]:5353"),
+    );
+    let dump = app.state_dump();
+    let c = dump
+        .anomalies
+        .iter()
+        .find(|a| a.kind == "conflicting-answers")
+        .expect("conflict");
+    assert!(
+        c.message.contains("[2003:*REDACTED*:1]:5353"),
+        "{}",
+        c.message
+    );
+    let json = serde_json::to_string(&dump).unwrap();
+    assert!(!json.contains("bf10"), "public IPv6 source leaked");
+}
+
+#[test]
 fn unnamed_ifaces_stay_apart_by_index() {
     let mut app = fritz_mesh();
     let mut a = aaaa("fritz.box.", BOX_ULA, BOX_V4);

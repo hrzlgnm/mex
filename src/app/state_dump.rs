@@ -60,7 +60,7 @@ impl App {
             } else {
                 rec.rdata.clone()
             },
-            source: rec.source.to_string(),
+            source: dump::redact_source(&rec.source.to_string()),
             iface: rec.iface.clone(),
             ifindex: rec.ifindex,
             flush: rec.flush_bit,
@@ -89,7 +89,7 @@ impl App {
             source: if q.source == SELF_SOURCE {
                 SELF_SOURCE_LABEL.to_string()
             } else {
-                q.source.to_string()
+                dump::redact_source(&q.source.to_string())
             },
             received_at: dump::instant_to_iso(q.at),
             age_secs: q.at.elapsed().as_secs(),
@@ -374,7 +374,9 @@ impl App {
                     last_observed_age_secs: view
                         .at(QueryOrigin::Observed)
                         .map(|t| now.saturating_duration_since(t).as_secs()),
-                    last_observed_from: view.observed().map(|o| o.from.to_string()),
+                    last_observed_from: view
+                        .observed()
+                        .map(|o| dump::redact_source(&o.from.to_string())),
                     last_observed_iface: view.observed().map(|o| o.iface.clone()),
                 }
             })
@@ -525,12 +527,12 @@ impl App {
                             Some(rtype::AAAA) => dump::redact_ip_literal(&d),
                             _ => d,
                         }),
-                        source: a.source.clone(),
+                        source: a.source.as_deref().map(dump::redact_source),
                         responders: a
                             .responders
                             .iter()
                             .map(|r| dump::DumpResponder {
-                                sources: r.sources.clone(),
+                                sources: r.sources.iter().map(|s| dump::redact_source(s)).collect(),
                                 name: r.name.clone(),
                                 // Same safe-sharing policy as AAAA rdata.
                                 addresses: r
@@ -540,13 +542,10 @@ impl App {
                                     .collect(),
                             })
                             .collect(),
-                        // The conflict message spells out the addresses:
+                        // Messages spell out addresses and source labels
+                        // (conflicts, known-answer and rate findings):
                         // mask public IPv6 there too, word by word.
-                        message: if a.responders.is_empty() {
-                            a.message.clone()
-                        } else {
-                            dump::redact_ip_words(&a.message)
-                        },
+                        message: dump::redact_ip_words(&a.message),
                         rfc: a.rfc.to_string(),
                         requirement: a.requirement.to_string(),
                         section: a.response.as_ref().map(|r| r.section.as_str().to_string()),
