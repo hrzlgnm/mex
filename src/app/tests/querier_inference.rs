@@ -223,7 +223,7 @@ fn resolution_is_the_same_with_and_without_the_evidence() {
     );
 }
 
-/// An out-of-scope question (here TYPE65, HTTPS) is sighted but is no
+/// An out-of-scope question (here NSEC) is sighted but is no
 /// evidence once its packet is gone: only in-scope questions count.
 #[test]
 fn an_out_of_scope_question_is_no_evidence() {
@@ -231,8 +231,8 @@ fn an_out_of_scope_question_is_no_evidence() {
     ask_on(
         &mut app,
         "Nobody.local.",
-        65,
-        "TYPE65",
+        rtype::NSEC,
+        "NSEC",
         "[fe80::7]:5353",
         "eth0",
         2,
