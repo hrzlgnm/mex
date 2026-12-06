@@ -1,5 +1,32 @@
 # Changelog
 
+## [3.5.0](https://github.com/hrzlgnm/mex/compare/v3.4.0...v3.5.0) (2026-12-06)
+
+
+### Features
+
+* quick filter for every overlay ([#620](https://github.com/hrzlgnm/mex/issues/620)) ([a76450f](https://github.com/hrzlgnm/mex/commit/a76450f983d7a017cba4f153776552728606c198))
+* quick filter for the Hosts pane ([#619](https://github.com/hrzlgnm/mex/issues/619)) ([57a711f](https://github.com/hrzlgnm/mex/commit/57a711fd7900a0e38d993b83f6e4a3a6408cded4))
+
+
+### Bug Fixes
+
+* redact public IPv6 source addresses in state dumps ([#632](https://github.com/hrzlgnm/mex/issues/632)) ([9249685](https://github.com/hrzlgnm/mex/commit/9249685c525e9a225c5d27ed42a98a07a34ebd9c))
+
+
+### Dependencies
+
+* update rust crate serde_json to v1.0.156 ([#629](https://github.com/hrzlgnm/mex/issues/629)) ([d244e5a](https://github.com/hrzlgnm/mex/commit/d244e5a0f604ff7f987ad83b02531851fb73aa50))
+* update taiki-e/install-action action to v2.90.16 ([#622](https://github.com/hrzlgnm/mex/issues/622)) ([adb6739](https://github.com/hrzlgnm/mex/commit/adb673909abef7624c0eedcf90a7758d2ba0bef0))
+
+
+### Documentation
+
+* keep the README's Layout list to panes only ([#627](https://github.com/hrzlgnm/mex/issues/627)) ([236b604](https://github.com/hrzlgnm/mex/commit/236b604f92e5a23bf37cb9444531f1c1042de5a9))
+* trim the README's Anomalies section ([#630](https://github.com/hrzlgnm/mex/issues/630)) ([5b2bdc7](https://github.com/hrzlgnm/mex/commit/5b2bdc799b200920c4a45bf88ac95cb9678f3528))
+* trim the README's Keys table to what each key does ([#628](https://github.com/hrzlgnm/mex/issues/628)) ([709d2e6](https://github.com/hrzlgnm/mex/commit/709d2e6fd47c034a346e6b6283c43f25a8c1271e))
+* trim the README's quick filter key row ([#634](https://github.com/hrzlgnm/mex/issues/634)) ([f9cbf02](https://github.com/hrzlgnm/mex/commit/f9cbf02beacdbbbc22257c75502a0f1775250341))
+
 ## [3.4.0](https://github.com/hrzlgnm/mex/compare/v3.3.0...v3.4.0) (2026-12-06)
 
 
