@@ -3,24 +3,6 @@
 
 use super::*;
 
-/// Short display form for a service type: `_http._tcp.local.` → `http.tcp`.
-/// Only used for rendering; grouping and collapse keys keep the full name.
-pub(super) fn short_service_type(label: &str) -> String {
-    let label = crate::browse::unescape_name(label);
-    let trimmed = label.trim_end_matches('.');
-    let base = crate::browse::strip_local_suffix(trimmed).unwrap_or(trimmed);
-    let joined: Vec<&str> = base
-        .split('.')
-        .map(|part| part.strip_prefix('_').unwrap_or(part))
-        .collect();
-    let joined = joined.join(".");
-    if joined.is_empty() {
-        label.to_string()
-    } else {
-        joined
-    }
-}
-
 pub(super) fn draw_service_list(
     frame: &mut Frame,
     area: ratatui::layout::Rect,
@@ -107,7 +89,7 @@ pub(super) fn draw_service_list(
                     // Host context lives in the group header, so rows lead
                     // with the graspable instance name; type and port share
                     // one badge: [type:port].
-                    let short = short_service_type(&svc.service_type);
+                    let short = App::short_service_type(&svc.service_type);
                     let badge = if svc.port > 0 {
                         format!("[{}:{}]", short, svc.port)
                     } else {

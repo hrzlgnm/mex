@@ -71,6 +71,13 @@ impl App {
             self.running = false;
             return;
         }
+        // The `/` filter input (#618) takes every other key while it
+        // edits (the caller takes Ctrl+Z first): the overlay toggles,
+        // `q`, `F` and the pane keys are text.
+        if self.view_state.filter_editing {
+            self.handle_filter_key(key);
+            return;
+        }
         // Experimental dump of mex's own browse state (Ctrl+J).
         // This takes Ctrl+J away from detail scrolling (Ctrl+K still
         // scrolls; the other scroll keys are unaffected).
@@ -156,6 +163,15 @@ impl App {
         if no_ctrl_alt && matches!(key.code, KeyCode::Char('*')) {
             self.toggle_collapse_all();
             return;
+        }
+        // The Hosts quick filter (#618), from any pane: `/` edits it,
+        // `n` clears it.
+        if no_ctrl_alt {
+            match key.code {
+                KeyCode::Char('/') => return self.start_filter(),
+                KeyCode::Char('n') => return self.clear_filter(),
+                _ => {}
+            }
         }
         // Tab cycles pane focus in both directions.
         match key.code {

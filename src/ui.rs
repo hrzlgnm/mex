@@ -176,12 +176,23 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     // wrap, so on a very narrow terminal a hint that does not fit is
     // dropped whole: one clipped mid-word reads as a broken key.
     let hints = ["[q] quit", "[?] help"];
+    // The quick filter (#618) while it has text, with a cursor mark
+    // while it edits.
+    let filter = app.main_filter().text();
+    let filter = if app.filter_editing() {
+        format!(" │ filter: {filter}▏")
+    } else if filter.is_empty() {
+        String::new()
+    } else {
+        format!(" │ filter: {filter}")
+    };
     let status = format!(
-        "│ {} pkts │ {} svcs │ uptime {}{}",
+        "│ {} pkts │ {} svcs │ uptime {}{}{}",
         app.packet_count(),
         app.services().len(),
         uptime_str,
         if app.is_passive() { " │ passive" } else { "" },
+        filter,
     );
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;

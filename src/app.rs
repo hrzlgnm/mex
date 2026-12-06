@@ -3,6 +3,7 @@
 
 use crate::browse::rtype;
 use denials::AddressDenials;
+pub use filter::FilterQuery;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
 use std::cell::Cell;
@@ -2072,6 +2073,7 @@ impl App {
 mod cache;
 mod denials;
 mod diagnostics;
+mod filter;
 mod findings;
 mod help;
 mod ingest;

@@ -90,15 +90,21 @@ impl App {
         let mut items = Vec::new();
         // Enumeration group first: global browse state, always present so
         // our own enumeration demand has a home even before any answer.
-        items.push(DisplayItem::Host {
-            label: ENUM_HOST.to_string(),
-        });
-        if !self.collapsed_hosts.contains(ENUM_HOST) {
-            for (idx, entry) in self.enum_entries.iter().enumerate() {
-                let _ = entry;
-                items.push(DisplayItem::Enum { index: idx });
+        // A filter (#618) keeps a group whose header matches, whole, or
+        // the matching rows of one whose header doesn't; it drops the
+        // rest, the enumeration group included, and never reorders.
+        let mut push_group = |label: &str, members: Vec<DisplayItem>| {
+            let Some(kept) = self.filter_group(label, members) else {
+                return;
+            };
+            items.push(DisplayItem::Host {
+                label: label.to_string(),
+            });
+            if !self.collapsed_hosts.contains(label) {
+                items.extend(kept);
             }
-        }
+        };
+        push_group(ENUM_HOST, self.enum_members());
         // Unknown hosts (empty key) sort last; gone hosts (#531) after
         // the live ones, so the live network stays on top.
         groups
@@ -110,25 +116,16 @@ impl App {
                 let (a, b) = (&self.services[a], &self.services[b]);
                 (!a.is_active, &a.instance).cmp(&(!b.is_active, &b.instance))
             });
-            items.push(DisplayItem::Host {
-                label: g.label.clone(),
-            });
-            if self.collapsed_hosts.contains(&g.label) {
-                continue;
-            }
-            for idx in sorted {
-                items.push(DisplayItem::Instance { index: idx });
-            }
+            let members = sorted
+                .into_iter()
+                .map(|index| DisplayItem::Instance { index })
+                .collect();
+            push_group(&g.label, members);
         }
         // Findings with no owner, after the host groups; only while any
         // exist, so a clean network shows no extra entry.
         if self.has_unattributed() {
-            items.push(DisplayItem::Host {
-                label: UNATTRIBUTED_HOST.to_string(),
-            });
-            if !self.collapsed_hosts.contains(UNATTRIBUTED_HOST) {
-                items.push(DisplayItem::Unattributed);
-            }
+            push_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed]);
         }
         items
     }
@@ -620,6 +617,24 @@ impl App {
         Self::short_hostname(key)
     }
 
+    /// Short display form for a service type: `_http._tcp.local.` →
+    /// `http.tcp`.
+    pub fn short_service_type(label: &str) -> String {
+        let label = crate::browse::unescape_name(label);
+        let trimmed = label.trim_end_matches('.');
+        let base = crate::browse::strip_local_suffix(trimmed).unwrap_or(trimmed);
+        let joined: Vec<&str> = base
+            .split('.')
+            .map(|part| part.strip_prefix('_').unwrap_or(part))
+            .collect();
+        let joined = joined.join(".");
+        if joined.is_empty() {
+            label.to_string()
+        } else {
+            joined
+        }
+    }
+
     /// Short display form of a hostname: the redundant `.local` suffix
     /// removed (`printer.local.` → `printer`). Case-insensitive; names
     /// that merely contain `local` elsewhere are untouched.
@@ -786,17 +801,29 @@ impl App {
         self.gone_hosts().contains(key)
     }
 
+    /// Rows the group `key` lists, as the filter (#618) leaves them:
+    /// the count its header shows, folded or not.
     pub fn host_service_count(&self, key: &str) -> usize {
-        if key == ENUM_HOST {
-            return self.enum_entries.len();
-        }
-        if key == UNATTRIBUTED_HOST {
-            return 1;
-        }
-        self.services
-            .iter()
-            .filter(|s| Self::host_key(&s.hostname) == key)
-            .count()
+        let members = if key == ENUM_HOST {
+            self.enum_members()
+        } else if key == UNATTRIBUTED_HOST {
+            vec![DisplayItem::Unattributed]
+        } else {
+            self.services
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| Self::host_key(&s.hostname) == key)
+                .map(|(index, _)| DisplayItem::Instance { index })
+                .collect()
+        };
+        self.filter_group(key, members).map_or(0, |kept| kept.len())
+    }
+
+    /// The enumeration group's rows, unfiltered.
+    fn enum_members(&self) -> Vec<DisplayItem> {
+        (0..self.enum_entries.len())
+            .map(|index| DisplayItem::Enum { index })
+            .collect()
     }
 
     /// Confirmation popup text while fresh (3s); `None` once expired.

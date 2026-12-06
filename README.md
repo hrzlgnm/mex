@@ -266,6 +266,8 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `+` / `-` | fold / unfold host (Hosts) |
 | `r` | send the `self` question under the cursor now (Questions; its LAST then reads `manual`; QM, at most once per second per question, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
+| `/` | quick filter for the Hosts pane (from any pane): narrows the list as you type, `Enter` keeps the filter, `Esc` clears it, `Backspace` deletes; every whitespace-separated term must match one field of a row (instance, type, subtype, host, port, TXT, address, or a finding's text) with its characters in order, ASCII case ignored; a host header that matches keeps its whole group, otherwise only its matching rows show, and the header counts what it lists; while editing, every other key is text; the header shows the query; presentation only, so nothing mex sends, caches or reports changes |
+| `n` | clear the Hosts filter |
 | `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
 | `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing; does nothing while an overlay is open); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |

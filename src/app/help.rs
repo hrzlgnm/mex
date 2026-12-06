@@ -63,6 +63,12 @@ const SECTIONS: &[HelpSection] = &[
             row("PageUp / PageDown, b / f, Space", "page"),
             row("Enter, + / -", "fold / unfold the host"),
             row("*", "collapse all host groups / unfold all (from any pane)"),
+            row(
+                "/",
+                "filter the host list as you type (Enter keeps it, Esc clears it; \
+                 from any pane)",
+            ),
+            row("n", "clear the filter (from any pane)"),
         ],
     },
     HelpSection {

@@ -1,0 +1,403 @@
+// Copyright 2026 hrzlgnm
+// SPDX-License-Identifier: MIT
+
+//! The Hosts pane's quick filter (#618): keys in through `handle_key`,
+//! assertions on the item list the pane draws.
+
+use super::*;
+use crossterm::event::{KeyCode, KeyModifiers};
+
+fn announce(app: &mut App, instance: &str, stype: &str, host: &str, port: u16) {
+    let full = format!("{instance}.{stype}");
+    ingest(app, &raw_record(stype, rtype::PTR, "PTR", &full, 120));
+    let mut srv = raw_record(&full, rtype::SRV, "SRV", &format!("0 0 {port} {host}"), 120);
+    srv.flush_bit = true;
+    ingest(app, &srv);
+}
+
+/// Two hosts: `printer.local` with an IPP printer, `nas.local` with a
+/// web UI and an SMB share.
+fn two_hosts() -> App {
+    let mut app = App::new().unwrap();
+    announce(
+        &mut app,
+        "Office Printer",
+        "_ipp._tcp.local.",
+        "printer.local.",
+        631,
+    );
+    announce(&mut app, "NAS Web", "_http._tcp.local.", "nas.local.", 5000);
+    announce(&mut app, "NAS Share", "_smb._tcp.local.", "nas.local.", 445);
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.20", 120),
+    );
+    app.evict_expired();
+    app
+}
+
+fn type_str(app: &mut App, text: &str) {
+    for c in text.chars() {
+        press(app, KeyCode::Char(c));
+    }
+}
+
+fn filter(app: &mut App, text: &str) {
+    press(app, KeyCode::Char('/'));
+    type_str(app, text);
+}
+
+/// The instance names listed, in order.
+fn instances(app: &App) -> Vec<String> {
+    app.display_items()
+        .iter()
+        .filter_map(|it| match it {
+            DisplayItem::Instance { index } => Some(app.services[*index].instance.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The host headers listed, in order.
+fn headers(app: &App) -> Vec<String> {
+    app.display_items()
+        .into_iter()
+        .filter_map(|it| match it {
+            DisplayItem::Host { label } => Some(label),
+            _ => None,
+        })
+        .collect()
+}
+
+fn selected(app: &App) -> Option<DisplayItem> {
+    app.display_items()
+        .get(app.view_state.selected_display)
+        .cloned()
+}
+
+// The matcher.
+
+#[test]
+fn an_empty_or_blank_query_matches_everything() {
+    for text in ["", "   ", "\t"] {
+        let q = FilterQuery::new(text);
+        assert!(q.is_empty());
+        assert!(q.matches(&["anything"]));
+        assert!(q.matches::<&str>(&[]));
+    }
+}
+
+#[test]
+fn every_term_must_match_some_field_in_any_order() {
+    let fields = ["Office Printer", "_ipp._tcp.local."];
+    assert!(FilterQuery::new("office ipp").matches(&fields));
+    assert!(FilterQuery::new("ipp office").matches(&fields));
+    assert!(!FilterQuery::new("office smb").matches(&fields));
+}
+
+#[test]
+fn a_term_never_spans_two_fields() {
+    assert!(!FilterQuery::new("abcd").matches(&["ab", "cd"]));
+}
+
+#[test]
+fn terms_match_contiguously_or_as_an_ordered_subsequence() {
+    assert!(FilterQuery::new("print").matches(&["Office Printer"]));
+    assert!(FilterQuery::new("ofp").matches(&["Office Printer"]));
+    assert!(!FilterQuery::new("pof").matches(&["Office Printer"]));
+}
+
+#[test]
+fn case_folds_ascii_only_and_punctuation_matches_literally() {
+    assert!(FilterQuery::new("OFFICE").matches(&["office"]));
+    assert!(FilterQuery::new("_ipp._tcp").matches(&["_ipp._tcp.local."]));
+    assert!(!FilterQuery::new("é").matches(&["É"]));
+    assert!(FilterQuery::new("É").matches(&["Café É"]));
+}
+
+// The Hosts pane.
+
+#[test]
+fn slash_narrows_the_list_as_you_type() {
+    let mut app = two_hosts();
+    assert_eq!(instances(&app).len(), 3);
+    filter(&mut app, "nas");
+    assert!(app.filter_editing());
+    assert_eq!(app.main_filter().text(), "nas");
+    // `nas.local` matches as a header: its whole group stays.
+    assert_eq!(instances(&app), ["NAS Share", "NAS Web"]);
+    type_str(&mut app, " web");
+    assert_eq!(instances(&app), ["NAS Web"]);
+}
+
+#[test]
+fn enter_keeps_the_filter_and_esc_clears_it() {
+    let mut app = two_hosts();
+    filter(&mut app, "ipp");
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.filter_editing());
+    assert_eq!(instances(&app), ["Office Printer"]);
+    // Applied, `j` moves again rather than typing.
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.main_filter().text(), "ipp");
+
+    press(&mut app, KeyCode::Char('/'));
+    type_str(&mut app, "x");
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.filter_editing());
+    assert!(app.main_filter().text().is_empty());
+    assert_eq!(instances(&app).len(), 3);
+    assert!(app.running, "Esc cancels the filter, it doesn't quit");
+}
+
+#[test]
+fn n_clears_an_applied_filter() {
+    let mut app = two_hosts();
+    filter(&mut app, "ipp");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('n'));
+    assert!(app.main_filter().text().is_empty());
+    assert_eq!(instances(&app).len(), 3);
+}
+
+#[test]
+fn backspace_widens_the_filter_again() {
+    let mut app = two_hosts();
+    filter(&mut app, "smbx");
+    assert!(instances(&app).is_empty());
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(instances(&app), ["NAS Share"]);
+}
+
+#[test]
+fn every_printable_key_is_text_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "q?dsaFj*n/");
+    assert_eq!(app.main_filter().text(), "q?dsaFj*n/");
+    assert!(app.running);
+    assert!(app.open_overlay().is_none());
+    assert!(app.findings_enabled);
+    assert!(app.collapsed_hosts.is_empty());
+}
+
+#[test]
+fn ctrl_c_still_quits_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "x");
+    press_with(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!app.running);
+}
+
+#[test]
+fn a_matching_child_keeps_its_header_with_only_the_matches() {
+    let mut app = two_hosts();
+    filter(&mut app, "share");
+    assert_eq!(headers(&app), ["nas.local"]);
+    assert_eq!(instances(&app), ["NAS Share"]);
+    assert_eq!(app.host_service_count("nas.local"), 1);
+    assert_eq!(app.host_service_count("printer.local"), 0);
+}
+
+#[test]
+fn a_header_address_keeps_the_whole_group() {
+    let mut app = two_hosts();
+    filter(&mut app, "192.168.1.20");
+    assert_eq!(headers(&app), ["nas.local"]);
+    assert_eq!(app.host_service_count("nas.local"), 2);
+}
+
+#[test]
+fn rows_match_by_port_type_and_txt() {
+    let mut app = two_hosts();
+    filter(&mut app, "631");
+    assert_eq!(instances(&app), ["Office Printer"]);
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "smb.tcp");
+    assert_eq!(instances(&app), ["NAS Share"]);
+    press(&mut app, KeyCode::Esc);
+
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "model=LaserJet; color=T");
+    announce(&mut app, "Other", "_http._tcp.local.", "other.local.", 80);
+    app.evict_expired();
+    filter(&mut app, "laserjet");
+    assert_eq!(instances(&app), ["Test"]);
+}
+
+#[test]
+fn the_enumeration_group_filters_by_its_types() {
+    let mut app = two_hosts();
+    for stype in ["_ipp._tcp.local.", "_http._tcp.local."] {
+        ingest(
+            &mut app,
+            &raw_record(
+                "_services._dns-sd._udp.local.",
+                rtype::PTR,
+                "PTR",
+                stype,
+                120,
+            ),
+        );
+    }
+    app.evict_expired();
+    assert!(headers(&app).contains(&ENUM_HOST.to_string()));
+    filter(&mut app, "printer");
+    assert!(
+        !headers(&app).contains(&ENUM_HOST.to_string()),
+        "no enumeration row names a printer"
+    );
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "_ipp");
+    let enums = app
+        .display_items()
+        .iter()
+        .filter(|it| matches!(it, DisplayItem::Enum { .. }))
+        .count();
+    assert!(enums >= 1);
+    assert!(app.host_service_count(ENUM_HOST) <= app.enum_entries.len());
+    assert_eq!(app.host_service_count(ENUM_HOST), enums);
+}
+
+#[test]
+fn the_unattributed_row_matches_its_findings_text() {
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "a=1; b=2");
+    ingest(
+        &mut app,
+        &raw_record(
+            "router.fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=30",
+            4500,
+        ),
+    );
+    filter(&mut app, "fritz");
+    let items = app.display_items();
+    assert!(items
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+    assert!(instances(&app).is_empty());
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "zzz");
+    assert!(!app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
+
+#[test]
+fn a_gone_service_still_matches() {
+    let mut app = two_hosts();
+    ingest(
+        &mut app,
+        &raw_record(
+            "_ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Office Printer._ipp._tcp.local.",
+            0,
+        ),
+    );
+    app.evict_expired();
+    assert!(app
+        .services
+        .iter()
+        .any(|s| s.instance == "Office Printer" && !s.is_active));
+    filter(&mut app, "office");
+    assert_eq!(instances(&app), ["Office Printer"]);
+}
+
+#[test]
+fn the_cursor_stays_on_its_row_when_it_survives() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    filter(&mut app, "nas");
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "NAS Web"
+    ));
+    assert_eq!(
+        app.display_service().map(|s| s.instance.as_str()),
+        Some("NAS Web")
+    );
+}
+
+#[test]
+fn the_cursor_takes_the_first_stop_when_its_row_drops_out() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    filter(&mut app, "printer");
+    let sel = selected(&app).expect("a row is selected");
+    assert!(app.is_selectable(&sel));
+    assert!(matches!(
+        sel,
+        DisplayItem::Instance { index } if app.services[index].instance == "Office Printer"
+    ));
+    assert_eq!(
+        app.display_service().map(|s| s.instance.as_str()),
+        Some("Office Printer"),
+        "the detail panes follow the cursor"
+    );
+}
+
+#[test]
+fn navigation_stays_inside_the_filtered_list() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    let len = app.display_items().len();
+    for _ in 0..5 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    assert!(app.view_state.selected_display < len);
+    assert_eq!(app.group_labels(), ["nas.local"]);
+    press(&mut app, KeyCode::Char('L'));
+    press(&mut app, KeyCode::End);
+    assert!(app.view_state.selected_display < len);
+    // Folding works on the filtered group.
+    press(&mut app, KeyCode::Char('*'));
+    assert!(instances(&app).is_empty());
+    assert_eq!(headers(&app), ["nas.local"]);
+}
+
+#[test]
+fn nothing_matching_leaves_an_empty_list() {
+    let mut app = two_hosts();
+    filter(&mut app, "zzzz");
+    assert!(app.display_items().is_empty());
+    press(&mut app, KeyCode::Char('j'));
+    assert!(app.display_detail().is_none() || app.display_service().is_none());
+}
+
+#[test]
+fn filtering_sends_nothing_and_changes_no_interest() {
+    let mut app = two_hosts();
+    let rx = capture(&mut app);
+    app.send_queries();
+    while rx.try_recv().is_ok() {}
+    let interests = |app: &App| {
+        let v = serde_json::to_value(app.state_dump()).unwrap();
+        (
+            v["services"].clone(),
+            v["interests"].as_array().map(Vec::len),
+            v["anomalies"].clone(),
+        )
+    };
+    let before = interests(&app);
+    let rows = app.scheduler_rows().len();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    app.send_queries();
+    assert!(rx.try_recv().is_err(), "the filter queued no query");
+    assert_eq!(app.scheduler_rows().len(), rows);
+    assert_eq!(interests(&app), before);
+}
+
+#[test]
+fn filtering_works_in_passive_mode() {
+    let mut app = two_hosts();
+    app.passive = true;
+    filter(&mut app, "ipp");
+    assert_eq!(instances(&app), ["Office Printer"]);
+}
