@@ -124,13 +124,13 @@ impl App {
     /// A key while the filter input edits: text appends, Backspace
     /// deletes, Enter applies, Esc cancels (clears). Every other
     /// unmodified character, the overlay toggles and `q` included, is
-    /// text; Ctrl/Alt chords and other keys do nothing (the caller takes
-    /// Ctrl+C and Ctrl+Z first).
+    /// text; Ctrl or Alt chords and other keys do nothing (the caller
+    /// takes Ctrl+C and Ctrl+Z first). Ctrl and Alt together is text:
+    /// terminals that report AltGr (`@`, `{`, `\` on many layouts) send
+    /// it as that pair.
     pub(super) fn handle_filter_key(&mut self, key: &KeyEvent) {
-        if key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
+        let chord = key.modifiers & (KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if chord == KeyModifiers::CONTROL || chord == KeyModifiers::ALT {
             return;
         }
         match key.code {

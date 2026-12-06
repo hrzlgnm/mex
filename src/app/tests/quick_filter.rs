@@ -769,3 +769,38 @@ fn idle_ticks_recheck_the_filter_once_a_second() {
     app.evict_expired();
     assert_eq!(app.view_state.selected_display, 0);
 }
+
+#[test]
+fn altgr_characters_reported_as_ctrl_alt_are_text() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    press_with(
+        &mut app,
+        KeyCode::Char('@'),
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    );
+    assert_eq!(app.main_filter().text(), "nas@");
+}
+
+#[test]
+fn the_unattributed_row_matches_its_findings_scope_as_shown() {
+    let mut app = App::new().unwrap();
+    ingest(
+        &mut app,
+        &raw_record(
+            "router.fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=30",
+            4500,
+        ),
+    );
+    app.anomalies();
+    // Only the row's scope, `TYPE6 router.fritz.box.`, holds both in
+    // order within one field.
+    filter(&mut app, "type6router");
+    assert!(app
+        .display_items()
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Unattributed)));
+}

@@ -313,12 +313,21 @@ impl App {
             .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)
             .filter_map(|a| a.source.clone())
             .collect();
+        // Each finding's scope as its row shows it (`TXT name`, `QRY …`,
+        // `= rdata` where identities repeat), counted over the same
+        // findings the `(unattributed)` pane lists.
+        let counts = anomalies::identity_counts(
+            found
+                .iter()
+                .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE),
+        );
         *self.unattributed_text.borrow_mut() = found
             .iter()
             .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)
             .flat_map(|a| {
                 [
                     Some(a.kind.as_str().to_string()),
+                    Some(anomalies::visible_scope(a, &counts)),
                     Some(a.message.clone()),
                     Some(a.rfc.to_string()),
                     Some(a.requirement.to_string()),
