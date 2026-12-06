@@ -355,29 +355,29 @@ In a block or under `(unattributed)`, the row also shows the icon and the
 source. The diagnostics overlay (`d`) shows the session's totals, and a
 state dump lists every finding.
 
-| Finding | Meaning |
-| --- | --- |
-| `non-utf8-name` (warning) | a record's name, or a name in its data such as an SRV target, with bytes that aren't valid UTF-8 ([RFC 6762 §16](https://www.rfc-editor.org/rfc/rfc6762#section-16), MUST NOT) |
-| `type-format` (warning) | malformed service type, subtype or enumerated type ([RFC 6763 §7](https://www.rfc-editor.org/rfc/rfc6763#section-7), MUST) |
-| `enum-subtype` (warning) | subtype listed in service enumeration instead of a base type ([RFC 6763 §9](https://www.rfc-editor.org/rfc/rfc6763#section-9)) |
-| `conflicting-answers` (warning, or info for shared records outside mDNS domains) | responders on one link announce different A or AAAA sets for the same hostname. On that link, one device on several transports or NICs counts as one responder ([RFC 6762 §9](https://www.rfc-editor.org/rfc/rfc6762#section-9)) |
-| `unresolved-srv-target` (warning when NSEC denies both A and AAAA, else info) | a live SRV target whose addresses mex couldn't resolve over mDNS. Not raised when the service's own NSEC denies both ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)) |
-| `shared-flush` (error) | shared PTR with the cache-flush bit set ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST NOT) |
-| `no-flush` (warning in a response's Answer or Additional section, else info) | unique SRV/TXT record without the cache-flush bit ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST) |
-| `unicast-style-response` (error, warning or info) | response carrying a unicast DNS record: ANY is an error ([RFC 1035 §3.2.3](https://www.rfc-editor.org/rfc/rfc1035#section-3.2.3)), SOA a warning, or info for a name outside mDNS domains such as a router's `fritz.box` unless it's in the Authority section ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1), [§12](https://www.rfc-editor.org/rfc/rfc6762#section-12)) |
-| `unsupported-type` (warning) | response carrying another out-of-scope record type, such as MX or an unknown `TYPEnn` ([RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)) |
-| `nsec-inverted-bitmap` (info) | instance NSEC listing the *missing* address types instead of the existing ones, as older python-zeroconf does. mex still honours it ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)) |
-| `unsupported-question` (info) | question for an out-of-scope type. ANY questions are probes and stay quiet ([RFC 6762 §12](https://www.rfc-editor.org/rfc/rfc6762#section-12), [RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)) |
-| `query-rate-limit` (warning) | querier repeated a question on one link within a second. Probes and one-shot queriers are exempt ([RFC 6762 §5.2](https://www.rfc-editor.org/rfc/rfc6762#section-5.2), MUST) |
-| `multicast-storm` (warning) | responder sent multicast responses less than a second apart for at least 10 s ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT) |
-| `query-aa-bit` (warning) | query with the Authoritative Answer bit set ([RFC 6762 §18.4](https://www.rfc-editor.org/rfc/rfc6762#section-18.4), MUST) |
-| `misplaced-known-answer` (warning) | query carrying known answers in its Additional section instead of its Answer section, so responders answer anyway ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1)) |
-| `known-answer-ignored` (warning) | responder multicast a record that every query on that link in the second before listed as a known answer ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1), MUST NOT) |
-| `ttl-low` / `ttl-high` (warning) | TTL below 10 s or above 7200 s. Known answers, which carry the querier's remaining TTL, aren't checked ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
-| `ttl-mismatch` (info) | service PTR at 120 s or less instead of 4500 s ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
-| `ttl-unstable` (warning) | same name and type announced with different original TTLs ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10)) |
-| `srv-target` (warning when malformed, else info) | SRV target malformed, outside mDNS, or `.` (service not available) ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)) |
-| `txt-oversize` (warning) | TXT record over 1300 bytes ([RFC 6763 §6.2](https://www.rfc-editor.org/rfc/rfc6763#section-6.2), SHOULD NOT) |
+| Finding | Severity | Meaning |
+| --- | --- | --- |
+| `non-utf8-name` | warning | a record's name, or a name in its data such as an SRV target, with bytes that aren't valid UTF-8 ([RFC 6762 §16](https://www.rfc-editor.org/rfc/rfc6762#section-16), MUST NOT) |
+| `type-format` | warning | malformed service type, subtype or enumerated type ([RFC 6763 §7](https://www.rfc-editor.org/rfc/rfc6763#section-7), MUST) |
+| `enum-subtype` | warning | subtype listed in service enumeration instead of a base type ([RFC 6763 §9](https://www.rfc-editor.org/rfc/rfc6763#section-9)) |
+| `conflicting-answers` | warning, or info for shared records outside mDNS domains | responders on one link announce different A or AAAA sets for the same hostname. On that link, one device on several transports or NICs counts as one responder ([RFC 6762 §9](https://www.rfc-editor.org/rfc/rfc6762#section-9)) |
+| `unresolved-srv-target` | warning when NSEC denies both A and AAAA, else info | a live SRV target whose addresses mex couldn't resolve over mDNS. Not raised when the service's own NSEC denies both ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)) |
+| `shared-flush` | error | shared PTR with the cache-flush bit set ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST NOT) |
+| `no-flush` | warning in a response's Answer or Additional section, else info | unique SRV/TXT record without the cache-flush bit ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST) |
+| `unicast-style-response` | error, warning or info | response carrying a unicast DNS record: ANY is an error ([RFC 1035 §3.2.3](https://www.rfc-editor.org/rfc/rfc1035#section-3.2.3)), SOA a warning, or info for a name outside mDNS domains such as a router's `fritz.box` unless it's in the Authority section ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1), [§12](https://www.rfc-editor.org/rfc/rfc6762#section-12)) |
+| `unsupported-type` | warning | response carrying another out-of-scope record type, such as MX or an unknown `TYPEnn` ([RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)) |
+| `nsec-inverted-bitmap` | info | instance NSEC listing the *missing* address types instead of the existing ones, as older python-zeroconf does. mex still honours it ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)) |
+| `unsupported-question` | info | question for an out-of-scope type. ANY questions are probes and stay quiet ([RFC 6762 §12](https://www.rfc-editor.org/rfc/rfc6762#section-12), [RFC 6763 §12](https://www.rfc-editor.org/rfc/rfc6763#section-12)) |
+| `query-rate-limit` | warning | querier repeated a question on one link within a second. Probes and one-shot queriers are exempt ([RFC 6762 §5.2](https://www.rfc-editor.org/rfc/rfc6762#section-5.2), MUST) |
+| `multicast-storm` | warning | responder sent multicast responses less than a second apart for at least 10 s ([RFC 6762 §6](https://www.rfc-editor.org/rfc/rfc6762#section-6), MUST NOT) |
+| `query-aa-bit` | warning | query with the Authoritative Answer bit set ([RFC 6762 §18.4](https://www.rfc-editor.org/rfc/rfc6762#section-18.4), MUST) |
+| `misplaced-known-answer` | warning | query carrying known answers in its Additional section instead of its Answer section, so responders answer anyway ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1)) |
+| `known-answer-ignored` | warning | responder multicast a record that every query on that link in the second before listed as a known answer ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1), MUST NOT) |
+| `ttl-low` / `ttl-high` | warning | TTL below 10 s or above 7200 s. Known answers, which carry the querier's remaining TTL, aren't checked ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
+| `ttl-mismatch` | info | service PTR at 120 s or less instead of 4500 s ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
+| `ttl-unstable` | warning | same name and type announced with different original TTLs ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10)) |
+| `srv-target` | warning when malformed, else info | SRV target malformed, outside mDNS, or `.` (service not available) ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)) |
+| `txt-oversize` | warning | TXT record over 1300 bytes ([RFC 6763 §6.2](https://www.rfc-editor.org/rfc/rfc6763#section-6.2), SHOULD NOT) |
 
 ### Out-of-scope types
 
