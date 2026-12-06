@@ -1105,3 +1105,30 @@ fn the_unattributed_row_matches_its_findings_scope_as_shown() {
         .iter()
         .any(|it| matches!(it, DisplayItem::Unattributed)));
 }
+
+
+
+
+
+
+#[test]
+fn a_scheduler_row_with_no_due_matches_no_interface() {
+    // A transmit hold pauses the continuous interests: no due, so the
+    // IFACES cell reads `—` and the filter matches no interface.
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    let paused = |app: &App| {
+        app.scheduler_rows()
+            .into_iter()
+            .filter(|r| r.timer == "paused")
+            .count()
+    };
+    assert!(paused(&app) > 0);
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "eth0");
+    assert_eq!(paused(&app), 0, "a paused row asks no interface");
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "paused");
+    assert!(paused(&app) > 0);
+}
