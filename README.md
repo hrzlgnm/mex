@@ -340,7 +340,8 @@ Findings sit next to what they're about:
   them on each source's row.
 - Findings about a whole service sit in a `service` block at the top of
   the Answers pane (`enumeration` on the enumeration entry). Findings
-  about its host sit in a `host <name>` block, on every service of that
+  about its host sit under the matching record row, or in a
+  `host <name>` block when no row carries them, on every service of that
   host.
 - Findings with no owner go under `(unattributed)` in the Hosts pane.
 - Hosts-pane entries carry a `[<worst icon> N]` badge, and the Answers
