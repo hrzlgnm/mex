@@ -344,7 +344,7 @@ Findings sit next to what they're about:
   `host <name>` block when no row carries them, on every service of that
   host.
 - Findings with no owner go under `(unattributed)` in the Hosts pane.
-- Hosts-pane entries carry a `[<worst icon> N]` badge, and the Answers
+- Hosts-pane entries with findings carry a `[<worst icon> N]` badge, and the Answers
   and Questions titles add `· <worst icon> N`.
 - The cursor skips finding rows.
 
