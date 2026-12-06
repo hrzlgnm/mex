@@ -15,7 +15,13 @@ pub(super) fn draw_service_list(
     // Gone hosts (#531) once per frame: for the sort, the headers and
     // the title alike.
     let gone_hosts = app.gone_hosts();
-    let items = app.display_items_with(&gone_hosts);
+    let groups = app.host_groups_with(&gone_hosts);
+    let items = app.flatten_groups(&groups);
+    // Header counts from the same pass: what each group lists.
+    let counts: std::collections::HashMap<&str, usize> = groups
+        .iter()
+        .map(|(label, members)| (label.as_str(), members.len()))
+        .collect();
     let anomaly_counts = App::anomaly_counts_in(found);
 
     // An Instance is last in its group if the next row is not another
@@ -39,7 +45,7 @@ pub(super) fn draw_service_list(
                     let collapsed = app.is_host_collapsed(label);
                     let glyph = if collapsed { "▸" } else { "▾" };
                     let display = app.host_display_name(label);
-                    let count = app.host_service_count(label);
+                    let count = counts.get(label.as_str()).copied().unwrap_or(0);
                     let addrs = app.host_addresses(label);
                     let addr_suffix = match addrs.as_slice() {
                         [] => String::new(),

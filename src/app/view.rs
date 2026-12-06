@@ -70,6 +70,15 @@ impl App {
     /// `display_items` with the gone hosts (#531) already known, so a
     /// frame that also marks the headers finds them once.
     pub fn display_items_with(&self, gone: &HashSet<String>) -> Vec<DisplayItem> {
+        self.flatten_groups(&self.host_groups_with(gone))
+    }
+
+    /// The Hosts pane's groups in display order, each with the rows the
+    /// quick filter (#618) leaves it, before folding: a group whose
+    /// header matches keeps every row, one whose header doesn't keeps
+    /// its matching rows, and one with neither drops out; nothing is
+    /// reordered. A header counts its group's rows.
+    pub fn host_groups_with(&self, gone: &HashSet<String>) -> Vec<HostGroup> {
         struct G {
             label: String,
             indices: Vec<usize>,
@@ -87,23 +96,15 @@ impl App {
             }
         }
 
-        let mut items = Vec::new();
-        // Enumeration group first: global browse state, always present so
-        // our own enumeration demand has a home even before any answer.
-        // A filter (#618) keeps a group whose header matches, whole, or
-        // the matching rows of one whose header doesn't; it drops the
-        // rest, the enumeration group included, and never reorders.
+        let hosts = HostFields::default();
+        let mut out = Vec::new();
         let mut push_group = |label: &str, members: Vec<DisplayItem>| {
-            let Some(kept) = self.filter_group(label, members) else {
-                return;
-            };
-            items.push(DisplayItem::Host {
-                label: label.to_string(),
-            });
-            if !self.collapsed_hosts.contains(label) {
-                items.extend(kept);
+            if let Some(kept) = self.filter_group(label, members, &hosts) {
+                out.push((label.to_string(), kept));
             }
         };
+        // Enumeration group first: global browse state, always present so
+        // our own enumeration demand has a home even before any answer.
         push_group(ENUM_HOST, self.enum_members());
         // Unknown hosts (empty key) sort last; gone hosts (#531) after
         // the live ones, so the live network stays on top.
@@ -126,6 +127,21 @@ impl App {
         // exist, so a clean network shows no extra entry.
         if self.has_unattributed() {
             push_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed]);
+        }
+        out
+    }
+
+    /// The Hosts pane's rows: each group's header, then its rows unless
+    /// it is folded.
+    pub fn flatten_groups(&self, groups: &[HostGroup]) -> Vec<DisplayItem> {
+        let mut items = Vec::new();
+        for (label, members) in groups {
+            items.push(DisplayItem::Host {
+                label: label.clone(),
+            });
+            if !self.collapsed_hosts.contains(label) {
+                items.extend(members.iter().cloned());
+            }
         }
         items
     }
@@ -802,25 +818,18 @@ impl App {
     }
 
     /// Rows the group `key` lists, as the filter (#618) leaves them:
-    /// the count its header shows, folded or not.
+    /// the count its header shows, folded or not. The pane reads the
+    /// counts off `host_groups_with` instead.
+    #[cfg(test)]
     pub fn host_service_count(&self, key: &str) -> usize {
-        let members = if key == ENUM_HOST {
-            self.enum_members()
-        } else if key == UNATTRIBUTED_HOST {
-            vec![DisplayItem::Unattributed]
-        } else {
-            self.services
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| Self::host_key(&s.hostname) == key)
-                .map(|(index, _)| DisplayItem::Instance { index })
-                .collect()
-        };
-        self.filter_group(key, members).map_or(0, |kept| kept.len())
+        self.host_groups_with(&self.gone_hosts())
+            .into_iter()
+            .find(|(label, _)| label == key)
+            .map_or(0, |(_, members)| members.len())
     }
 
     /// The enumeration group's rows, unfiltered.
-    fn enum_members(&self) -> Vec<DisplayItem> {
+    pub(super) fn enum_members(&self) -> Vec<DisplayItem> {
         (0..self.enum_entries.len())
             .map(|index| DisplayItem::Enum { index })
             .collect()

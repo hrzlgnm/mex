@@ -4,6 +4,7 @@
 use crate::browse::rtype;
 use denials::AddressDenials;
 pub use filter::FilterQuery;
+use filter::HostFields;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
 use std::cell::{Cell, RefCell};
@@ -68,6 +69,9 @@ pub enum DisplayItem {
     /// whose evidence names no known service, host or enumeration row.
     Unattributed,
 }
+
+/// One Hosts-pane group: its header label and the rows it lists.
+pub type HostGroup = (String, Vec<DisplayItem>);
 
 /// Row selected by the j/k cursor in the Records table.
 pub enum DetailEntry<'a> {

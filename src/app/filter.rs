@@ -166,6 +166,7 @@ impl App {
     /// left to select, the right panes would otherwise keep showing it.
     /// A target hidden only by folding stays, as without a filter.
     fn drop_filtered_out_detail(&mut self) {
+        let hosts = HostFields::default();
         let mut dropped = false;
         if let Some((ty, inst)) = &self.sticky_key {
             let shown = self
@@ -174,7 +175,7 @@ impl App {
                 .position(|s| &s.service_type == ty && &s.instance == inst)
                 .is_some_and(|index| {
                     let label = Self::host_key(&self.services[index].hostname);
-                    self.filter_group(&label, vec![DisplayItem::Instance { index }])
+                    self.filter_group(&label, vec![DisplayItem::Instance { index }], &hosts)
                         .is_some()
                 });
             if !shown {
@@ -188,7 +189,7 @@ impl App {
                 .iter()
                 .position(|e| &e.name == name)
                 .is_some_and(|index| {
-                    self.filter_group(ENUM_HOST, vec![DisplayItem::Enum { index }])
+                    self.filter_group(ENUM_HOST, vec![DisplayItem::Enum { index }], &hosts)
                         .is_some()
                 });
             if !shown {
@@ -198,7 +199,7 @@ impl App {
         }
         if self.sticky_unattributed
             && self
-                .filter_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed])
+                .filter_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed], &hosts)
                 .is_none()
         {
             self.sticky_unattributed = false;
@@ -241,22 +242,30 @@ impl App {
         &self,
         label: &str,
         members: Vec<DisplayItem>,
+        hosts: &HostFields,
     ) -> Option<Vec<DisplayItem>> {
         let query = &self.view_state.main_filter;
-        if query.is_empty() || query.matches(&self.header_fields(label)) {
+        if query.is_empty() || query.matches(&self.header_fields(label, hosts)) {
             return Some(members);
         }
         let kept: Vec<DisplayItem> = members
             .into_iter()
-            .filter(|it| query.matches(&self.item_fields(it)))
+            .filter(|it| query.matches(&self.item_fields(it, hosts)))
             .collect();
         (!kept.is_empty()).then_some(kept)
     }
 
     /// What a host header shows: its display name, key and addresses.
-    fn header_fields(&self, label: &str) -> Vec<String> {
+    fn header_fields(&self, label: &str, hosts: &HostFields) -> Vec<String> {
+        if let Some(fields) = hosts.0.borrow().get(label) {
+            return fields.clone();
+        }
         let mut fields = vec![self.host_display_name(label), label.to_string()];
         fields.extend(self.host_addresses(label));
+        hosts
+            .0
+            .borrow_mut()
+            .insert(label.to_string(), fields.clone());
         fields
     }
 
@@ -264,9 +273,9 @@ impl App {
     /// short), subtypes, host, port, TXT data and its hosts' addresses;
     /// an enumeration row's name and PTR targets; the `(unattributed)`
     /// row's findings as rendered.
-    fn item_fields(&self, item: &DisplayItem) -> Vec<String> {
+    fn item_fields(&self, item: &DisplayItem, hosts: &HostFields) -> Vec<String> {
         match item {
-            DisplayItem::Host { label } => self.header_fields(label),
+            DisplayItem::Host { label } => self.header_fields(label, hosts),
             DisplayItem::Instance { index } => {
                 let s = &self.services[*index];
                 let mut fields = vec![
@@ -274,8 +283,6 @@ impl App {
                     s.service_type.clone(),
                     Self::short_service_type(&s.service_type),
                     s.hostname.clone(),
-                    Self::host_key(&s.hostname),
-                    self.host_display_name(&Self::host_key(&s.hostname)),
                     s.port.to_string(),
                 ];
                 fields.extend(
@@ -290,8 +297,14 @@ impl App {
                         .filter(|r| r.rtype == rtype::TXT)
                         .map(|r| r.rdata.clone()),
                 );
-                for host in self.service_hosts(s) {
-                    fields.extend(self.host_addresses(&Self::host_key(&host)));
+                // Its host's header fields (display name, key,
+                // addresses), and those of every live SRV target.
+                let mut keys = vec![Self::host_key(&s.hostname)];
+                keys.extend(self.service_hosts(s).iter().map(|h| Self::host_key(h)));
+                keys.sort();
+                keys.dedup();
+                for key in keys {
+                    fields.extend(self.header_fields(&key, hosts));
                 }
                 fields
             }
@@ -313,6 +326,13 @@ impl App {
         }
     }
 }
+
+/// One list build's host header fields (display name, key, addresses),
+/// each host looked up once: both lookups walk every service, so asking
+/// them per row would make a build quadratic in the services. Lives for
+/// one build only, so it never serves stale data.
+#[derive(Default)]
+pub(super) struct HostFields(RefCell<HashMap<String, Vec<String>>>);
 
 /// A Hosts row by name rather than position.
 #[derive(PartialEq, Eq)]
