@@ -821,6 +821,37 @@ fn a_type_with_nothing_left_after_shortening_keeps_its_label() {
 }
 
 #[test]
+fn the_scheduler_matches_only_the_interfaces_a_partial_row_asks() {
+    // The SRV asks only wlan0 (#510); the PTR asks everywhere.
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0", "wlan0"], 120);
+    let is_srv = |r: &SchedulerRow| r.rtype_str == "SRV" && r.timer == "continuous";
+    let is_ptr = |r: &SchedulerRow| r.rtype_str == "PTR" && r.name == "_http._tcp.local.";
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "wlan0");
+    let rows = app.scheduler_rows();
+    assert!(rows.iter().any(is_srv), "{rows:?}");
+    assert!(rows.iter().any(is_ptr), "{rows:?}");
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "eth0");
+    let rows = app.scheduler_rows();
+    assert!(
+        !rows.iter().any(is_srv),
+        "the SRV doesn't ask eth0: {rows:?}"
+    );
+    assert!(rows.iter().any(is_ptr), "{rows:?}");
+}
+
+#[test]
+fn help_with_no_match_says_so() {
+    let mut app = App::new().unwrap();
+    press(&mut app, KeyCode::Char('?'));
+    filter(&mut app, "zzzzzz");
+    assert!(app.help_sections().is_empty());
+    let text = screen(&app, 120, 40).join("\n");
+    assert!(text.contains("No matches"), "{text}");
+}
+
+#[test]
 fn an_enumeration_row_matches_its_targets_as_the_answers_pane_shows_them() {
     let mut app = two_hosts();
     ingest(
