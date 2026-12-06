@@ -112,8 +112,10 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App, body: Rect
     }
     if body.is_empty() {
         body.push(
-            Row::new(vec![Cell::from("No addresses yet").column_span(3)])
-                .style(Style::default().fg(Color::Gray)),
+            Row::new(vec![
+                Cell::from(empty_text(app, "No addresses yet")).column_span(3)
+            ])
+            .style(Style::default().fg(Color::Gray)),
         );
     }
 

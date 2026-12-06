@@ -57,6 +57,12 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App, body: Rect) {
             ]));
         }
     }
+    if body.is_empty() {
+        body.push(
+            Row::new(vec![Cell::from(empty_text(app, "")).column_span(2)])
+                .style(Style::default().fg(Color::Gray)),
+        );
+    }
 
     let mut title = String::from(" Help");
     if viewport > 0 && total > viewport {

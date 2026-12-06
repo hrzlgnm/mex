@@ -155,6 +155,9 @@ impl App {
             match key.code {
                 KeyCode::Esc => *overlay.shown(&mut self.view_state) = false,
                 KeyCode::Char('q') => self.running = false,
+                // The overlay's own quick filter (#618).
+                KeyCode::Char('/') if no_ctrl_alt => self.start_filter(),
+                KeyCode::Char('n') | KeyCode::Char('N') if no_ctrl_alt => self.clear_filter(),
                 _ => overlay.offsets(&self.layout).navigate(key),
             }
             return;
@@ -164,8 +167,8 @@ impl App {
             self.toggle_collapse_all();
             return;
         }
-        // The Hosts quick filter (#618), from any pane: `/` edits it,
-        // `n` clears it.
+        // The main view's quick filter (#618), from any pane: `/` edits
+        // it, `n` clears it.
         if no_ctrl_alt {
             match key.code {
                 KeyCode::Char('/') => return self.start_filter(),
@@ -1325,6 +1328,11 @@ impl Overlay {
             Overlay::AddressBook => &mut view_state.show_address_book,
             Overlay::Help => &mut view_state.show_help,
         }
+    }
+
+    /// Back to the top, after a query change (#618); the pan stays.
+    pub(super) fn reset_scroll(self, layout: &Layout) {
+        self.offsets(layout).scroll.set(0);
     }
 
     fn offsets(self, layout: &Layout) -> OverlayOffsets<'_> {

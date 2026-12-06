@@ -5,6 +5,7 @@
 //! assertions on the item list the pane draws.
 
 use super::*;
+use crate::app::FilterQuery;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 fn announce(app: &mut App, instance: &str, stype: &str, host: &str, port: u16) {
@@ -133,7 +134,7 @@ fn slash_narrows_the_list_as_you_type() {
     assert_eq!(instances(&app).len(), 3);
     filter(&mut app, "nas");
     assert!(app.filter_editing());
-    assert_eq!(app.main_filter().text(), "nas");
+    assert_eq!(app.filter_of(None).text(), "nas");
     // `nas.local` matches as a header: its whole group stays.
     assert_eq!(instances(&app), ["NAS Share", "NAS Web"]);
     type_str(&mut app, " web");
@@ -149,13 +150,13 @@ fn enter_keeps_the_filter_and_esc_clears_it() {
     assert_eq!(instances(&app), ["Office Printer"]);
     // Applied, `j` moves again rather than typing.
     press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.main_filter().text(), "ipp");
+    assert_eq!(app.filter_of(None).text(), "ipp");
 
     press(&mut app, KeyCode::Char('/'));
     type_str(&mut app, "x");
     press(&mut app, KeyCode::Esc);
     assert!(!app.filter_editing());
-    assert!(app.main_filter().text().is_empty());
+    assert!(app.filter_of(None).text().is_empty());
     assert_eq!(instances(&app).len(), 3);
     assert!(app.running, "Esc cancels the filter, it doesn't quit");
 }
@@ -166,7 +167,7 @@ fn n_clears_an_applied_filter() {
     filter(&mut app, "ipp");
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('n'));
-    assert!(app.main_filter().text().is_empty());
+    assert!(app.filter_of(None).text().is_empty());
     assert_eq!(instances(&app).len(), 3);
 }
 
@@ -183,7 +184,7 @@ fn backspace_widens_the_filter_again() {
 fn every_printable_key_is_text_while_editing() {
     let mut app = two_hosts();
     filter(&mut app, "q?dsaFj*n/");
-    assert_eq!(app.main_filter().text(), "q?dsaFj*n/");
+    assert_eq!(app.filter_of(None).text(), "q?dsaFj*n/");
     assert!(app.running);
     assert!(app.open_overlay().is_none());
     assert!(app.findings_enabled);
@@ -481,6 +482,219 @@ fn a_long_query_keeps_its_end_visible_in_the_header() {
     assert!(text.contains("tail-end▏"), "{text}");
 }
 
+// The overlays: each keeps its own query.
+
+fn diag_keys(app: &App) -> Vec<String> {
+    app.diagnostics_rows().into_iter().map(|(k, _)| k).collect()
+}
+
+#[test]
+fn each_surface_keeps_its_own_query() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    let all = diag_keys(&app).len();
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(
+        diag_keys(&app).len(),
+        all,
+        "the main filter leaves diagnostics alone"
+    );
+    assert!(app.active_filter().is_empty());
+    filter(&mut app, "packets");
+    press(&mut app, KeyCode::Enter);
+    assert!(diag_keys(&app).len() < all);
+    // Closing keeps the overlay's query; the main view's comes back.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.active_filter().text(), "nas");
+    assert_eq!(instances(&app), ["NAS Share", "NAS Web"]);
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(app.active_filter().text(), "packets");
+    // `n` clears only the overlay's.
+    press(&mut app, KeyCode::Char('n'));
+    assert_eq!(diag_keys(&app).len(), all);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.active_filter().text(), "nas");
+}
+
+#[test]
+fn diagnostics_keeps_a_matching_section_whole_and_prunes_the_rest() {
+    let mut app = two_hosts();
+    let rows = app.diagnostics_rows();
+    // The first section and its rows.
+    let first = rows.iter().position(|(_, v)| v.is_empty()).unwrap();
+    let title = rows[first].0.clone();
+    let len = rows[first + 1..]
+        .iter()
+        .take_while(|(_, v)| !v.is_empty())
+        .count();
+    press(&mut app, KeyCode::Char('d'));
+    filter(&mut app, &title);
+    let kept = app.diagnostics_rows();
+    let at = kept.iter().position(|(k, _)| *k == title).unwrap();
+    assert_eq!(
+        kept[at + 1..]
+            .iter()
+            .take_while(|(_, v)| !v.is_empty())
+            .count(),
+        len,
+        "a matching title keeps every row: {kept:?}"
+    );
+    // A row match keeps its section header and drops sections with none.
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "packets");
+    let kept = app.diagnostics_rows();
+    assert!(!kept.is_empty());
+    for (i, (_, v)) in kept.iter().enumerate() {
+        if v.is_empty() {
+            let has_rows = kept.get(i + 1).is_some_and(|(_, v)| !v.is_empty());
+            assert!(has_rows || FilterQuery::new("packets").matches(&[&kept[i].0]));
+        } else {
+            assert!(
+                FilterQuery::new("packets").matches(&[&kept[i].0, &kept[i].1])
+                    || kept[..i]
+                        .iter()
+                        .rev()
+                        .find(|(_, v)| v.is_empty())
+                        .is_some_and(|(k, _)| FilterQuery::new("packets").matches(&[k])),
+                "{kept:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_overlay_with_no_match_says_so() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('d'));
+    filter(&mut app, "zzzzzz");
+    assert!(app.diagnostics_rows().is_empty());
+    let text = screen(&app, 120, 40).join("\n");
+    assert!(text.contains("No matches"), "{text}");
+    assert!(text.contains("filter: zzzzzz"), "{text}");
+}
+
+#[test]
+fn the_overlay_toggle_is_text_while_editing() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('d'));
+    filter(&mut app, "das?q");
+    assert!(app.view_state.show_diagnostics, "still open");
+    assert!(app.running);
+    assert_eq!(app.active_filter().text(), "das?q");
+    // Esc cancels the edit (clearing it) before it closes the overlay.
+    press(&mut app, KeyCode::Esc);
+    assert!(app.view_state.show_diagnostics);
+    assert!(app.active_filter().is_empty());
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.view_state.show_diagnostics);
+}
+
+#[test]
+fn a_query_change_scrolls_the_overlay_to_the_top_and_keeps_the_pan() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('d'));
+    app.layout.diagnostics_scroll.set(7);
+    app.layout.diagnostics_hscroll.set(3);
+    filter(&mut app, "p");
+    assert_eq!(app.layout.diagnostics_scroll.get(), 0);
+    assert_eq!(app.layout.diagnostics_hscroll.get(), 3);
+    // The mouse wheel still scrolls the filtered overlay.
+    app.mouse_wheel(1);
+    assert_eq!(app.layout.diagnostics_scroll.get(), 1);
+}
+
+#[test]
+fn the_scheduler_filters_rows_and_recounts_sections() {
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    let all = app.scheduler_rows();
+    assert!(all.iter().any(|r| r.rtype_str == "PTR"));
+    assert!(all.iter().any(|r| r.rtype_str == "SRV"));
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "test._http");
+    let rows = app.scheduler_rows();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|r| r.rtype_str != "PTR"), "{rows:?}");
+    assert!(rows.len() < all.len());
+    let text = screen(&app, 140, 40).join("\n");
+    // Each remaining section counts the rows it lists.
+    for timer in ["continuous", "cache refresh"] {
+        let n = rows.iter().filter(|r| r.timer == timer).count();
+        assert!(
+            n == 0 || text.contains(&format!("{timer} ({n})")),
+            "{timer} counts {n}: {text}"
+        );
+    }
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "nothing-like-this");
+    assert!(app.scheduler_rows().is_empty());
+    let text = screen(&app, 140, 40).join("\n");
+    assert!(text.contains("No matches"), "{text}");
+}
+
+#[test]
+fn the_address_book_keeps_an_entry_whole_or_its_matching_owners() {
+    let mut app = super::address_book_overlay::two_link_app();
+    press(&mut app, KeyCode::Char('a'));
+    // The address is the entry's header: both links' entries, whole.
+    filter(&mut app, "192.168.1.9");
+    let entries = app.address_book_entries();
+    assert_eq!(entries.len(), 2);
+    // An owner name keeps only the entry (and owner) naming it.
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "repeater");
+    let entries = app.address_book_entries();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].iface, "eth0");
+    assert!(entries[0]
+        .owners
+        .iter()
+        .all(|o| o.name.eq_ignore_ascii_case("Repeater.local")));
+    // The interfaces are part of the header: wlan0's entry, and eth0's
+    // since it lists `also wlan0`.
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "wlan0");
+    let entries = app.address_book_entries();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(|e| e.owners.len() == 1));
+    // `also`, as the header draws it, keeps the entries that list one.
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "also");
+    let entries = app.address_book_entries();
+    assert!(!entries.is_empty());
+    assert!(entries.iter().all(|e| !e.also_on.is_empty()));
+    // `ttl`, in every title, keeps every entry whole.
+    press(&mut app, KeyCode::Esc);
+    let all = app.address_book_entries();
+    filter(&mut app, "ttl");
+    assert_eq!(app.address_book_entries(), all);
+}
+
+#[test]
+fn help_keeps_a_matching_section_whole_or_its_matching_rows() {
+    let mut app = App::new().unwrap();
+    press(&mut app, KeyCode::Char('?'));
+    let all = app.help_sections();
+    let hex = all.iter().find(|s| s.title == "Hex").unwrap().rows.len();
+    filter(&mut app, "hex");
+    let kept = app.help_sections();
+    let hex_kept = kept.iter().find(|s| s.title == "Hex").unwrap();
+    assert_eq!(hex_kept.rows.len(), hex, "the title keeps every row");
+    // Rows of other sections that mention it stay, alone.
+    assert!(kept.len() < all.len());
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "manual");
+    let kept = app.help_sections();
+    assert!(kept.iter().all(|s| !s.rows.is_empty()));
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "fg resumes");
+    let kept = app.help_sections();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].title, "Global");
+    assert_eq!(kept[0].rows.len(), 1);
+    assert_eq!(kept[0].rows[0].keys, "Ctrl+Z");
+}
+
 #[test]
 fn ctrl_and_alt_chords_leave_the_query_alone_while_editing() {
     let mut app = two_hosts();
@@ -494,7 +708,7 @@ fn ctrl_and_alt_chords_leave_the_query_alone_while_editing() {
         for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
             press_with(&mut app, code, modifiers);
             assert!(app.filter_editing(), "{code:?} {modifiers:?}");
-            assert_eq!(app.main_filter().text(), "nas", "{code:?} {modifiers:?}");
+            assert_eq!(app.filter_of(None).text(), "nas", "{code:?} {modifiers:?}");
         }
     }
     // Ctrl+Alt together is AltGr only for a character: other keys with
@@ -503,7 +717,7 @@ fn ctrl_and_alt_chords_leave_the_query_alone_while_editing() {
         let modifiers = KeyModifiers::CONTROL | KeyModifiers::ALT;
         press_with(&mut app, code, modifiers);
         assert!(app.filter_editing(), "{code:?}");
-        assert_eq!(app.main_filter().text(), "nas", "{code:?}");
+        assert_eq!(app.filter_of(None).text(), "nas", "{code:?}");
     }
 }
 
@@ -538,6 +752,65 @@ fn a_narrow_header_drops_the_counters_for_the_query() {
 }
 
 #[test]
+fn the_scheduler_matches_the_interfaces_a_row_shows() {
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    // The enumeration PTR asks everywhere (empty `ifaces`): the overlay
+    // shows every usable interface, and so does the filter.
+    let ptr = app
+        .scheduler_rows()
+        .into_iter()
+        .find(|r| r.rtype_str == "PTR" && r.due_in_secs.is_some())
+        .expect("a due PTR row");
+    assert!(ptr.ifaces.is_empty());
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "eth0");
+    assert!(app
+        .scheduler_rows()
+        .iter()
+        .any(|r| r.rtype_str == "PTR" && r.name == ptr.name));
+}
+
+#[test]
+fn the_address_book_matches_an_unresolved_interface_label() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('a'));
+    // Heard with no interface name: the entry reads `if#0`.
+    assert!(app
+        .address_book_entries()
+        .iter()
+        .any(|e| e.iface_text() == "if#0"));
+    filter(&mut app, "if#0");
+    assert!(!app.address_book_entries().is_empty());
+}
+
+#[test]
+fn the_address_book_matches_the_drawn_marker_and_source() {
+    let mut app = App::new().unwrap();
+    super::per_iface::pin_ifaces(&mut app, &["eth0"]);
+    ingest(
+        &mut app,
+        &on_iface(
+            from(
+                raw_record("Host.local.", rtype::AAAA, "AAAA", "fd00::7", 120),
+                "[fe80::7]:5353",
+            ),
+            "eth0",
+            2,
+        ),
+    );
+    press(&mut app, KeyCode::Char('a'));
+    // The section header's marker, as drawn.
+    filter(&mut app, "~fe80::7");
+    assert_eq!(app.address_book_entries().len(), 1);
+    // The owner's SOURCE cell, as drawn.
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "fe80::7%eth0");
+    let entries = app.address_book_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].owners.len(), 1);
+}
+
+#[test]
 fn other_keys_do_nothing_while_editing() {
     let mut app = two_hosts();
     filter(&mut app, "nas");
@@ -546,7 +819,7 @@ fn other_keys_do_nothing_while_editing() {
     for code in [KeyCode::Tab, KeyCode::Up, KeyCode::Down, KeyCode::PageDown] {
         press(&mut app, code);
         assert!(app.filter_editing(), "{code:?}");
-        assert_eq!(app.main_filter().text(), "nas", "{code:?}");
+        assert_eq!(app.filter_of(None).text(), "nas", "{code:?}");
         assert_eq!(app.view_state.focus, focus, "{code:?}");
         assert_eq!(app.view_state.selected_display, selected, "{code:?}");
     }
@@ -556,6 +829,37 @@ fn other_keys_do_nothing_while_editing() {
 fn a_type_with_nothing_left_after_shortening_keeps_its_label() {
     assert_eq!(App::short_service_type("_http._tcp.local."), "http.tcp");
     assert_eq!(App::short_service_type("."), ".");
+}
+
+#[test]
+fn the_scheduler_matches_only_the_interfaces_a_partial_row_asks() {
+    // The SRV asks only wlan0 (#510); the PTR asks everywhere.
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0", "wlan0"], 120);
+    let is_srv = |r: &SchedulerRow| r.rtype_str == "SRV" && r.timer == "continuous";
+    let is_ptr = |r: &SchedulerRow| r.rtype_str == "PTR" && r.name == "_http._tcp.local.";
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "wlan0");
+    let rows = app.scheduler_rows();
+    assert!(rows.iter().any(is_srv), "{rows:?}");
+    assert!(rows.iter().any(is_ptr), "{rows:?}");
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "eth0");
+    let rows = app.scheduler_rows();
+    assert!(
+        !rows.iter().any(is_srv),
+        "the SRV doesn't ask eth0: {rows:?}"
+    );
+    assert!(rows.iter().any(is_ptr), "{rows:?}");
+}
+
+#[test]
+fn help_with_no_match_says_so() {
+    let mut app = App::new().unwrap();
+    press(&mut app, KeyCode::Char('?'));
+    filter(&mut app, "zzzzzz");
+    assert!(app.help_sections().is_empty());
+    let text = screen(&app, 120, 40).join("\n");
+    assert!(text.contains("No matches"), "{text}");
 }
 
 #[test]
@@ -702,7 +1006,7 @@ fn shifted_n_clears_the_filter_too() {
     filter(&mut app, "nas");
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('N'));
-    assert!(app.main_filter().is_empty());
+    assert!(app.filter_of(None).is_empty());
 }
 
 #[test]
@@ -787,7 +1091,7 @@ fn altgr_characters_reported_as_ctrl_alt_are_text() {
         KeyCode::Char('@'),
         KeyModifiers::CONTROL | KeyModifiers::ALT,
     );
-    assert_eq!(app.main_filter().text(), "nas@");
+    assert_eq!(app.filter_of(None).text(), "nas@");
 }
 
 #[test]
@@ -811,4 +1115,125 @@ fn the_unattributed_row_matches_its_findings_scope_as_shown() {
         .display_items()
         .iter()
         .any(|it| matches!(it, DisplayItem::Unattributed)));
+}
+
+#[test]
+fn a_scheduler_row_with_no_due_matches_no_interface() {
+    // A transmit hold pauses the continuous interests: no due, so the
+    // IFACES cell reads `—` and the filter matches no interface.
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    let paused = |app: &App| {
+        app.scheduler_rows()
+            .into_iter()
+            .filter(|r| r.timer == "paused")
+            .count()
+    };
+    assert!(paused(&app) > 0);
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "eth0");
+    assert_eq!(paused(&app), 0, "a paused row asks no interface");
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "paused");
+    assert!(paused(&app) > 0);
+}
+
+#[test]
+fn diagnostics_rows_before_any_section_form_their_own_group() {
+    // The overlay's rows open with a section today; rows ahead of the
+    // first one still filter, as a group with no title.
+    let mut app = App::new().unwrap();
+    press(&mut app, KeyCode::Char('d'));
+    filter(&mut app, "lead");
+    let row = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let rows = vec![
+        row("leading", "1"),
+        row("other", "2"),
+        row("Section", ""),
+        row("inside", "3"),
+    ];
+    assert_eq!(app.filter_diagnostics_rows(rows), [row("leading", "1")]);
+}
+
+#[test]
+fn the_scheduler_matches_the_drawn_qu_marker() {
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    let qu = app
+        .scheduler_rows()
+        .into_iter()
+        .find(|r| r.due_in_secs.is_some() && r.qu_ifaces.contains(&"eth0".to_string()))
+        .expect("a due row asking QU on eth0");
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "eth0(QU)");
+    let rows = app.scheduler_rows();
+    assert!(rows
+        .iter()
+        .any(|r| r.name == qu.name && r.rtype_str == qu.rtype_str));
+    assert!(
+        rows.iter()
+            .all(|r| r.qu_ifaces.contains(&"eth0".to_string())),
+        "only rows drawn with the marker: {rows:?}"
+    );
+}
+
+#[test]
+fn the_address_book_title_name_keeps_every_owner() {
+    let mut app = App::new().unwrap();
+    for name in ["Alpha.local.", "Beta.local."] {
+        ingest(
+            &mut app,
+            &raw_record(name, rtype::A, "A", "192.168.1.9", 120),
+        );
+    }
+    let entry = app
+        .address_book_entries()
+        .into_iter()
+        .find(|e| e.owners.len() > 1)
+        .expect("an entry with several owners");
+    let title = entry.display().trim_start_matches('~').to_string();
+    assert!(
+        entry
+            .owners
+            .iter()
+            .any(|o| !FilterQuery::new(&title).matches(&[&o.name, &entry.source_text(o)])),
+        "some owner doesn't match {title} on its own"
+    );
+    press(&mut app, KeyCode::Char('a'));
+    filter(&mut app, &title);
+    let kept = app
+        .address_book_entries()
+        .into_iter()
+        .find(|e| e.address == entry.address && e.iface == entry.iface)
+        .expect("the entry stays");
+    assert_eq!(
+        kept.owners.len(),
+        entry.owners.len(),
+        "a title match keeps the whole entry"
+    );
+}
+
+#[test]
+fn an_overlay_keeps_its_scroll_when_its_query_stays_the_same() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('d'));
+    app.layout.diagnostics_scroll.set(5);
+    press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(app.layout.diagnostics_scroll.get(), 5);
+    // A real change still scrolls back to the top.
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.layout.diagnostics_scroll.get(), 0);
+}
+
+#[test]
+fn shifted_n_clears_an_overlay_filter() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('d'));
+    filter(&mut app, "packets");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('N'));
+    assert!(app.active_filter().is_empty());
+    assert!(app.view_state.show_diagnostics, "still open");
 }

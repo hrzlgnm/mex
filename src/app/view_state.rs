@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use super::{DragMode, FilterQuery, Focus};
+use super::{DragMode, Filters, Focus};
 
 /// What the user is looking at: focus, selection, pane splits, drag and
 /// hover, and the diagnostics overlay.
@@ -53,10 +53,10 @@ pub struct ViewState {
     /// key binding, in every mode. The four overlays are mutually
     /// exclusive: each owns all input while open.
     pub show_help: bool,
-    /// The Hosts pane's quick filter (#618): presentation only.
-    pub main_filter: FilterQuery,
-    /// Whether `/` is editing the filter: keys go to the query until
-    /// Enter applies it or Esc clears it.
+    /// Every surface's quick filter (#618): presentation only.
+    pub filters: Filters,
+    /// Whether `/` is editing the active surface's filter: keys go to
+    /// the query until Enter applies it or Esc clears it.
     pub filter_editing: bool,
 }
 
@@ -77,7 +77,7 @@ impl Default for ViewState {
             show_scheduler: false,
             show_address_book: false,
             show_help: false,
-            main_filter: FilterQuery::default(),
+            filters: Filters::default(),
             filter_editing: false,
         }
     }

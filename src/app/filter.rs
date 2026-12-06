@@ -5,10 +5,14 @@
 //! lists, presentation only. Nothing here reads or changes what mex
 //! browses, asks, caches or analyses.
 //!
-//! The Hosts pane applies it while building its item list
+//! Each surface keeps its own query: the main view, and each overlay.
+//! The Hosts pane applies its query while building its item list
 //! (`App::display_items_with`), so selection, paging, group jumps,
-//! folding and the detail target all see the same filtered list.
+//! folding and the detail target all see the same filtered list; each
+//! overlay's row accessor applies the overlay's, so the overlay's
+//! layout, counts and scrolling see only the rows it lists.
 
+use super::input::Overlay;
 use super::*;
 
 /// One surface's filter query: the text as typed and its terms.
@@ -52,6 +56,26 @@ impl FilterQuery {
                 .iter()
                 .any(|field| Self::term_in(term, field.as_ref()))
         })
+    }
+
+    /// One group's members as the query leaves them: every member when
+    /// the query is empty or the `header` matches, else the matching
+    /// members; `None` when the group drops out (a query matches neither
+    /// its header nor any member).
+    pub fn filter_group<T>(
+        &self,
+        header: &[impl AsRef<str>],
+        members: Vec<T>,
+        fields: impl Fn(&T) -> Vec<String>,
+    ) -> Option<Vec<T>> {
+        if self.is_empty() || self.matches(header) {
+            return Some(members);
+        }
+        let kept: Vec<T> = members
+            .into_iter()
+            .filter(|m| self.matches(&fields(m)))
+            .collect();
+        (!kept.is_empty()).then_some(kept)
     }
 
     /// Whether `term` occurs in `field`, ASCII case folded: a term of up
@@ -100,23 +124,66 @@ impl FilterQuery {
     }
 }
 
-impl App {
-    /// The Hosts pane's filter (#618).
-    pub fn main_filter(&self) -> &FilterQuery {
-        &self.view_state.main_filter
+/// Every surface's query: the main view's (the Hosts pane) and each
+/// overlay's, independent of each other and kept while an overlay is
+/// closed.
+#[derive(Debug, Clone, Default)]
+pub struct Filters {
+    main: FilterQuery,
+    diagnostics: FilterQuery,
+    scheduler: FilterQuery,
+    address_book: FilterQuery,
+    help: FilterQuery,
+}
+
+impl Filters {
+    /// The query of `surface`: an overlay, or `None` for the main view.
+    fn of(&self, surface: Option<Overlay>) -> &FilterQuery {
+        match surface {
+            None => &self.main,
+            Some(Overlay::Diagnostics) => &self.diagnostics,
+            Some(Overlay::Scheduler) => &self.scheduler,
+            Some(Overlay::AddressBook) => &self.address_book,
+            Some(Overlay::Help) => &self.help,
+        }
     }
 
-    /// Whether the `/` filter input is taking keys.
+    fn of_mut(&mut self, surface: Option<Overlay>) -> &mut FilterQuery {
+        match surface {
+            None => &mut self.main,
+            Some(Overlay::Diagnostics) => &mut self.diagnostics,
+            Some(Overlay::Scheduler) => &mut self.scheduler,
+            Some(Overlay::AddressBook) => &mut self.address_book,
+            Some(Overlay::Help) => &mut self.help,
+        }
+    }
+}
+
+impl App {
+    /// The query of `surface`: an overlay, or `None` for the main view.
+    pub(crate) fn filter_of(&self, surface: Option<Overlay>) -> &FilterQuery {
+        self.view_state.filters.of(surface)
+    }
+
+    /// The query of what's in front: the open overlay's, else the main
+    /// view's. The header shows it.
+    pub fn active_filter(&self) -> &FilterQuery {
+        self.filter_of(self.open_overlay())
+    }
+
+    /// Whether the `/` filter input is taking keys. It edits the active
+    /// surface's query; no surface can open or close while it does, since
+    /// the overlay toggles are text then.
     pub fn filter_editing(&self) -> bool {
         self.view_state.filter_editing
     }
 
-    /// `/`: start editing the filter.
+    /// `/`: start editing the active surface's query.
     pub(super) fn start_filter(&mut self) {
         self.view_state.filter_editing = true;
     }
 
-    /// `n`: clear the applied filter.
+    /// `n`: clear the active surface's query.
     pub(super) fn clear_filter(&mut self) {
         self.change_filter(|q| *q = FilterQuery::default());
     }
@@ -148,21 +215,29 @@ impl App {
         }
     }
 
-    /// Change the query, then keep the cursor on the same row when it
-    /// survives, else put it on the first selectable stop, and restart
-    /// the list's scroll from the top: the draw then shows it as near the
-    /// top as keeps the cursor in view. The row is named before the
-    /// change: its index means nothing in the new list.
+    /// Change the active surface's query. An overlay scrolls back to the
+    /// top (the horizontal pan stays). The Hosts pane keeps the cursor on
+    /// the same row when it survives, else puts it on the first
+    /// selectable stop, and restarts its scroll from the top: the draw
+    /// then shows it as near the top as keeps the cursor in view. The row
+    /// is named before the change, since its index means nothing in the
+    /// new list.
     fn change_filter(&mut self, edit: impl FnOnce(&mut FilterQuery)) {
         // `n` on no filter, Backspace on an empty input: nothing changes,
         // so nothing scrolls.
-        let mut query = self.view_state.main_filter.clone();
+        let surface = self.open_overlay();
+        let mut query = self.filter_of(surface).clone();
         edit(&mut query);
-        if query.text() == self.view_state.main_filter.text() {
+        if query.text() == self.filter_of(surface).text() {
+            return;
+        }
+        if let Some(overlay) = surface {
+            *self.view_state.filters.of_mut(surface) = query;
+            overlay.reset_scroll(&self.layout);
             return;
         }
         let before = self.selected_identity();
-        self.view_state.main_filter = query;
+        *self.view_state.filters.of_mut(None) = query;
         self.filter_checked_at = None;
         let items = self.display_items();
         self.view_state.selected_display = before
@@ -256,15 +331,15 @@ impl App {
         members: Vec<DisplayItem>,
         hosts: &HostFields,
     ) -> Option<Vec<DisplayItem>> {
-        let query = &self.view_state.main_filter;
-        if query.is_empty() || query.matches(&self.header_fields(label, hosts)) {
+        let query = self.filter_of(None);
+        // No lookups at all without a query: the pane builds this list
+        // several times per frame.
+        if query.is_empty() {
             return Some(members);
         }
-        let kept: Vec<DisplayItem> = members
-            .into_iter()
-            .filter(|it| query.matches(&self.item_fields(it, hosts)))
-            .collect();
-        (!kept.is_empty()).then_some(kept)
+        query.filter_group(&self.header_fields(label, hosts), members, |it| {
+            self.item_fields(it, hosts)
+        })
     }
 
     /// What a host header shows: its display name, key and addresses.
@@ -352,6 +427,136 @@ impl App {
                 fields
             }
         }
+    }
+}
+
+impl App {
+    /// The diagnostics overlay's rows as its query leaves them: a section
+    /// stays whole when its title matches, else with its matching rows
+    /// (key or value), and drops out when neither does. Rows before the
+    /// first section form a group of their own with no title.
+    pub(super) fn filter_diagnostics_rows(
+        &self,
+        rows: Vec<(String, String)>,
+    ) -> Vec<(String, String)> {
+        let query = self.filter_of(Some(Overlay::Diagnostics));
+        if query.is_empty() {
+            return rows;
+        }
+        // Split at the section headers (an empty value marks one).
+        type Row = (String, String);
+        let mut groups: Vec<(Option<Row>, Vec<Row>)> = Vec::new();
+        for row in rows {
+            if row.1.is_empty() {
+                groups.push((Some(row), Vec::new()));
+            } else if let Some(group) = groups.last_mut() {
+                group.1.push(row);
+            } else {
+                groups.push((None, vec![row]));
+            }
+        }
+        let mut out = Vec::new();
+        for (header, members) in groups {
+            let title: Vec<&str> = header.iter().map(|(k, _)| k.as_str()).collect();
+            let Some(kept) =
+                query.filter_group(&title, members, |(k, v)| vec![k.clone(), v.clone()])
+            else {
+                continue;
+            };
+            out.extend(header);
+            out.extend(kept);
+        }
+        out
+    }
+
+    /// The scheduler overlay's rows as its query leaves them: a row stays
+    /// when every term matches its type, name, timer word or one of its
+    /// interfaces. The overlay groups the rows into sections itself, so
+    /// a section with no row left drops out and the counts follow.
+    pub(super) fn filter_scheduler_rows(&self, rows: Vec<SchedulerRow>) -> Vec<SchedulerRow> {
+        let query = self.filter_of(Some(Overlay::Scheduler));
+        if query.is_empty() {
+            return rows;
+        }
+        let usable = self.usable_ifaces();
+        rows.into_iter()
+            .filter(|r| {
+                let mut fields = vec![r.rtype_str.clone(), r.name.clone(), r.timer.clone()];
+                // The interfaces as the overlay's IFACES cell shows them:
+                // none without a due, every usable one for a row that
+                // asks everywhere (empty `ifaces`).
+                if r.due_in_secs.is_some() {
+                    let ifaces = if r.ifaces.is_empty() {
+                        &usable
+                    } else {
+                        &r.ifaces
+                    };
+                    for iface in ifaces {
+                        // `eth0(QU)` where the cell marks a QU send.
+                        if r.qu_ifaces.contains(iface) {
+                            fields.push(format!("{iface}(QU)"));
+                        }
+                        fields.push(iface.clone());
+                    }
+                }
+                query.matches(&fields)
+            })
+            .collect()
+    }
+
+    /// The address book's entries as its query leaves them: an entry stays
+    /// whole when its header matches (address, interfaces, inferred
+    /// link-local source), else with its matching owners (name or
+    /// announcer), and drops out when neither does.
+    pub(super) fn filter_address_book(
+        &self,
+        entries: Vec<crate::devices::AddressEntry>,
+    ) -> Vec<crate::devices::AddressEntry> {
+        let query = self.filter_of(Some(Overlay::AddressBook));
+        if query.is_empty() {
+            return entries;
+        }
+        entries
+            .into_iter()
+            .filter_map(|mut entry| {
+                // The header as drawn: the title's name, the address, the
+                // interface label (`@eth0[2]`, `if#2` when the name never
+                // resolved) and the bare interface name.
+                let mut header = vec![
+                    // The title's name: the preferred owner, short.
+                    entry.display(),
+                    entry.address.to_string(),
+                    entry.iface_text(),
+                    entry.iface.clone(),
+                    // The remaining TTL as the title draws it. It counts
+                    // down, so a number matches only while it's shown.
+                    format!("ttl {}s", entry.ttl_remaining_secs),
+                ];
+                // The inferred link-local source as drawn (`~fe80::…`)
+                // and bare.
+                if let Some(link_local) = entry.inferred_from {
+                    header.push(format!("~{link_local}"));
+                    header.push(link_local.to_string());
+                }
+                header.extend(entry.also_on.iter().cloned());
+                // As the header draws them: ` · also wlan0,eth1`.
+                if !entry.also_on.is_empty() {
+                    header.push(format!("also {}", entry.also_on.join(",")));
+                }
+                let owners = std::mem::take(&mut entry.owners);
+                // An owner's SOURCE cell as drawn (`ip@iface`,
+                // `ip%iface`) and the bare address.
+                let kept = query.filter_group(&header, owners, |o| {
+                    vec![
+                        o.name.clone(),
+                        entry.source_text(o),
+                        o.announcer.to_string(),
+                    ]
+                })?;
+                entry.owners = kept;
+                Some(entry)
+            })
+            .collect()
     }
 }
 

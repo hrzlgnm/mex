@@ -3,7 +3,9 @@
 
 use crate::browse::rtype;
 use denials::AddressDenials;
-pub use filter::FilterQuery;
+#[cfg(test)]
+use filter::FilterQuery;
+pub use filter::Filters;
 use filter::HostFields;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
@@ -2086,7 +2088,7 @@ impl App {
         if self.clamped_gen != Some(self.state_gen) {
             self.clamp_selection();
             self.clamped_gen = Some(self.state_gen);
-        } else if !self.main_filter().is_empty()
+        } else if !self.filter_of(None).is_empty()
             && self
                 .filter_checked_at
                 .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
