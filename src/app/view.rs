@@ -507,18 +507,13 @@ impl App {
     /// demand from the same live records the panes resolve against;
     /// never cached, so it always matches them.
     pub fn address_book_entries(&self) -> Vec<crate::devices::AddressEntry> {
-        self.address_book().entries()
+        self.address_book_with_evidence().entries()
     }
 
     /// Device names for source addresses (#246), from live A/AAAA
     /// records: every address lives once per host in the cache (#460).
-    /// The sources of every cached record (kept for the session, #531)
-    /// and of the retained packets (queries included) are noted too: a
-    /// link-local source heard sending anything is inference evidence for
-    /// the overlay (`AddressEntry::inferred_from`), never a name. A source
-    /// heard only asking keeps that evidence only while its packet is
-    /// retained: Questions rows carry no ingress interface name. Rebuilt
-    /// on demand; never cached.
+    /// What the panes and the analyzer resolve against, rebuilt per
+    /// redraw, so it reads the host store alone; never cached.
     pub fn address_book(&self) -> AddressBook {
         let host_keys = self
             .services
@@ -530,6 +525,18 @@ impl App {
         for rec in self.records.host_records() {
             book.add(rec);
         }
+        book
+    }
+
+    /// `address_book` plus the inference evidence only the overlay and
+    /// the dump show (`AddressEntry::inferred_from`; resolution is the
+    /// same): the sources of every cached record (kept for the session,
+    /// #531) and of the retained packets, queries included. A source
+    /// heard only asking keeps that evidence only while its packet is
+    /// retained: Questions rows carry no ingress interface name. Walks
+    /// the whole cache, so only those two on-demand views build it.
+    pub(super) fn address_book_with_evidence(&self) -> AddressBook {
+        let mut book = self.address_book();
         for store in cache::Store::ALL {
             for (_, rows) in self.records.owners(store) {
                 for rec in rows {

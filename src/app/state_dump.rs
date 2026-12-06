@@ -191,7 +191,7 @@ impl App {
 
     /// Snapshot of mex's own browse state.
     pub(super) fn state_dump(&self) -> dump::StateDump {
-        let book = self.address_book();
+        let book = self.address_book_with_evidence();
         let mut service_types: Vec<String> = self.scheduler.known_types().iter().cloned().collect();
         service_types.sort();
         let mut diagnostics = std::collections::BTreeMap::new();

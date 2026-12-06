@@ -508,5 +508,13 @@ fn a_cached_link_local_responder_keeps_the_inference() {
     assert_eq!(
         app.address_book_entries()[0].inferred_from,
         Some("fe80::7".parse().unwrap())
+    ); // The panes' per-redraw book skips the cache walk: it names sources
+       // alike but carries no evidence.
+    assert_eq!(app.address_book().entries()[0].inferred_from, None);
+    assert_eq!(
+        app.address_book()
+            .resolve("fe80::7".parse().unwrap(), "eth0", 2),
+        app.address_book_with_evidence()
+            .resolve("fe80::7".parse().unwrap(), "eth0", 2)
     );
 }
