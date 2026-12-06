@@ -87,8 +87,7 @@ pub struct AddressEntry {
     pub inferred_from: Option<Ipv6Addr>,
     /// Other ingress interfaces the same address was announced on: what
     /// a bare (interface-less) source label's cross-interface fallback
-    /// can reach; an unnamed one reads `if#<index>` (`unknown` without
-    /// an index).
+    /// can reach; an unnamed one reads `if#<index>`.
     pub also_on: Vec<String>,
 }
 
@@ -109,18 +108,18 @@ impl AddressEntry {
     /// The ingress interface as source labels spell it: `@eth0` (or
     /// `%eth0` for a link-local address) with the kernel index in
     /// brackets, so the name-matched form and the numeric-scope form stay
-    /// distinguishable. `if#2` when the name never resolved, `unknown`
-    /// when neither is known.
+    /// distinguishable. `if#2` when the name never resolved.
     pub fn iface_text(&self) -> String {
+        if self.iface.is_empty() {
+            return link_name(&self.iface, self.ifindex);
+        }
         let sep = match self.address {
             IpAddr::V6(v6) if is_link_local(v6) => '%',
             _ => '@',
         };
-        match (self.iface.is_empty(), self.ifindex) {
-            (false, 0) => format!("{sep}{}", self.iface),
-            (false, index) => format!("{sep}{}[{index}]", self.iface),
-            (true, 0) => "unknown".to_string(),
-            (true, index) => format!("if#{index}"),
+        match self.ifindex {
+            0 => format!("{sep}{}", self.iface),
+            index => format!("{sep}{}[{index}]", self.iface),
         }
     }
 
@@ -659,12 +658,13 @@ fn interface_id(a: Ipv6Addr) -> u64 {
 }
 
 /// A link as `also_on` lists it: its name, `if#<index>` when the name
-/// never resolved, `unknown` when neither is known.
+/// never resolved. Every ingress carries one or the other: the listener's
+/// index comes from `IP_PKTINFO`, and a capture replay always names it.
 fn link_name(iface: &str, ifindex: u32) -> String {
-    match (iface.is_empty(), ifindex) {
-        (false, _) => iface.to_string(),
-        (true, 0) => "unknown".to_string(),
-        (true, index) => format!("if#{index}"),
+    if iface.is_empty() {
+        format!("if#{ifindex}")
+    } else {
+        iface.to_string()
     }
 }
 
@@ -961,15 +961,13 @@ mod tests {
     }
 
     /// Unnamed interfaces stay apart by index, and `also_on` labels
-    /// them `if#<index>` (`unknown` without one) instead of an empty
-    /// name.
+    /// them `if#<index>` instead of an empty name.
     #[test]
     fn unnamed_links_stay_apart_and_are_labelled() {
         let mut book = AddressBook::new(HashSet::new());
         book.add(&a("A.local.", "192.168.1.9", "192.168.1.9:5353", "eth0", 2));
         book.add(&a("B.local.", "192.168.1.9", "192.168.1.9:5353", "", 3));
         book.add(&a("C.local.", "192.168.1.9", "192.168.1.9:5353", "", 4));
-        book.add(&a("D.local.", "192.168.1.9", "192.168.1.9:5353", "", 0));
         let entries = book.entries();
         let summary: Vec<(String, Vec<String>, Vec<String>)> = entries
             .iter()
@@ -986,24 +984,19 @@ mod tests {
             summary,
             [
                 (
-                    "unknown".to_string(),
-                    labels(&["D.local"]),
-                    labels(&["eth0", "if#3", "if#4"])
-                ),
-                (
                     "if#3".to_string(),
                     labels(&["B.local"]),
-                    labels(&["eth0", "if#4", "unknown"])
+                    labels(&["eth0", "if#4"])
                 ),
                 (
                     "if#4".to_string(),
                     labels(&["C.local"]),
-                    labels(&["eth0", "if#3", "unknown"])
+                    labels(&["eth0", "if#3"])
                 ),
                 (
                     "@eth0[2]".to_string(),
                     labels(&["A.local"]),
-                    labels(&["if#3", "if#4", "unknown"])
+                    labels(&["if#3", "if#4"])
                 ),
             ]
         );

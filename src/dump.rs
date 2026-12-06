@@ -290,7 +290,7 @@ pub struct DumpAddressBookEntry {
     pub ttl_remaining_secs: u32,
     /// Other ingress interfaces the same address was announced on: what a
     /// bare source label's cross-interface fallback can reach; an unnamed
-    /// one reads `if#<index>` (`unknown` without an index).
+    /// one reads `if#<index>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also_on: Vec<String>,
     /// Owner names, preferred first.
