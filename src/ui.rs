@@ -191,7 +191,7 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     // counters, then the hints: each of those goes whole when it would
     // leave the query fewer than a few cells. A query wider than what's
     // left keeps its end, where the typing happens, behind a leading `…`.
-    let query = app.main_filter().text();
+    let query = app.active_filter().text();
     let editing = app.filter_editing();
     let shown = editing || !query.is_empty();
     let cursor = if editing { "▏" } else { "" };
@@ -398,6 +398,16 @@ fn badge_spans(count: Option<&(usize, crate::anomalies::Severity)>) -> Vec<Span<
     match count {
         Some(&(n, s)) if n > 0 => vec![Span::raw(" ["), level_icon(s), Span::raw(format!(" {n}]"))],
         _ => Vec::new(),
+    }
+}
+
+/// An overlay's empty-list row: `idle` when nothing is there yet, `No
+/// matches` when the overlay's quick filter (#618) left nothing.
+fn empty_text(app: &App, idle: &'static str) -> &'static str {
+    if app.active_filter().is_empty() {
+        idle
+    } else {
+        "No matches"
     }
 }
 

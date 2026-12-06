@@ -55,7 +55,8 @@ pub(super) fn draw_diagnostics_overlay(
     let key_style = Style::default().fg(Color::Gray);
     let val_style = Style::default().fg(Color::White);
 
-    let body: Vec<Row<'_>> = rows
+    let empty = rows.is_empty();
+    let mut body: Vec<Row<'_>> = rows
         .into_iter()
         .map(|(k, v)| {
             if v.is_empty() {
@@ -68,6 +69,12 @@ pub(super) fn draw_diagnostics_overlay(
             }
         })
         .collect();
+    if empty {
+        body.push(
+            Row::new(vec![Cell::from(empty_text(app, "")).column_span(2)])
+                .style(Style::default().fg(Color::Gray)),
+        );
+    }
 
     let widths = [Constraint::Length(key_w), Constraint::Min(0)];
     let table = Table::new(body, widths)

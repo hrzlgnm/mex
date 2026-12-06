@@ -152,8 +152,10 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App, body: Rect) {
     let empty = body.is_empty();
     if empty {
         body.push(
-            Row::new(vec![Cell::from("No interests yet").column_span(5)])
-                .style(Style::default().fg(Color::Gray)),
+            Row::new(vec![
+                Cell::from(empty_text(app, "No interests yet")).column_span(5)
+            ])
+            .style(Style::default().fg(Color::Gray)),
         );
     }
 

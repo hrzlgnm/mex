@@ -267,7 +267,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `r` | send the `self` question under the cursor now (Questions; its LAST then reads `manual`; QM, at most once per second per question, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
 | `/` | quick filter for the Hosts pane (from any pane): narrows the list as you type, `Enter` keeps the filter, `Esc` clears it, `Backspace` deletes; every whitespace-separated term must match one field of a row (instance, type, subtype, host, port, TXT, address; for the `(unattributed)` row, its findings' text), ASCII case ignored: a term of up to three characters as a contiguous run, a longer one with its characters in order; a host header that matches keeps its whole group, otherwise only its matching rows show, and the header counts what it lists; while editing, every other unmodified character (`q`, `?`, `d`, …) is text, `Ctrl+C` still quits and `Ctrl+Z` suspends, with any other modifier too, and other keys and `Ctrl` or `Alt` chords do nothing (`Ctrl`+`Alt` together is AltGr, so its characters are text); the header shows the query as its last item, black on yellow while editing and bold yellow once applied; presentation only, so nothing mex sends, caches or reports changes |
-| `n` | clear the Hosts filter |
+| `n` | clear the Hosts filter (in an overlay, its own filter) |
 | `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
 | `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing; does nothing while an overlay is open); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
@@ -285,7 +285,13 @@ The header shows live status plus `[q] quit` and `[?] help`; `?` lists
 every other key. In the diagnostics, address-book, scheduler and help
 overlays, `j`/`k`, paging keys and `Home`/`End` scroll instead,
 `h`/`l` and `←`/`→` pan long cells (`Ctrl` ten characters, `0` back to
-the start), and `Tab`/`Enter` do nothing.
+the start), and `Tab`/`Enter` do nothing. `/` filters the open overlay
+with its own query, kept while it is closed and independent of the
+Hosts filter (`n` clears it): a diagnostics section, address-book entry
+or help section whose title matches stays whole, otherwise only its
+matching rows show and a section with none drops out; the scheduler
+matches each interest's type, name, timer word and interfaces, and its
+section counts follow. A query that matches nothing shows `No matches`.
 
 ## Anomalies
 

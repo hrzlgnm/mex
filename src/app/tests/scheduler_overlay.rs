@@ -12,7 +12,7 @@ use crossterm::event::KeyModifiers;
 /// An app with the SRV of `Test._http._tcp.local` seen on `eth0` (so
 /// its host answers there), its PTR on an unknown interface, discovery
 /// started, and the first send gone out.
-fn scheduler_app(ifaces: &[&str], ttl: u32) -> App {
+pub(super) fn scheduler_app(ifaces: &[&str], ttl: u32) -> App {
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, ifaces);
     ingest(&mut app, &ptr_record(ttl));

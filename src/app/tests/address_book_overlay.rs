@@ -10,7 +10,7 @@ use crossterm::event::KeyModifiers;
 
 /// An app with one address announced on eth0 and one on wlan0, so the
 /// overlay has two links to tell apart.
-fn two_link_app() -> App {
+pub(super) fn two_link_app() -> App {
     let mut app = App::new().unwrap();
     pin_ifaces(&mut app, &["eth0", "wlan0"]);
     ingest(

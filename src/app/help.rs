@@ -6,13 +6,20 @@
 //! means editing one place here (the handlers live in `input`) and its
 //! long form in the README's Keys table, which this mirrors.
 
+use super::input::Overlay;
 use super::*;
 
 /// One context's bindings, as the help overlay lists them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpSection {
     pub title: &'static str,
-    pub rows: &'static [HelpRow],
+    pub rows: Vec<HelpRow>,
+}
+
+/// One context's bindings in the static table.
+struct Section {
+    title: &'static str,
+    rows: &'static [HelpRow],
 }
 
 /// One binding: the keys and what they do there, conditions included.
@@ -28,8 +35,8 @@ const fn row(keys: &'static str, action: &'static str) -> HelpRow {
 
 /// Workflow order: what works anywhere, each pane left to right, the
 /// popups, then the mouse.
-const SECTIONS: &[HelpSection] = &[
-    HelpSection {
+const SECTIONS: &[Section] = &[
+    Section {
         title: "Global",
         rows: &[
             row("?", "help (this view)"),
@@ -53,7 +60,7 @@ const SECTIONS: &[HelpSection] = &[
             row("Ctrl+Z", "suspend to shell (unix; fg resumes)"),
         ],
     },
-    HelpSection {
+    Section {
         title: "Hosts",
         rows: &[
             row("↑ / ↓, j / k", "move the cursor"),
@@ -71,7 +78,7 @@ const SECTIONS: &[HelpSection] = &[
             row("n", "clear the filter (from any pane)"),
         ],
     },
-    HelpSection {
+    Section {
         title: "Answers",
         rows: &[
             row("↑ / ↓, j / k", "move the cursor"),
@@ -84,7 +91,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
         ],
     },
-    HelpSection {
+    Section {
         title: "Questions",
         rows: &[
             row("↑ / ↓, j / k", "move the cursor"),
@@ -97,7 +104,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
         ],
     },
-    HelpSection {
+    Section {
         title: "Hex",
         rows: &[
             row("↑ / ↓, j / k", "scroll the dump"),
@@ -105,7 +112,7 @@ const SECTIONS: &[HelpSection] = &[
             row("PageUp / PageDown, b / f, Space", "page"),
         ],
     },
-    HelpSection {
+    Section {
         title: "Overlays",
         rows: &[
             row(
@@ -124,9 +131,15 @@ const SECTIONS: &[HelpSection] = &[
             row("Home / End", "first / last line"),
             row("← / →, h / l", "pan long cells (Ctrl: ten chars)"),
             row("0", "pan back to the start"),
+            row(
+                "/",
+                "filter this overlay as you type (its own filter, kept while it's closed; \
+                 Enter keeps it, Esc clears it)",
+            ),
+            row("n", "clear this overlay's filter"),
         ],
     },
-    HelpSection {
+    Section {
         title: "Mouse",
         rows: &[
             row("drag a pane border", "resize panes"),
@@ -145,8 +158,21 @@ const SECTIONS: &[HelpSection] = &[
 
 impl App {
     /// The help overlay's rows (#606): every binding, one section per
-    /// context, in the same order whatever the mode or focus.
-    pub fn help_sections(&self) -> &'static [HelpSection] {
+    /// context, in the same order whatever the mode or focus, narrowed by
+    /// the overlay's quick filter (#618).
+    pub fn help_sections(&self) -> Vec<HelpSection> {
+        let query = self.filter_of(Some(Overlay::Help));
         SECTIONS
+            .iter()
+            .filter_map(|s| {
+                let rows = query.filter_group(&[s.title], s.rows.to_vec(), |r| {
+                    vec![r.keys.to_string(), r.action.to_string()]
+                })?;
+                Some(HelpSection {
+                    title: s.title,
+                    rows,
+                })
+            })
+            .collect()
     }
 }

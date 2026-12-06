@@ -519,8 +519,9 @@ impl App {
     /// address and ingress interface, owner names ranked. Rebuilt on
     /// demand from the same live records the panes resolve against;
     /// never cached, so it always matches them.
+    /// The overlay's quick filter (#618) applies.
     pub fn address_book_entries(&self) -> Vec<crate::devices::AddressEntry> {
-        self.address_book_with_evidence().entries()
+        self.filter_address_book(self.address_book_with_evidence().entries())
     }
 
     /// Device names for source addresses (#246), from live A/AAAA
