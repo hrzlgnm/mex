@@ -35,8 +35,10 @@ pub(super) fn draw_diagnostics_overlay(
 
     // Horizontal pan: the key column stays frozen while values shift left
     // by `hscroll` grapheme clusters. Clamp to the widest value's pan
-    // limit so panning stops at the end of the text.
-    let value_w = area.width.saturating_sub(key_w + 5);
+    // limit so panning stops at the end of the text. The value column is
+    // what the two borders, the key column and the table's one-cell
+    // column spacing leave.
+    let value_w = area.width.saturating_sub(key_w + 3);
     let max_pan = rows
         .iter()
         .map(|(_, v)| pan_of(v, value_w))
