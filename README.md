@@ -31,6 +31,7 @@ overheard answers, and refreshed as held rows.
 - [Install](#install)
 - [Usage](#usage)
   - [Replaying a capture](#replaying-a-capture)
+  - [State dumps](#state-dumps)
 - [Layout](#layout)
   - [Device names](#device-names)
   - [Mouse](#mouse)
@@ -181,6 +182,23 @@ file is read. A capture on stdin replays once the pipe closes, so mex is
 no viewer for a live `tcpdump -w -` stream: listen live instead. A replay that a read error stops early keeps what it replayed, and
 mex exits with an error (after writing the dump, with `--dump-state`).
 
+### State dumps
+
+A state dump is a JSON snapshot of mex's state, for bug reports and
+debugging; the format is experimental. `Ctrl+J` writes one to
+`<timestamp>-mex-<version>.json` in the current directory (not while an
+overlay is open); `--dump-state` writes one after a capture replay (see
+above). Its `records` section lists the raw record cache by store
+(`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye
+rows included, whatever the panes show.
+
+Redaction is heuristic, so review a dump before sharing it. TXT values
+that look like tokens or public URLs become `key=*REDACTED*`, and public
+IPv6 addresses in record data, finding messages and the address book keep
+only their first and last hextet (`2003:*REDACTED*:7927`). Everything else
+stays, including source addresses, hostnames, host-only devices, CNAME/NS
+targets, IPv4, link-local and unique-local addresses.
+
 ## Layout
 
 - **Left — Hosts.** Collapsible tree grouped by hostname (`printer`,
@@ -265,7 +283,7 @@ text in most terminals.
 
 | Key | Action |
 | --- | ------ |
-| `?` | help overlay: every key below, grouped by where it applies (global, each pane, the overlays, the mouse); scrolls and pans like the other overlays, and works in passive/capture mode too |
+| `?` | help overlay: every key, by where it applies (also in passive/capture mode) |
 | `Tab` / `Shift+Tab` | switch pane (Hosts → Answers → Questions → Hex; not while an overlay is open) |
 | `Up` / `Down`, `j` / `k` | move within the focused pane (scroll Hex when focused) |
 | `h` / `l`, `←` / `→` | jump between host groups |
@@ -274,17 +292,17 @@ text in most terminals.
 | `PageUp` / `PageDown`, `b` / `f`, `Space` | page (viewport scroll in Hex) |
 | `Enter` | fold / unfold host (Hosts) or TXT record (Answers) |
 | `+` / `-` | fold / unfold host (Hosts) |
-| `r` | send the `self` question under the cursor now (Questions; its LAST then reads `manual`; QM, at most once per second per question, never in passive mode) |
+| `r` | send the `self` question under the cursor now (Questions; at most once per second per question, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
 | `/` | quick filter for the Hosts pane (from any pane): narrows the list as you type, `Enter` keeps the filter, `Esc` clears it, `Backspace` deletes; every whitespace-separated term must match one field of a row (instance, type, subtype, host, port, TXT, address; for the `(unattributed)` row, its findings' text), ASCII case ignored: a term of up to three characters as a contiguous run, a longer one with its characters in order; a host header that matches keeps its whole group, otherwise only its matching rows show, and the header counts what it lists; while editing, every other unmodified character (`q`, `?`, `d`, …) is text, `Ctrl+C` still quits and `Ctrl+Z` suspends, with any other modifier too, and other keys and `Ctrl` or `Alt` chords do nothing (`Ctrl`+`Alt` together is AltGr, so its characters are text); the header shows the query as its last item, black on yellow while editing and bold yellow once applied; presentation only, so nothing mex sends, caches or reports changes |
 | `n` | clear the Hosts filter (in an overlay, its own filter) |
 | `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
-| `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing; does nothing while an overlay is open); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
+| `Ctrl+J` | write a [state dump](#state-dumps) |
 | `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |
-| `a` | address-book overlay: what the device book knows, one section per announced address and ingress interface (`address @iface[index] (names) · ttl Ns`), each owner name ranked (own announcement first, then Hosts-pane group key, `.local`, alphabetical) with its announcing source (`ip@iface`, `ip%iface` for a link-local IPv6 source) and ranking basis; a global/ULA IPv6 entry marks a link-local source heard sending on the same link with the same interface ID (`~fe80::…`), for as long as mex holds something that source sent (a cached record, a retained packet, or one of its in-scope questions): a correlation only, since a source with an exact entry of its own still resolves to that entry first, and an address heard on several links lists the others (`also wlan0`) so a bare label's cross-interface fallback is visible; the title names the usable interfaces and the row count, an empty book says `No addresses yet`; `j/k`, paging, `Home`/`End` scroll and `h/l` pans, and it works in passive/capture mode too (the book is traffic-derived) |
-| `s` | scheduler overlay: every interest mex holds with the schedule that asks it, grouped into one section per timer word (`continuous`, `paused`, `cache refresh`, `expired`; interests never scheduled stay out, and a continuous interest a transmit hold stops reads `paused`, not `expired`), each header carrying its row count (`continuous (4)`, the Hosts pane's group-header notation) — rows show next-due age, missed cache-refresh count (`n/4`; the record expires after four misses), and the interfaces the next send asks, spelled out (the whole usable set when it asks everywhere; a QU send marked on its own interface); the title names the usable interfaces (`on eth0,wlan0`), the transmit hold, and the visible-line range whenever the list scrolls, and offers only the hints it can honour (`j/k ↕` when it scrolls, `h/l ↔` when a cell clips; the pan walks the question names first, then the third-width-capped interfaces list, so a docker host's many bridges stay reachable); does nothing in passive/capture mode, where nothing is ever scheduled |
-| `q` / `Esc` / `Ctrl+C` | quit (`Esc`, or the open overlay's own `d` / `a` / `s` / `?`, closes the overlay first; `s` does nothing in passive/capture mode, so there `a` or `Esc` closes the address book) |
+| `a` | address-book overlay: what the device book knows about each source address (also in passive/capture mode) |
+| `s` | scheduler overlay: every interest and the schedule that asks it (does nothing in passive/capture mode) |
+| `q` / `Esc` / `Ctrl+C` | quit (`Esc` closes an open overlay first) |
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |
 | mouse drag on pane borders | resize panes |
 | mouse click | focus pane + move cursor (host header folds) |

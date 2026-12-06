@@ -4,7 +4,7 @@
 //! The key reference the help overlay shows (#606): every binding,
 //! grouped by the context it applies in. A static table, so adding a key
 //! means editing one place here (the handlers live in `input`) and its
-//! long form in the README's Keys table, which this mirrors.
+//! row in the README's Keys table, which says the same.
 
 use super::input::Overlay;
 use super::*;
@@ -99,8 +99,8 @@ const SECTIONS: &[Section] = &[
             row("PageUp / PageDown, b / f, Space", "page"),
             row(
                 "r",
-                "send the self question under the cursor now (only on a self question; \
-                 at most once per second, never in passive mode)",
+                "send the self question under the cursor now \
+                 (at most once per second per question, never in passive mode)",
             ),
         ],
     },
