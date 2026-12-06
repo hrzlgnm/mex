@@ -1149,3 +1149,60 @@ fn diagnostics_rows_before_any_section_form_their_own_group() {
     ];
     assert_eq!(app.filter_diagnostics_rows(rows), [row("leading", "1")]);
 }
+
+#[test]
+fn the_scheduler_matches_the_drawn_qu_marker() {
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    let qu = app
+        .scheduler_rows()
+        .into_iter()
+        .find(|r| r.due_in_secs.is_some() && r.qu_ifaces.contains(&"eth0".to_string()))
+        .expect("a due row asking QU on eth0");
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "eth0(QU)");
+    let rows = app.scheduler_rows();
+    assert!(rows
+        .iter()
+        .any(|r| r.name == qu.name && r.rtype_str == qu.rtype_str));
+    assert!(
+        rows.iter()
+            .all(|r| r.qu_ifaces.contains(&"eth0".to_string())),
+        "only rows drawn with the marker: {rows:?}"
+    );
+}
+
+#[test]
+fn the_address_book_title_name_keeps_every_owner() {
+    let mut app = App::new().unwrap();
+    for name in ["Alpha.local.", "Beta.local."] {
+        ingest(
+            &mut app,
+            &raw_record(name, rtype::A, "A", "192.168.1.9", 120),
+        );
+    }
+    let entry = app
+        .address_book_entries()
+        .into_iter()
+        .find(|e| e.owners.len() > 1)
+        .expect("an entry with several owners");
+    let title = entry.display().trim_start_matches('~').to_string();
+    assert!(
+        entry
+            .owners
+            .iter()
+            .any(|o| !FilterQuery::new(&title).matches(&[&o.name, &entry.source_text(o)])),
+        "some owner doesn't match {title} on its own"
+    );
+    press(&mut app, KeyCode::Char('a'));
+    filter(&mut app, &title);
+    let kept = app
+        .address_book_entries()
+        .into_iter()
+        .find(|e| e.address == entry.address && e.iface == entry.iface)
+        .expect("the entry stays");
+    assert_eq!(
+        kept.owners.len(),
+        entry.owners.len(),
+        "a title match keeps the whole entry"
+    );
+}

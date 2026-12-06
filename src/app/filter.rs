@@ -490,7 +490,13 @@ impl App {
                     } else {
                         &r.ifaces
                     };
-                    fields.extend(ifaces.iter().cloned());
+                    for iface in ifaces {
+                        // `eth0(QU)` where the cell marks a QU send.
+                        if r.qu_ifaces.contains(iface) {
+                            fields.push(format!("{iface}(QU)"));
+                        }
+                        fields.push(iface.clone());
+                    }
                 }
                 query.matches(&fields)
             })
@@ -512,9 +518,12 @@ impl App {
         entries
             .into_iter()
             .filter_map(|mut entry| {
-                // The header as drawn: the interface label (`@eth0[2]`,
-                // `if#2` when the name never resolved) and the bare name.
+                // The header as drawn: the title's name, the address, the
+                // interface label (`@eth0[2]`, `if#2` when the name never
+                // resolved) and the bare interface name.
                 let mut header = vec![
+                    // The title's name: the preferred owner, short.
+                    entry.display(),
                     entry.address.to_string(),
                     entry.iface_text(),
                     entry.iface.clone(),
