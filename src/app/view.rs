@@ -512,10 +512,13 @@ impl App {
 
     /// Device names for source addresses (#246), from live A/AAAA
     /// records: every address lives once per host in the cache (#460).
-    /// The retained packets' sources are noted too: a link-local source
-    /// heard sending anything is inference evidence for the overlay
-    /// (`AddressEntry::inferred_from`), never a name. Rebuilt on demand;
-    /// never cached.
+    /// The sources of every cached record (kept for the session, #531)
+    /// and of the retained packets (queries included) are noted too: a
+    /// link-local source heard sending anything is inference evidence for
+    /// the overlay (`AddressEntry::inferred_from`), never a name. A source
+    /// heard only asking keeps that evidence only while its packet is
+    /// retained: Questions rows carry no ingress interface name. Rebuilt
+    /// on demand; never cached.
     pub fn address_book(&self) -> AddressBook {
         let host_keys = self
             .services
@@ -526,6 +529,13 @@ impl App {
         let mut book = AddressBook::new(host_keys);
         for rec in self.records.host_records() {
             book.add(rec);
+        }
+        for store in cache::Store::ALL {
+            for (_, rows) in self.records.owners(store) {
+                for rec in rows {
+                    book.note_source(rec.source, &rec.iface, rec.ifindex);
+                }
+            }
         }
         for event in &self.raw_events {
             if let Some((iface, ifindex)) = event.ingress() {

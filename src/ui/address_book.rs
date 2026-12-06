@@ -23,10 +23,11 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App) {
     app.layout().address_book_scroll.set(offset);
 
     let inner = area.width.saturating_sub(2);
-    // SOURCE and RANK size to their content (SOURCE capped at a third, so
-    // the owner name keeps its room on a narrow terminal); NAME takes the
-    // rest. NAME pans first, then SOURCE, so the cap hides nothing for
-    // good.
+    // SOURCE and RANK size to their content (SOURCE capped at a third,
+    // RANK at what leaves NAME a third, so the owner name keeps its room
+    // on a narrow terminal); NAME takes the rest. NAME pans first, then
+    // SOURCE, so the SOURCE cap hides nothing for good; a narrow RANK
+    // clips its tail (`own,host,local` reads `own,host`).
     let sources: Vec<String> = entries
         .iter()
         .flat_map(|e| e.owners.iter().map(|o| e.source_text(o)))
@@ -44,7 +45,8 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App) {
         .map(|o| o.basis().chars().count())
         .max()
         .unwrap_or(0)
-        .max("RANK".chars().count())) as u16;
+        .max("RANK".chars().count())
+        .min(inner.saturating_sub(source_w + 2 + inner / 3) as usize)) as u16;
     let name_w = inner.saturating_sub(source_w + basis_w + 2);
 
     let entry_texts: Vec<String> = entries.iter().map(entry_text).collect();

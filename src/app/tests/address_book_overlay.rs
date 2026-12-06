@@ -448,3 +448,65 @@ fn the_section_header_shows_the_inference_marker() {
     assert!(text.contains("fd00::7 @eth0[2]"), "{text}");
     assert!(text.contains(" · ~fe80::7"), "{text}");
 }
+
+/// On a narrow terminal RANK yields before NAME: the owner name keeps a
+/// third of the popup instead of being squeezed out.
+#[test]
+fn a_narrow_overlay_keeps_room_for_the_names() {
+    let mut app = two_link_app();
+    press(&mut app, KeyCode::Char('a'));
+    let lines = screen(&app, 30, 20);
+    // The owner row (not the section header, which spells the name in
+    // full) shows seven of the name's characters, not four.
+    let row = lines
+        .iter()
+        .find_map(|l| {
+            l.split('│')
+                .find(|cell| cell.starts_with("Repe") && cell.contains("own"))
+        })
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    let shown = row.split(' ').next().unwrap();
+    assert_eq!(shown.chars().count(), 7, "{row}");
+}
+
+/// A link-local responder's correlation outlives the retained-packet
+/// window: its cached rows keep their source for the session (#531).
+#[test]
+fn a_cached_link_local_responder_keeps_the_inference() {
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &["eth0"]);
+    ingest(
+        &mut app,
+        &on_iface(
+            from(
+                raw_record("Host.local.", rtype::AAAA, "AAAA", "fd00::7", 120),
+                "192.168.1.9:5353",
+            ),
+            "eth0",
+            2,
+        ),
+    );
+    ingest(
+        &mut app,
+        &on_iface(
+            from(
+                raw_record(
+                    "Web._http._tcp.local.",
+                    rtype::SRV,
+                    "SRV",
+                    "0 0 80 Host.local.",
+                    120,
+                ),
+                "[fe80::7]:5353",
+            ),
+            "eth0",
+            2,
+        ),
+    );
+    // Newer traffic pushed every packet out of the analyzer's window.
+    app.raw_events.clear();
+    assert_eq!(
+        app.address_book_entries()[0].inferred_from,
+        Some("fe80::7".parse().unwrap())
+    );
+}
