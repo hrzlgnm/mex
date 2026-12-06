@@ -712,7 +712,7 @@ fn ctrl_and_alt_chords_leave_the_query_alone_while_editing() {
         let modifiers = KeyModifiers::CONTROL | KeyModifiers::ALT;
         press_with(&mut app, code, modifiers);
         assert!(app.filter_editing(), "{code:?}");
-        assert_eq!(app.main_filter().text(), "nas", "{code:?}");
+        assert_eq!(app.filter_of(None).text(), "nas", "{code:?}");
     }
 }
 
