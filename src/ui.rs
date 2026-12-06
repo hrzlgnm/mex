@@ -1184,6 +1184,10 @@ mod tests {
         assert_eq!(shift_str("\u{1f469}\u{200d}\u{1f4bb}ab", 1), "ab");
         assert_eq!(shift_str("e\u{301}x", 2), "");
         assert_eq!(shift_str("e\u{301}x", 9), "");
+        assert_eq!(shift_str("", 0), "");
+        assert_eq!(shift_str("", 3), "");
+        assert_eq!(pan_of("", 0), 0);
+        assert_eq!(pan_of("", 5), 0);
         // Three `é`s spelled `e` + U+0301, then `x`: four cells; two
         // clusters skipped leave the last two in view.
         let name = "e\u{301}".repeat(3) + "x";
