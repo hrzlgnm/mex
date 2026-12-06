@@ -41,30 +41,30 @@ pub struct Layout {
     /// Scroll offset inside the diagnostics popup (viewport recorded at draw).
     pub diagnostics_scroll: Cell<usize>,
     pub diagnostics_viewport: Cell<usize>,
-    /// Horizontal scroll offset inside the diagnostics popup, in chars: the
-    /// key column stays frozen while long values pan left.
+    /// Horizontal scroll offset inside the diagnostics popup, in grapheme
+    /// clusters: the key column stays frozen while long values pan left.
     pub diagnostics_hscroll: Cell<usize>,
     /// Scroll offset inside the scheduler popup (#548, viewport recorded
     /// at draw).
     pub scheduler_scroll: Cell<usize>,
     pub scheduler_viewport: Cell<usize>,
-    /// Horizontal scroll offset inside the scheduler popup, in chars:
-    /// every column but the question name stays frozen while long
-    /// names pan left.
+    /// Horizontal scroll offset inside the scheduler popup, in grapheme
+    /// clusters: every column but the question name stays frozen while
+    /// long names pan left.
     pub scheduler_hscroll: Cell<usize>,
     /// Scroll offset inside the address-book popup (#575, viewport
     /// recorded at draw).
     pub address_book_scroll: Cell<usize>,
     pub address_book_viewport: Cell<usize>,
-    /// Horizontal scroll offset inside the address-book popup, in chars:
-    /// each cell pans as far as its own text overflows.
+    /// Horizontal scroll offset inside the address-book popup, in
+    /// grapheme clusters: each cell pans as far as its own text overflows.
     pub address_book_hscroll: Cell<usize>,
     /// Scroll offset inside the help popup (#606, viewport recorded at
     /// draw).
     pub help_scroll: Cell<usize>,
     pub help_viewport: Cell<usize>,
-    /// Horizontal scroll offset inside the help popup, in chars: the
-    /// action column pans past its overflow.
+    /// Horizontal scroll offset inside the help popup, in grapheme
+    /// clusters: the action column pans past its overflow.
     pub help_hscroll: Cell<usize>,
     /// Rows of the Answers table as last drawn (owner: record index),
     /// so a click hits what was on screen even if findings changed

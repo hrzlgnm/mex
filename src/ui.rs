@@ -324,45 +324,54 @@ fn name_width(name: &str) -> usize {
     name.width()
 }
 
-/// `text` when it fits `width` display cells, else its longest tail that
-/// fits behind a leading `…`.
+/// `text` when it fits `width` display cells, else its longest tail of
+/// whole grapheme clusters that fits behind a leading `…`: a cluster that
+/// doesn't fit (a ZWJ emoji, a flag, a letter with its marks) stays out
+/// whole.
 fn tail_fit(text: &str, width: usize) -> String {
-    use unicode_width::UnicodeWidthChar;
+    use unicode_segmentation::UnicodeSegmentation;
     if name_width(text) <= width {
         return text.to_string();
     }
-    let mut room = width.saturating_sub(1);
+    if width == 0 {
+        return String::new();
+    }
+    let mut room = width - 1;
     let mut start = text.len();
-    for (i, c) in text.char_indices().rev() {
-        let w = c.width().unwrap_or(0);
+    for (i, g) in text.grapheme_indices(true).rev() {
+        let w = name_width(g);
         if w > room {
             break;
         }
         room -= w;
         start = i;
     }
-    if width == 0 {
-        return String::new();
-    }
-    // A combining mark whose base was cut would sit on the `…`.
-    start += text[start..]
-        .chars()
-        .take_while(|c| c.width() == Some(0))
-        .map(char::len_utf8)
-        .sum::<usize>();
     format!("…{}", &text[start..])
 }
 
-/// How far a cell can pan: the fewest characters `shift_str` must skip
-/// for the rest to fit `width` display cells, keeping the last one in
-/// view. Cells and characters differ (a combining mark takes none, a wide
-/// character two), so the skip is measured on what remains.
+/// How far a cell can pan: the fewest grapheme clusters `shift_str` must
+/// skip for the rest to fit `width` display cells, keeping the last one
+/// in view. Cells and clusters differ (a wide character takes two cells,
+/// a stray zero-width one none), so the skip is measured on what remains.
 fn pan_of(text: &str, width: u16) -> usize {
-    let last = text.chars().count().saturating_sub(1);
-    text.char_indices()
+    use unicode_segmentation::UnicodeSegmentation;
+    let last = text.graphemes(true).count().saturating_sub(1);
+    text.grapheme_indices(true)
         .position(|(at, _)| name_width(&text[at..]) <= width as usize)
         .unwrap_or(last)
         .min(last)
+}
+
+/// `s` with its first `skip` grapheme clusters skipped, for horizontal
+/// panning: a pan never opens on a bare combining mark, half a flag or
+/// the tail of a ZWJ emoji. The table truncates the tail to the visible
+/// width itself.
+fn shift_str(s: &str, skip: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    match s.grapheme_indices(true).nth(skip) {
+        Some((at, _)) => s[at..].to_string(),
+        None => String::new(),
+    }
 }
 
 /// Severity color shared by markers, badges and finding rows.
@@ -821,6 +830,27 @@ mod tests {
     }
 
     #[test]
+    fn tail_fit_keeps_a_zwj_sequence_whole_or_drops_it() {
+        // 👩‍💻: 👩 ZWJ 💻, two cells. Room for exactly it: kept whole.
+        let coder = "\u{1f469}\u{200d}\u{1f4bb}";
+        assert_eq!(tail_fit(&format!("ab{coder}"), 3), format!("…{coder}"));
+        // 👨‍👩‍👧 behind one cell too few: dropped whole, never a lone 👧.
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        assert_eq!(tail_fit(&format!("abc{family}x"), 3), "…x");
+    }
+
+    #[test]
+    fn tail_fit_never_splits_a_flag_or_a_variation_sequence() {
+        // 🇩🇪 is two regional indicators, one flag of two cells.
+        let de = "\u{1f1e9}\u{1f1ea}";
+        assert_eq!(tail_fit(&format!("ab{de}"), 2), "…");
+        assert_eq!(tail_fit(&format!("ab{de}"), 3), format!("…{de}"));
+        // ❤️ (U+2764 U+FE0F) is drawn two cells wide: no half of it fits one.
+        assert_eq!(tail_fit("ab\u{2764}\u{fe0f}", 2), "…");
+        assert_eq!(tail_fit("ab\u{2764}\u{fe0f}", 3), "…\u{2764}\u{fe0f}");
+    }
+
+    #[test]
     fn fmt_uptime_pins_the_header_format() {
         assert_eq!(fmt_uptime(0), "00:00:00");
         assert_eq!(fmt_uptime(3661), "01:01:01");
@@ -1147,7 +1177,27 @@ mod tests {
     }
 
     #[test]
-    fn shift_str_pans_by_chars() {
+    fn the_pan_steps_by_whole_clusters() {
+        // A pan never opens on a bare mark, half a flag or a ZWJ tail.
+        assert_eq!(shift_str("e\u{301}x", 1), "x");
+        assert_eq!(shift_str("\u{1f1e9}\u{1f1ea}ab", 1), "ab");
+        assert_eq!(shift_str("\u{1f469}\u{200d}\u{1f4bb}ab", 1), "ab");
+        assert_eq!(shift_str("e\u{301}x", 2), "");
+        assert_eq!(shift_str("e\u{301}x", 9), "");
+        // Three `é`s spelled `e` + U+0301, then `x`: four cells; two
+        // clusters skipped leave the last two in view.
+        let name = "e\u{301}".repeat(3) + "x";
+        assert_eq!(pan_of(&name, 2), 2);
+        assert_eq!(shift_str(&name, 2), "e\u{301}x");
+        // Nothing fits one cell: the limit still shows the last cluster
+        // whole, the two-cell emoji, not its tail.
+        let coder = "ab\u{1f469}\u{200d}\u{1f4bb}";
+        assert_eq!(pan_of(coder, 1), 2);
+        assert_eq!(shift_str(coder, 2), "\u{1f469}\u{200d}\u{1f4bb}");
+    }
+
+    #[test]
+    fn shift_str_pans_by_clusters() {
         assert_eq!(shift_str("hello", 0), "hello");
         assert_eq!(shift_str("hello", 2), "llo");
         assert_eq!(shift_str("hello", 5), "");
