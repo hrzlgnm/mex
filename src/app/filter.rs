@@ -536,6 +536,10 @@ impl App {
                     header.push(link_local.to_string());
                 }
                 header.extend(entry.also_on.iter().cloned());
+                // As the header draws them: ` · also wlan0,eth1`.
+                if !entry.also_on.is_empty() {
+                    header.push(format!("also {}", entry.also_on.join(",")));
+                }
                 let owners = std::mem::take(&mut entry.owners);
                 // An owner's SOURCE cell as drawn (`ip@iface`,
                 // `ip%iface`) and the bare address.

@@ -657,6 +657,12 @@ fn the_address_book_keeps_an_entry_whole_or_its_matching_owners() {
     let entries = app.address_book_entries();
     assert_eq!(entries.len(), 2);
     assert!(entries.iter().all(|e| e.owners.len() == 1));
+    // `also`, as the header draws it, keeps the entries that list one.
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "also");
+    let entries = app.address_book_entries();
+    assert!(!entries.is_empty());
+    assert!(entries.iter().all(|e| !e.also_on.is_empty()));
 }
 
 #[test]
@@ -1080,7 +1086,7 @@ fn altgr_characters_reported_as_ctrl_alt_are_text() {
         KeyCode::Char('@'),
         KeyModifiers::CONTROL | KeyModifiers::ALT,
     );
-    assert_eq!(app.main_filter().text(), "nas@");
+    assert_eq!(app.filter_of(None).text(), "nas@");
 }
 
 #[test]
@@ -1105,11 +1111,6 @@ fn the_unattributed_row_matches_its_findings_scope_as_shown() {
         .iter()
         .any(|it| matches!(it, DisplayItem::Unattributed)));
 }
-
-
-
-
-
 
 #[test]
 fn a_scheduler_row_with_no_due_matches_no_interface() {
