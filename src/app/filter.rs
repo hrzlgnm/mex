@@ -273,7 +273,7 @@ impl App {
     /// short), subtypes, host, port, TXT data and its hosts' addresses;
     /// an enumeration row's name and PTR targets; the `(unattributed)`
     /// row's findings as rendered.
-    fn item_fields(&self, item: &DisplayItem, hosts: &HostFields) -> Vec<String> {
+    pub(super) fn item_fields(&self, item: &DisplayItem, hosts: &HostFields) -> Vec<String> {
         match item {
             DisplayItem::Host { label } => self.header_fields(label, hosts),
             DisplayItem::Instance { index } => {

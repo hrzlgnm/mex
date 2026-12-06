@@ -568,3 +568,18 @@ fn an_enumeration_row_matches_its_targets_as_the_answers_pane_shows_them() {
         .iter()
         .any(|it| matches!(it, DisplayItem::Enum { .. })));
 }
+
+#[test]
+fn a_header_row_stands_for_its_header_fields() {
+    // The list never filters a header as a member, but a header row's
+    // fields are what its header shows: name, key and addresses.
+    let app = two_hosts();
+    let hosts = crate::app::filter::HostFields::default();
+    let fields = app.item_fields(
+        &DisplayItem::Host {
+            label: "nas.local".to_string(),
+        },
+        &hosts,
+    );
+    assert_eq!(fields, ["nas", "nas.local", "192.168.1.20"]);
+}

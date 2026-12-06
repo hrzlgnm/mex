@@ -764,6 +764,17 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn tail_fit_keeps_the_end_behind_an_ellipsis() {
+        assert_eq!(tail_fit("nas web", 10), "nas web");
+        assert_eq!(tail_fit("nas web", 4), "…web");
+        // A wide character that doesn't fit whole stays out.
+        assert_eq!(tail_fit("ab漢", 2), "…");
+        // No room at all: nothing, not even the ellipsis.
+        assert_eq!(tail_fit("nas", 0), "");
+        assert_eq!(tail_fit("", 0), "");
+    }
+
+    #[test]
     fn fmt_uptime_pins_the_header_format() {
         assert_eq!(fmt_uptime(0), "00:00:00");
         assert_eq!(fmt_uptime(3661), "01:01:01");
