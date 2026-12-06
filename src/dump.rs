@@ -522,6 +522,18 @@ pub fn redact_ip_literal(rdata: &str) -> String {
     masked_public_ipv6(rdata).unwrap_or_else(|| rdata.to_string())
 }
 
+/// Redact the address of a source label (`[addr]:port`, optionally
+/// followed by `@iface`, as `RawRecord::source_label` writes it), keeping
+/// the port and interface. IPv4, link-local and other non-public sources
+/// pass through unchanged.
+pub fn redact_source(label: &str) -> String {
+    let masked = label
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .and_then(|(addr, tail)| masked_public_ipv6(addr).map(|m| format!("[{m}]{tail}")));
+    masked.unwrap_or_else(|| label.to_string())
+}
+
 /// Redact a `key=value` pair, keeping the key so dumps stay comparable:
 /// high-entropy tokens and publicly reachable URLs become `key=*REDACTED*`,
 /// public IPv6 literals keep their first and last hextet
@@ -601,6 +613,28 @@ mod tests {
         // Worked from the epoch: 20231114T221320.001234.
         let t = SystemTime::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, 1_234_567);
         assert_eq!(file_stem_of(t), "20231114T221320.001234");
+    }
+
+    #[test]
+    fn redact_source_masks_public_ipv6_keeping_port_and_iface() {
+        assert_eq!(
+            redact_source("[2003:e8:bf10:9500::1]:5353@eth0"),
+            "[2003:*REDACTED*:1]:5353@eth0"
+        );
+        assert_eq!(
+            redact_source("[2003:e8:bf10:9500::1]:5353"),
+            "[2003:*REDACTED*:1]:5353"
+        );
+        for kept in [
+            "192.168.1.3:5353@eth0",
+            "[fe80::1%2]:5353",
+            "[fe80::1]:5353%eth0",
+            "[fd00::1]:5353@eth0",
+            "self",
+            "[2003::1",
+        ] {
+            assert_eq!(redact_source(kept), kept);
+        }
     }
 
     #[test]

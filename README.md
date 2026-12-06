@@ -194,10 +194,10 @@ rows included, whatever the panes show.
 
 Redaction is heuristic, so review a dump before sharing it. TXT values
 that look like tokens or public URLs become `key=*REDACTED*`, and public
-IPv6 addresses in record data, finding messages and the address book keep
-only their first and last hextet (`2003:*REDACTED*:7927`). Everything else
-stays, including source addresses, hostnames, host-only devices, CNAME/NS
-targets, IPv4, link-local and unique-local addresses.
+IPv6 addresses, in record data, source addresses, finding messages and the
+address book, keep only their first and last hextet
+(`2003:*REDACTED*:7927`). Everything else stays: hostnames, host-only
+devices, CNAME/NS targets, IPv4, link-local and unique-local addresses.
 
 ## Layout
 
