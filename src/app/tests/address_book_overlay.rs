@@ -154,12 +154,12 @@ fn overlay_scroll_clamps_at_render_time() {
     screen(&app, 160, 40);
     assert_eq!(app.layout.address_book_scroll.get(), 0);
     // A short terminal really scrolls, and Home returns to the top.
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     press(&mut app, KeyCode::End);
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     assert!(app.layout.address_book_scroll.get() > 0);
     press(&mut app, KeyCode::Home);
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     assert_eq!(app.layout.address_book_scroll.get(), 0);
 }
 
@@ -385,7 +385,7 @@ fn a_link_local_querier_marks_the_inference() {
 fn the_overlay_pages_pans_back_by_ten_and_quits() {
     let mut app = two_link_app();
     press(&mut app, KeyCode::Char('a'));
-    screen(&app, 160, 6);
+    screen(&app, 160, 9);
     let page = app.layout.address_book_viewport.get();
     assert!(page > 0);
     for key in [KeyCode::PageDown, KeyCode::Char('f'), KeyCode::Char(' ')] {

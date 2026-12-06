@@ -859,10 +859,11 @@ fn rows_due_within_one_second_order_by_their_exact_deadlines() {
 
 #[test]
 fn a_three_line_terminal_reports_no_range() {
-    // No body rows fit, so there is no valid `1-0 of N` to report.
+    // No body rows fit (three lines below the header leave the popup
+    // only its borders), so there is no valid `1-0 of N` to report.
     let mut app = scrollable_overlay_app();
     press(&mut app, KeyCode::Char('s'));
-    let text = screen(&app, 60, 3).join("\n");
+    let text = screen(&app, 60, 6).join("\n");
     let title = text
         .lines()
         .find(|l| l.contains(" Scheduler"))

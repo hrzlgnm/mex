@@ -7,8 +7,8 @@ use super::*;
 /// Diagnostics says what arrived, the scheduler what is asked, the
 /// address book what a source means; this says what can be pressed.
 /// Rendering only: the rows come from `App::help_sections`.
-pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App) {
-    let area = centered_rect(80, 85, frame.area());
+pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App, body: Rect) {
+    let area = centered_rect(80, 85, body);
     frame.render_widget(Clear, area);
 
     let sections = app.help_sections();

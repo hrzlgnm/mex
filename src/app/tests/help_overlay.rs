@@ -166,3 +166,22 @@ fn the_header_shows_only_status_quit_and_help() {
         }
     }
 }
+
+/// Every overlay sits in the body below the header, so on a short
+/// terminal the status and `[?] help` stay visible behind any of them.
+#[test]
+fn overlays_leave_the_header_visible_on_a_short_terminal() {
+    let mut app = App::new().unwrap();
+    for key in ['?', 'd', 's', 'a'] {
+        press(&mut app, KeyCode::Char(key));
+        assert!(app.overlay_open(), "{key} opens an overlay");
+        let lines = screen(&app, 100, 20);
+        let header = lines[1].as_str();
+        assert!(
+            header.contains("pkts") && header.contains("[?] help"),
+            "{key} covers the header:\n{}",
+            lines.join("\n")
+        );
+        press(&mut app, KeyCode::Esc);
+    }
+}

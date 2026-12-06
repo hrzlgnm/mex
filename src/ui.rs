@@ -132,22 +132,24 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
 
     draw_header(frame, chunks[0], app);
     draw_body(frame, chunks[1], app, found);
+    // Overlays centre in the body, never over the header: its status and
+    // `[?] help` stay readable behind any of them (#606).
     if app.view_state().show_diagnostics {
-        draw_diagnostics_overlay(frame, app, found);
+        draw_diagnostics_overlay(frame, app, chunks[1], found);
     }
     // Mutually exclusive with the diagnostics overlay: each owns all
     // input while open (#548).
     if app.view_state().show_scheduler {
-        draw_scheduler_overlay(frame, app);
+        draw_scheduler_overlay(frame, app, chunks[1]);
     }
     // The third mechanism overlay (#575), mutually exclusive with both:
     // what a source address means, beside what arrived and what is asked.
     if app.view_state().show_address_book {
-        draw_address_book_overlay(frame, app);
+        draw_address_book_overlay(frame, app, chunks[1]);
     }
     // The key reference (#606), the fourth overlay, exclusive with all.
     if app.view_state().show_help {
-        draw_help_overlay(frame, app);
+        draw_help_overlay(frame, app, chunks[1]);
     }
     if let Some(text) = app.status_popup() {
         draw_status_popup(frame, text);
