@@ -378,3 +378,73 @@ fn a_link_local_querier_marks_the_inference() {
     ingest_packet(&mut app, query);
     assert_eq!(entry(&app), Some("fe80::7".parse().unwrap()));
 }
+
+/// Paging moves by the viewport, `Ctrl+←` pans back ten, and `q` quits
+/// straight from the overlay.
+#[test]
+fn the_overlay_pages_pans_back_by_ten_and_quits() {
+    let mut app = two_link_app();
+    press(&mut app, KeyCode::Char('a'));
+    screen(&app, 160, 6);
+    let page = app.layout.address_book_viewport.get();
+    assert!(page > 0);
+    for key in [KeyCode::PageDown, KeyCode::Char('f'), KeyCode::Char(' ')] {
+        app.layout.address_book_scroll.set(0);
+        press(&mut app, key);
+        assert_eq!(app.layout.address_book_scroll.get(), page, "{key:?}");
+    }
+    for key in [KeyCode::PageUp, KeyCode::Char('b')] {
+        app.layout.address_book_scroll.set(page);
+        press(&mut app, key);
+        assert_eq!(app.layout.address_book_scroll.get(), 0, "{key:?}");
+    }
+    app.layout.address_book_hscroll.set(12);
+    press_with(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+    assert_eq!(app.layout.address_book_hscroll.get(), 2);
+    assert!(app.running);
+    press(&mut app, KeyCode::Char('q'));
+    assert!(!app.running);
+}
+
+/// The title abbreviates past three usable interfaces and names none
+/// when there are none.
+#[test]
+fn the_title_abbreviates_many_interfaces_and_omits_none() {
+    let title = |app: &App| {
+        screen(app, 160, 20)
+            .into_iter()
+            .find(|l| l.contains(" Address book"))
+            .expect("title")
+    };
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &["eth0", "eth1", "wlan0", "wlan1"]);
+    press(&mut app, KeyCode::Char('a'));
+    let many = title(&app);
+    assert!(many.contains(" · on eth0,eth1 +2"), "{many}");
+    pin_ifaces(&mut app, &[]);
+    let none = title(&app);
+    assert!(!none.contains(" · on"), "{none}");
+}
+
+/// A section whose address correlates with a heard link-local source
+/// carries the `~fe80::…` marker.
+#[test]
+fn the_section_header_shows_the_inference_marker() {
+    let mut app = App::new().unwrap();
+    pin_ifaces(&mut app, &["eth0"]);
+    ingest(
+        &mut app,
+        &on_iface(
+            from(
+                raw_record("Host.local.", rtype::AAAA, "AAAA", "fd00::7", 120),
+                "[fe80::7]:5353",
+            ),
+            "eth0",
+            2,
+        ),
+    );
+    press(&mut app, KeyCode::Char('a'));
+    let text = screen(&app, 160, 20).join("\n");
+    assert!(text.contains("fd00::7 @eth0[2]"), "{text}");
+    assert!(text.contains(" · ~fe80::7"), "{text}");
+}

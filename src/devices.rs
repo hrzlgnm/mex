@@ -1009,6 +1009,22 @@ mod tests {
         );
     }
 
+    /// A named interface without a kernel index reads bare (`@eth0`); a
+    /// source on an unnamed interface reads as the bare address; a name
+    /// no tiebreak separates ranks `alpha`.
+    #[test]
+    fn labels_without_index_or_interface_and_the_alpha_basis() {
+        let mut book = AddressBook::new(HashSet::new());
+        book.add(&a("printer", "192.168.1.9", "192.168.1.7:5353", "eth0", 0));
+        book.add(&a("H.local.", "192.168.1.8", "192.168.1.8:5353", "", 4));
+        let entries = book.entries();
+        let named = entries.iter().find(|e| e.iface == "eth0").unwrap();
+        assert_eq!(named.iface_text(), "@eth0");
+        assert_eq!(named.owners[0].basis(), "alpha");
+        let unnamed = entries.iter().find(|e| e.iface.is_empty()).unwrap();
+        assert_eq!(unnamed.source_text(&unnamed.owners[0]), "192.168.1.8");
+    }
+
     /// `add` files only live A/AAAA announcements, once.
     #[test]
     fn add_ignores_non_address_records_and_duplicates() {
