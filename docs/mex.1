@@ -309,8 +309,10 @@ with its own query, kept while it's closed.
 Each finding has a severity: \fBerror\fR (a definite RFC violation),
 \fBwarning\fR (a likely problem, or a violation mex can't fully confirm)
 or \fBinfo\fR (a SHOULD-level deviation or an observation). A record's
-findings sit under its Answers row, findings about a service or its host
-in blocks at the top of the Answers pane, and findings with no owner
+findings sit under its Answers row, and findings about a whole service in
+a service block at the top of the Answers pane. Findings about its host
+sit under the matching record row, or in a host <name> block when no row
+carries them, on every service of that host. Findings with no owner go
 under an (unattributed) Hosts entry. A finding row names its kind, the
 message and the cited RFC. The diagnostics overlay (\fBd\fR) shows the
 session's totals. \fB\-\-no\-\fIKIND\fR, \fB\-\-no\-findings\fR and
