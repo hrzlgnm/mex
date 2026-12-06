@@ -347,8 +347,9 @@ Findings sit next to what they're about:
   and Questions titles add `· <worst icon> N`.
 - The cursor skips finding rows.
 
-A finding row reads `<kind> <record>: <message> (<rfc>, <requirement>)`.
-The requirement is left out when the cited text has no RFC 2119 keyword.
+A finding row names its kind and what it's about, then the message and
+the cited RFC with its requirement level. The requirement is left out
+when the cited text has no RFC 2119 keyword.
 In a block or under `(unattributed)`, the row also shows the icon and the
 source. The diagnostics overlay (`d`) shows the session's totals, and a
 state dump lists every finding.
@@ -398,8 +399,8 @@ info.
 
 ### Not flagged
 
-- A/AAAA records left out of PTR/SRV replies (mex asks for them, and
-  `unresolved-srv-target` reports a target whose addresses it can't get).
+- A/AAAA records left out of PTR/SRV replies (`unresolved-srv-target`
+  covers a live SRV target whose address lookups fail).
 - A/AAAA records without the cache-flush bit, and TXT records at 120 s.
 - Reverse-mapping PTRs (`*.in-addr.arpa`, `*.ip6.arpa`): they are unique
   records, so the shared-record rules don't apply.
