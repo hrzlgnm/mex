@@ -15,8 +15,8 @@ attaches `lcov.info` plus an HTML report to the run):
 ```sh
 rustup component add llvm-tools-preview                  # once
 cargo install --locked cargo-llvm-cov --version 0.9.1    # once, as CI
-cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/' --summary-only
-cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/' --open
+cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --summary-only
+cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --open
 ```
 
 No codegen, no external commands. Multicast sockets need no root.
