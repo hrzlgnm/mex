@@ -23,6 +23,9 @@ pub struct FilterQuery {
     terms: Vec<Vec<char>>,
 }
 
+/// The longest term that must match contiguously (`FilterQuery::term_in`).
+const SHORT_TERM: usize = 3;
+
 impl FilterQuery {
     #[cfg(test)]
     pub(super) fn new(text: &str) -> Self {
@@ -51,14 +54,22 @@ impl FilterQuery {
         })
     }
 
-    /// `term`'s characters in order within `field`, ASCII case folded.
-    /// A contiguous occurrence is one such order, so it needs no check
-    /// of its own: the filter only keeps or drops rows, never ranks them.
+    /// Whether `term` occurs in `field`, ASCII case folded: a term of up
+    /// to `SHORT_TERM` characters as a contiguous run, a longer one with
+    /// its characters in order. A short term taken as a subsequence
+    /// matches nearly everything (`srv` in `_services._dns-sd…`). A
+    /// contiguous occurrence is one such order, so it needs no check of
+    /// its own: the filter only keeps or drops rows, never ranks them.
     fn term_in(term: &[char], field: &str) -> bool {
+        let folded = field.chars().map(|c| c.to_ascii_lowercase());
+        if term.len() <= SHORT_TERM {
+            let field: Vec<char> = folded.collect();
+            return term.is_empty() || field.windows(term.len()).any(|w| w == term);
+        }
         let mut want = term.iter().peekable();
-        for c in field.chars() {
+        for c in folded {
             match want.peek() {
-                Some(w) if **w == c.to_ascii_lowercase() => {
+                Some(w) if **w == c => {
                     want.next();
                 }
                 Some(_) => {}

@@ -103,8 +103,18 @@ fn a_term_never_spans_two_fields() {
 #[test]
 fn terms_match_contiguously_or_as_an_ordered_subsequence() {
     assert!(FilterQuery::new("print").matches(&["Office Printer"]));
-    assert!(FilterQuery::new("ofp").matches(&["Office Printer"]));
-    assert!(!FilterQuery::new("pof").matches(&["Office Printer"]));
+    assert!(FilterQuery::new("offp").matches(&["Office Printer"]));
+    assert!(!FilterQuery::new("poff").matches(&["Office Printer"]));
+}
+
+#[test]
+fn short_terms_match_only_contiguously() {
+    assert!(FilterQuery::new("srv").matches(&["SRV"]));
+    assert!(!FilterQuery::new("srv").matches(&["_services._dns-sd._udp.local."]));
+    assert!(!FilterQuery::new("ofp").matches(&["Office Printer"]));
+    assert!(FilterQuery::new("e p").matches(&["Office Printer"]));
+    // From four characters on, an ordered subsequence matches again.
+    assert!(FilterQuery::new("srvc").matches(&["_services"]));
 }
 
 #[test]
