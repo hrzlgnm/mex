@@ -1206,3 +1206,28 @@ fn the_address_book_title_name_keeps_every_owner() {
         "a title match keeps the whole entry"
     );
 }
+
+#[test]
+fn an_overlay_keeps_its_scroll_when_its_query_stays_the_same() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('d'));
+    app.layout.diagnostics_scroll.set(5);
+    press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(app.layout.diagnostics_scroll.get(), 5);
+    // A real change still scrolls back to the top.
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.layout.diagnostics_scroll.get(), 0);
+}
+
+#[test]
+fn shifted_n_clears_an_overlay_filter() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('d'));
+    filter(&mut app, "packets");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('N'));
+    assert!(app.active_filter().is_empty());
+    assert!(app.view_state.show_diagnostics, "still open");
+}

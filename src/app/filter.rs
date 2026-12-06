@@ -231,12 +231,13 @@ impl App {
         if query.text() == self.filter_of(surface).text() {
             return;
         }
-        *self.view_state.filters.of_mut(surface) = query;
         if let Some(overlay) = surface {
+            *self.view_state.filters.of_mut(surface) = query;
             overlay.reset_scroll(&self.layout);
             return;
         }
         let before = self.selected_identity();
+        *self.view_state.filters.of_mut(None) = query;
         self.filter_checked_at = None;
         let items = self.display_items();
         self.view_state.selected_display = before

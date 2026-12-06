@@ -157,7 +157,7 @@ impl App {
                 KeyCode::Char('q') => self.running = false,
                 // The overlay's own quick filter (#618).
                 KeyCode::Char('/') if no_ctrl_alt => self.start_filter(),
-                KeyCode::Char('n') if no_ctrl_alt => self.clear_filter(),
+                KeyCode::Char('n') | KeyCode::Char('N') if no_ctrl_alt => self.clear_filter(),
                 _ => overlay.offsets(&self.layout).navigate(key),
             }
             return;
