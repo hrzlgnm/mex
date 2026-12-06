@@ -477,10 +477,21 @@ impl App {
         if query.is_empty() {
             return rows;
         }
+        let usable = self.usable_ifaces();
         rows.into_iter()
             .filter(|r| {
                 let mut fields = vec![r.rtype_str.clone(), r.name.clone(), r.timer.clone()];
-                fields.extend(r.ifaces.iter().cloned());
+                // The interfaces as the overlay's IFACES cell shows them:
+                // none without a due, every usable one for a row that
+                // asks everywhere (empty `ifaces`).
+                if r.due_in_secs.is_some() {
+                    let ifaces = if r.ifaces.is_empty() {
+                        &usable
+                    } else {
+                        &r.ifaces
+                    };
+                    fields.extend(ifaces.iter().cloned());
+                }
                 query.matches(&fields)
             })
             .collect()
@@ -501,7 +512,13 @@ impl App {
         entries
             .into_iter()
             .filter_map(|mut entry| {
-                let mut header = vec![entry.address.to_string(), entry.iface.clone()];
+                // The header as drawn: the interface label (`@eth0[2]`,
+                // `if#2` when the name never resolved) and the bare name.
+                let mut header = vec![
+                    entry.address.to_string(),
+                    entry.iface_text(),
+                    entry.iface.clone(),
+                ];
                 header.extend(entry.inferred_from.map(|a| a.to_string()));
                 header.extend(entry.also_on.iter().cloned());
                 let owners = std::mem::take(&mut entry.owners);

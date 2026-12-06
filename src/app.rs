@@ -5,8 +5,8 @@ use crate::browse::rtype;
 use denials::AddressDenials;
 #[cfg(test)]
 use filter::FilterQuery;
-use filter::HostFields;
 pub use filter::Filters;
+use filter::HostFields;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
 use std::cell::{Cell, RefCell};

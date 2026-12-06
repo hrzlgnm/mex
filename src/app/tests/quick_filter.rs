@@ -740,6 +740,39 @@ fn a_narrow_header_drops_the_counters_for_the_query() {
     assert!(wide.contains("filter: nas web▏"), "{wide}");
 }
 
+
+#[test]
+fn the_scheduler_matches_the_interfaces_a_row_shows() {
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    // The enumeration PTR asks everywhere (empty `ifaces`): the overlay
+    // shows every usable interface, and so does the filter.
+    let ptr = app
+        .scheduler_rows()
+        .into_iter()
+        .find(|r| r.rtype_str == "PTR" && r.due_in_secs.is_some())
+        .expect("a due PTR row");
+    assert!(ptr.ifaces.is_empty());
+    press(&mut app, KeyCode::Char('s'));
+    filter(&mut app, "eth0");
+    assert!(app
+        .scheduler_rows()
+        .iter()
+        .any(|r| r.rtype_str == "PTR" && r.name == ptr.name));
+}
+
+#[test]
+fn the_address_book_matches_an_unresolved_interface_label() {
+    let mut app = two_hosts();
+    press(&mut app, KeyCode::Char('a'));
+    // Heard with no interface name: the entry reads `if#0`.
+    assert!(app
+        .address_book_entries()
+        .iter()
+        .any(|e| e.iface_text() == "if#0"));
+    filter(&mut app, "if#0");
+    assert!(!app.address_book_entries().is_empty());
+}
+
 #[test]
 fn other_keys_do_nothing_while_editing() {
     let mut app = two_hosts();
