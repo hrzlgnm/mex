@@ -146,9 +146,10 @@ impl App {
     }
 
     /// Change the query, then keep the cursor on the same row when it
-    /// survives, else put it on the first selectable stop, and scroll the
-    /// list back to the top. The row is named before the change: its
-    /// index means nothing in the new list.
+    /// survives, else put it on the first selectable stop, and restart
+    /// the list's scroll from the top: the draw then shows it as near the
+    /// top as keeps the cursor in view. The row is named before the
+    /// change: its index means nothing in the new list.
     fn change_filter(&mut self, edit: impl FnOnce(&mut FilterQuery)) {
         let before = self.selected_identity();
         edit(&mut self.view_state.main_filter);
