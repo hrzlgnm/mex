@@ -326,12 +326,14 @@ impl AddressBook {
                 }
             })
             .collect();
+        // Rows are unique by these keys: one per interface name and
+        // address, and an unnamed interface's single index tells its rows
+        // apart.
         rows.sort_by(|a, b| {
             a.iface
                 .cmp(&b.iface)
                 .then(a.ifindex.cmp(&b.ifindex))
                 .then(a.address.cmp(&b.address))
-                .then_with(|| preferred_name(a).cmp(preferred_name(b)))
         });
         rows
     }
@@ -668,15 +670,6 @@ fn link_name(iface: &str, ifindex: u32) -> String {
 /// global/ULA entry correlates with by inference.
 fn link_local_with_iid(iid: u64) -> Ipv6Addr {
     Ipv6Addr::from((u128::from(0xfe80u16) << 112) | u128::from(iid))
-}
-
-/// The preferred (first-ranked) owner name of an entry, `""` when none.
-fn preferred_name(entry: &AddressEntry) -> &str {
-    entry
-        .owners
-        .first()
-        .map(|o| o.name.as_str())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
