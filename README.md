@@ -355,10 +355,10 @@ state dump lists every finding.
 
 | Finding | Meaning |
 | --- | --- |
-| `non-utf8-name` (warning) | record name with bytes that aren't valid UTF-8 ([RFC 6762 §16](https://www.rfc-editor.org/rfc/rfc6762#section-16), MUST NOT) |
+| `non-utf8-name` (warning) | a record's name, or a name in its data such as an SRV target, with bytes that aren't valid UTF-8 ([RFC 6762 §16](https://www.rfc-editor.org/rfc/rfc6762#section-16), MUST NOT) |
 | `type-format` (warning) | malformed service type, subtype or enumerated type ([RFC 6763 §7](https://www.rfc-editor.org/rfc/rfc6763#section-7), MUST) |
 | `enum-subtype` (warning) | subtype listed in service enumeration instead of a base type ([RFC 6763 §9](https://www.rfc-editor.org/rfc/rfc6763#section-9)) |
-| `conflicting-answers` (warning, or info for shared records outside mDNS domains) | responders on one link announce different A or AAAA sets for the same hostname. One device on several transports or interfaces counts as one responder ([RFC 6762 §9](https://www.rfc-editor.org/rfc/rfc6762#section-9)) |
+| `conflicting-answers` (warning, or info for shared records outside mDNS domains) | responders on one link announce different A or AAAA sets for the same hostname. On that link, one device on several transports or NICs counts as one responder ([RFC 6762 §9](https://www.rfc-editor.org/rfc/rfc6762#section-9)) |
 | `unresolved-srv-target` (warning when NSEC denies both A and AAAA, else info) | a live SRV target whose addresses mex couldn't resolve over mDNS ([RFC 6762 §6.1](https://www.rfc-editor.org/rfc/rfc6762#section-6.1)) |
 | `shared-flush` (error) | shared PTR with the cache-flush bit set ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST NOT) |
 | `no-flush` (warning in a response's Answer or Additional section, else info) | unique SRV/TXT record without the cache-flush bit ([RFC 6762 §10.2](https://www.rfc-editor.org/rfc/rfc6762#section-10.2), MUST) |
@@ -384,15 +384,17 @@ mex decodes a fixed set of types:
 - **Answers:** A, AAAA, NS, CNAME, PTR, TXT, SRV, NSEC and HINFO.
 - **Questions:** A, AAAA, NS, CNAME, PTR, TXT, SRV, HINFO and ANY.
 
-Every other type is out of scope, except EDNS0 OPT, which mex skips. It's
-named by number only (`TYPE6` for SOA) and keeps only its length
-(`rdlength=<n>`), so a malformed one can't break the rest of its packet. It never becomes an Answers or Questions
-row, only a `unicast-style-response`, `unsupported-type` or
-`unsupported-question` finding. The finding goes to the service or host
-whose name it was seen for, or to `(unattributed)`, e.g. a router's
-`fritz.box.` SOA. Each responder keeps its own, until the record's TTL
-runs out or a goodbye clears it. Findings from known answers in a query
-are always info.
+Every other type is out of scope, except EDNS0 OPT, which mex skips.
+It's named by number only (`TYPE6` for SOA) and keeps only its length
+(`rdlength=<n>`), so a malformed one can't break the rest of its packet.
+It never becomes an Answers or Questions row, only a
+`unicast-style-response`, `unsupported-type` or `unsupported-question`
+finding. The finding goes to the service or host whose name it was seen
+for, or to `(unattributed)`, e.g. a router's `fritz.box.` SOA. Each
+responder keeps its own, until the record's TTL runs out or a goodbye
+clears it. mex keeps at most 256 such sightings and drops the least
+recently seen first. Findings from known answers in a query are always
+info.
 
 ### Not flagged
 
