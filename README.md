@@ -386,8 +386,8 @@ mex decodes a fixed set of types:
 
 Every other type is out of scope, except EDNS0 OPT, which mex skips.
 It's named by number only (`TYPE6` for SOA) and keeps only its length
-(`rdlength=<n>`), so a malformed one can't break the rest of its packet.
-It never becomes an Answers or Questions row, only a
+(`rdlength=<n>`), so a malformed body can't break the rest of its
+packet. It never becomes an Answers or Questions row, at most a
 `unicast-style-response`, `unsupported-type` or `unsupported-question`
 finding. The finding goes to the service or host whose name it was seen
 for, or to `(unattributed)`, e.g. a router's `fritz.box.` SOA. Each
@@ -398,7 +398,8 @@ info.
 
 ### Not flagged
 
-- A/AAAA records left out of PTR/SRV replies.
+- A/AAAA records left out of PTR/SRV replies (mex asks for them, and
+  `unresolved-srv-target` reports a target whose addresses it can't get).
 - A/AAAA records without the cache-flush bit, and TXT records at 120 s.
 - Reverse-mapping PTRs (`*.in-addr.arpa`, `*.ip6.arpa`): they are unique
   records, so the shared-record rules don't apply.
