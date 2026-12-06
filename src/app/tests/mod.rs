@@ -24,6 +24,7 @@ mod finding_owners;
 mod finding_targets;
 mod finding_wrap;
 mod gone;
+mod help_overlay;
 mod hex;
 mod host_headers;
 mod host_rate;

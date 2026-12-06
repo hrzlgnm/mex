@@ -59,6 +59,13 @@ pub struct Layout {
     /// Horizontal scroll offset inside the address-book popup, in chars:
     /// each cell pans as far as its own text overflows.
     pub address_book_hscroll: Cell<usize>,
+    /// Scroll offset inside the help popup (#606, viewport recorded at
+    /// draw).
+    pub help_scroll: Cell<usize>,
+    pub help_viewport: Cell<usize>,
+    /// Horizontal scroll offset inside the help popup, in chars: the
+    /// action column pans past its overflow.
+    pub help_hscroll: Cell<usize>,
     /// Rows of the Answers table as last drawn (owner: record index),
     /// so a click hits what was on screen even if findings changed
     /// since. `None` before the first draw.

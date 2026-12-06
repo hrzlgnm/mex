@@ -115,173 +115,40 @@ impl App {
             self.status_msg = Some((format!("Findings {state}"), Instant::now()));
             return;
         }
-        // `d` toggles the diagnostics overlay from anywhere.
-        if no_ctrl_alt && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D')) {
-            self.view_state.show_diagnostics = !self.view_state.show_diagnostics;
-            if self.view_state.show_diagnostics {
-                // Mutually exclusive: each overlay owns all input while
-                // open (#548, #575).
-                self.view_state.show_scheduler = false;
-                self.view_state.show_address_book = false;
-                self.layout.diagnostics_scroll.set(0);
-                self.layout.diagnostics_hscroll.set(0);
-                // The overlay owns all input while open: drop any active
-                // resize so borders behind it never glow.
-                self.view_state.drag = DragMode::None;
-                self.view_state.hover.set(DragMode::None);
+        // The overlay toggles work from anywhere, an open overlay
+        // included: opening one closes the others, since each owns all
+        // input while open (#548, #575, #606).
+        if no_ctrl_alt {
+            let toggled = match key.code {
+                KeyCode::Char('d') | KeyCode::Char('D') => Some(Overlay::Diagnostics),
+                // The scheduler overlay schedules nothing in passive mode
+                // (#548): `s` does nothing there, an open overlay stays.
+                KeyCode::Char('s') | KeyCode::Char('S') if self.passive => {
+                    return;
+                }
+                KeyCode::Char('s') | KeyCode::Char('S') => Some(Overlay::Scheduler),
+                // The address book is built from heard traffic (#575), so
+                // unlike `s` it works in passive mode and capture replay.
+                KeyCode::Char('a') | KeyCode::Char('A') => Some(Overlay::AddressBook),
+                // The key reference (#606), in every mode.
+                KeyCode::Char('?') => Some(Overlay::Help),
+                _ => None,
+            };
+            if let Some(overlay) = toggled {
+                self.toggle_overlay(overlay);
+                return;
             }
-            return;
         }
-        // `s` toggles the scheduler overlay from anywhere (#548): every
-        // interest with the schedule that asks it. Nothing is ever
-        // scheduled in passive mode or capture replay (both passive), so
-        // the key does nothing there rather than opening an all-blank
-        // popup.
-        if no_ctrl_alt && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')) {
-            if !self.passive {
-                self.view_state.show_scheduler = !self.view_state.show_scheduler;
-                // Mutually exclusive with the diagnostics overlay: each
-                // owns all input while open, and the scheduler starts
-                // unscrolled either way. Opening is the only moment this
-                // clears anything, and closing finds it already clear.
-                self.view_state.show_diagnostics = false;
-                self.view_state.show_address_book = false;
-                self.layout.scheduler_scroll.set(0);
-                self.layout.scheduler_hscroll.set(0);
-                // The overlay owns all input while open: drop any active
-                // resize so borders behind it never glow.
-                self.view_state.drag = DragMode::None;
-                self.view_state.hover.set(DragMode::None);
-            }
-            return;
-        }
-        // `a` toggles the address-book overlay from anywhere (#575). The
-        // book is built from heard A/AAAA traffic, not schedules, so
-        // unlike `s` it works in passive mode and capture replay too.
-        if no_ctrl_alt && matches!(key.code, KeyCode::Char('a') | KeyCode::Char('A')) {
-            self.view_state.show_address_book = !self.view_state.show_address_book;
-            if self.view_state.show_address_book {
-                // Mutually exclusive: each overlay owns all input while
-                // open.
-                self.view_state.show_diagnostics = false;
-                self.view_state.show_scheduler = false;
-                self.layout.address_book_scroll.set(0);
-                self.layout.address_book_hscroll.set(0);
-                // The overlay owns all input while open: drop any active
-                // resize so borders behind it never glow.
-                self.view_state.drag = DragMode::None;
-                self.view_state.hover.set(DragMode::None);
-            }
-            return;
-        }
-        // While the overlay is open it owns every key except Ctrl+C:
-        // `d`/`Esc` closes, `q` quits, the rest scrolls. Uppercase and
-        // lowercase + SHIFT report the same intent on all protocols.
-        if self.view_state.show_diagnostics {
+        // While an overlay is open it owns every key not handled above
+        // (Ctrl+C, Ctrl+J, `F` and the overlay toggles; the caller takes
+        // Ctrl+Z first): `Esc` closes, `q` quits, the rest scrolls or
+        // pans. Uppercase and lowercase + SHIFT report the same intent
+        // on all protocols.
+        if let Some(overlay) = self.open_overlay() {
             match key.code {
-                KeyCode::Esc => self.view_state.show_diagnostics = false,
+                KeyCode::Esc => *overlay.shown(&mut self.view_state) = false,
                 KeyCode::Char('q') => self.running = false,
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
-                    self.scroll_diagnostics(-1)
-                }
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
-                    self.scroll_diagnostics(1)
-                }
-                KeyCode::Home => self.scroll_diagnostics_edge(true),
-                KeyCode::End => self.scroll_diagnostics_edge(false),
-                KeyCode::PageUp | KeyCode::Char('b') => self.page_diagnostics(-1),
-                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => {
-                    self.page_diagnostics(1)
-                }
-                // Horizontal pan over long values (key column stays
-                // frozen): Ctrl jumps ten chars, `0` jumps back.
-                KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('H') => self
-                    .scroll_diagnostics_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
-                        -10
-                    } else {
-                        -1
-                    }),
-                KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('L') => self
-                    .scroll_diagnostics_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
-                        10
-                    } else {
-                        1
-                    }),
-                KeyCode::Char('0') => self.layout.diagnostics_hscroll.set(0),
-                _ => {}
-            }
-            return;
-        }
-        // The scheduler overlay owns its keys the same way (#548): `s`/`Esc`
-        // closes (the toggle above already handled `s`), `q` quits, the
-        // rest scrolls or pans the question names.
-        if self.view_state.show_scheduler {
-            match key.code {
-                KeyCode::Esc => self.view_state.show_scheduler = false,
-                KeyCode::Char('q') => self.running = false,
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => self.scroll_scheduler(-1),
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => self.scroll_scheduler(1),
-                KeyCode::Home => self.scroll_scheduler_edge(true),
-                KeyCode::End => self.scroll_scheduler_edge(false),
-                KeyCode::PageUp | KeyCode::Char('b') => self.page_scheduler(-1),
-                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => {
-                    self.page_scheduler(1)
-                }
-                // Horizontal pan over long names (every other column
-                // stays frozen): Ctrl jumps ten chars, `0` jumps back.
-                KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('H') => {
-                    self.scroll_scheduler_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
-                        -10
-                    } else {
-                        -1
-                    })
-                }
-                KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('L') => self
-                    .scroll_scheduler_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
-                        10
-                    } else {
-                        1
-                    }),
-                KeyCode::Char('0') => self.layout.scheduler_hscroll.set(0),
-                _ => {}
-            }
-            return;
-        }
-        // The address-book overlay owns its keys the same way (#575):
-        // `a`/`Esc` closes (the toggle above already handled `a`), `q`
-        // quits, the rest scrolls or pans.
-        if self.view_state.show_address_book {
-            match key.code {
-                KeyCode::Esc => self.view_state.show_address_book = false,
-                KeyCode::Char('q') => self.running = false,
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
-                    self.scroll_address_book(-1)
-                }
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
-                    self.scroll_address_book(1)
-                }
-                KeyCode::Home => self.scroll_address_book_edge(true),
-                KeyCode::End => self.scroll_address_book_edge(false),
-                KeyCode::PageUp | KeyCode::Char('b') => self.page_address_book(-1),
-                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => {
-                    self.page_address_book(1)
-                }
-                // Horizontal pan over long names and section headers:
-                // Ctrl jumps ten chars, `0` jumps back.
-                KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('H') => self
-                    .scroll_address_book_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
-                        -10
-                    } else {
-                        -1
-                    }),
-                KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('L') => self
-                    .scroll_address_book_h(if key.modifiers.contains(KeyModifiers::CONTROL) {
-                        10
-                    } else {
-                        1
-                    }),
-                KeyCode::Char('0') => self.layout.address_book_hscroll.set(0),
-                _ => {}
+                _ => overlay.offsets(&self.layout).navigate(key),
             }
             return;
         }
@@ -485,16 +352,8 @@ impl App {
     /// move the cursor (the hex dump follows); free-scroll panes nudge the
     /// viewport. An open overlay owns the wheel.
     pub(super) fn mouse_wheel(&mut self, delta: isize) {
-        if self.view_state.show_diagnostics {
-            self.scroll_diagnostics(delta);
-            return;
-        }
-        if self.view_state.show_scheduler {
-            self.scroll_scheduler(delta);
-            return;
-        }
-        if self.view_state.show_address_book {
-            self.scroll_address_book(delta);
+        if let Some(overlay) = self.open_overlay() {
+            Self::bump_offset(overlay.offsets(&self.layout).scroll, delta);
             return;
         }
         match self.view_state.focus {
@@ -504,21 +363,17 @@ impl App {
         }
     }
 
-    /// Horizontal wheel notch: pans diagnostics or scheduler rows while an
-    /// overlay is open, ignored everywhere else.
+    /// Horizontal wheel notch: pans the open overlay's rows, ignored
+    /// everywhere else.
     pub(super) fn mouse_hwheel(&mut self, delta: isize) {
-        if self.view_state.show_diagnostics {
-            self.scroll_diagnostics_h(delta);
-        } else if self.view_state.show_scheduler {
-            self.scroll_scheduler_h(delta);
-        } else if self.view_state.show_address_book {
-            self.scroll_address_book_h(delta);
+        if let Some(overlay) = self.open_overlay() {
+            Self::bump_offset(overlay.offsets(&self.layout).hscroll, delta);
         }
     }
 
     pub(super) fn mouse_down(&mut self, col: u16, row: u16) {
-        // An overlay owns all input while open (closed via d/Esc, or
-        // s/Esc for the scheduler).
+        // An overlay owns all input while open (closed by its own key or
+        // Esc).
         if self.overlay_open() {
             return;
         }
@@ -557,8 +412,8 @@ impl App {
     }
 
     pub(super) fn mouse_drag(&mut self, col: u16, row: u16) {
-        // An overlay owns all input while open (closed via d/Esc, or
-        // s/Esc for the scheduler).
+        // An overlay owns all input while open (closed by its own key or
+        // Esc).
         if self.overlay_open() {
             return;
         }
@@ -582,8 +437,8 @@ impl App {
     }
 
     pub(super) fn mouse_moved(&mut self, col: u16, row: u16) {
-        // An overlay owns all input while open (closed via d/Esc, or
-        // s/Esc for the scheduler): pointer motion must not light the
+        // An overlay owns all input while open (closed by its own key or
+        // Esc): pointer motion must not light the
         // dividers behind it, or the glow outlives the overlay.
         if self.overlay_open() {
             return;
@@ -1194,78 +1049,31 @@ impl App {
         self.layout.hex_field_hits.borrow_mut().clear();
     }
 
-    /// Scroll the diagnostics overlay; upper clamping happens at render time.
-    pub(super) fn scroll_diagnostics(&mut self, delta: isize) {
-        Self::bump_offset(&self.layout.diagnostics_scroll, delta);
-    }
-
-    pub(super) fn scroll_diagnostics_edge(&mut self, first: bool) {
-        if first {
-            self.layout.diagnostics_scroll.set(0);
-        } else {
-            self.layout.diagnostics_scroll.set(usize::MAX / 2);
+    /// Open `overlay`, or close it when it is open. Opening closes the
+    /// others (each owns all input while open), starts it unscrolled and
+    /// unpanned, and drops any active resize so borders behind it never
+    /// glow.
+    pub(super) fn toggle_overlay(&mut self, overlay: Overlay) {
+        let open = !*overlay.shown(&mut self.view_state);
+        for other in Overlay::ALL {
+            *other.shown(&mut self.view_state) = false;
+        }
+        *overlay.shown(&mut self.view_state) = open;
+        if open {
+            let offsets = overlay.offsets(&self.layout);
+            offsets.scroll.set(0);
+            offsets.hscroll.set(0);
+            self.view_state.drag = DragMode::None;
+            self.view_state.hover.set(DragMode::None);
         }
     }
 
-    pub(super) fn page_diagnostics(&mut self, pages: isize) {
-        let steps = Self::page_offset(&self.layout.diagnostics_viewport, pages);
-        self.scroll_diagnostics(steps);
-    }
-
-    /// Pan the diagnostics overlay horizontally (chars); upper clamping
-    /// happens at render time against the longest value.
-    pub(super) fn scroll_diagnostics_h(&mut self, delta: isize) {
-        Self::bump_offset(&self.layout.diagnostics_hscroll, delta);
-    }
-
-    /// Scroll the scheduler overlay (#548); upper clamping happens at
-    /// render time.
-    pub(super) fn scroll_scheduler(&mut self, delta: isize) {
-        Self::bump_offset(&self.layout.scheduler_scroll, delta);
-    }
-
-    pub(super) fn scroll_scheduler_edge(&mut self, first: bool) {
-        if first {
-            self.layout.scheduler_scroll.set(0);
-        } else {
-            self.layout.scheduler_scroll.set(usize::MAX / 2);
-        }
-    }
-
-    pub(super) fn page_scheduler(&mut self, pages: isize) {
-        let steps = Self::page_offset(&self.layout.scheduler_viewport, pages);
-        self.scroll_scheduler(steps);
-    }
-
-    /// Pan the scheduler overlay's question names horizontally (chars);
-    /// upper clamping happens at render time against the longest name.
-    pub(super) fn scroll_scheduler_h(&mut self, delta: isize) {
-        Self::bump_offset(&self.layout.scheduler_hscroll, delta);
-    }
-
-    /// Scroll the address-book overlay (#575); upper clamping happens at
-    /// render time.
-    pub(super) fn scroll_address_book(&mut self, delta: isize) {
-        Self::bump_offset(&self.layout.address_book_scroll, delta);
-    }
-
-    pub(super) fn scroll_address_book_edge(&mut self, first: bool) {
-        if first {
-            self.layout.address_book_scroll.set(0);
-        } else {
-            self.layout.address_book_scroll.set(usize::MAX / 2);
-        }
-    }
-
-    pub(super) fn page_address_book(&mut self, pages: isize) {
-        let steps = Self::page_offset(&self.layout.address_book_viewport, pages);
-        self.scroll_address_book(steps);
-    }
-
-    /// Pan the address-book overlay horizontally (chars); upper clamping
-    /// happens at render time against the longest cell.
-    pub(super) fn scroll_address_book_h(&mut self, delta: isize) {
-        Self::bump_offset(&self.layout.address_book_hscroll, delta);
+    /// The overlay that owns input, if one is open (they are mutually
+    /// exclusive).
+    pub(super) fn open_overlay(&self) -> Option<Overlay> {
+        Overlay::ALL
+            .into_iter()
+            .find(|overlay| overlay.is_shown(&self.view_state))
     }
 
     /// Identity of the table row at an index (raw answers first, then
@@ -1459,5 +1267,120 @@ impl App {
         // Let the next frame auto-fit the newly shown/hidden children.
         self.view_state.detail_free_scroll = false;
         true
+    }
+}
+
+/// The modal overlays: diagnostics (what arrived), the scheduler (what
+/// is asked, #548), the address book (what a source means, #575) and
+/// help (what can be pressed, #606). One is open at a time and owns all
+/// input while open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Overlay {
+    Diagnostics,
+    Scheduler,
+    AddressBook,
+    Help,
+}
+
+impl Overlay {
+    pub(super) const ALL: [Overlay; 4] = [
+        Overlay::Diagnostics,
+        Overlay::Scheduler,
+        Overlay::AddressBook,
+        Overlay::Help,
+    ];
+
+    fn is_shown(self, view_state: &ViewState) -> bool {
+        match self {
+            Overlay::Diagnostics => view_state.show_diagnostics,
+            Overlay::Scheduler => view_state.show_scheduler,
+            Overlay::AddressBook => view_state.show_address_book,
+            Overlay::Help => view_state.show_help,
+        }
+    }
+
+    fn shown(self, view_state: &mut ViewState) -> &mut bool {
+        match self {
+            Overlay::Diagnostics => &mut view_state.show_diagnostics,
+            Overlay::Scheduler => &mut view_state.show_scheduler,
+            Overlay::AddressBook => &mut view_state.show_address_book,
+            Overlay::Help => &mut view_state.show_help,
+        }
+    }
+
+    fn offsets(self, layout: &Layout) -> OverlayOffsets<'_> {
+        let (scroll, viewport, hscroll) = match self {
+            Overlay::Diagnostics => (
+                &layout.diagnostics_scroll,
+                &layout.diagnostics_viewport,
+                &layout.diagnostics_hscroll,
+            ),
+            Overlay::Scheduler => (
+                &layout.scheduler_scroll,
+                &layout.scheduler_viewport,
+                &layout.scheduler_hscroll,
+            ),
+            Overlay::AddressBook => (
+                &layout.address_book_scroll,
+                &layout.address_book_viewport,
+                &layout.address_book_hscroll,
+            ),
+            Overlay::Help => (
+                &layout.help_scroll,
+                &layout.help_viewport,
+                &layout.help_hscroll,
+            ),
+        };
+        OverlayOffsets {
+            scroll,
+            viewport,
+            hscroll,
+        }
+    }
+}
+
+/// One overlay's scroll state on `Layout`: the offsets input moves and
+/// the viewport the draw records. Upper clamping happens at render time,
+/// against the rows and the longest cell.
+struct OverlayOffsets<'a> {
+    scroll: &'a Cell<usize>,
+    viewport: &'a Cell<usize>,
+    hscroll: &'a Cell<usize>,
+}
+
+impl OverlayOffsets<'_> {
+    /// The keys every overlay shares: `j`/`k` and arrows scroll, paging
+    /// keys move a viewport, `Home`/`End` jump, `h`/`l` and arrows pan
+    /// (Ctrl: ten chars), `0` pans back.
+    fn navigate(&self, key: &KeyEvent) {
+        let ten = if key.modifiers.contains(KeyModifiers::CONTROL) {
+            10
+        } else {
+            1
+        };
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
+                App::bump_offset(self.scroll, -1)
+            }
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
+                App::bump_offset(self.scroll, 1)
+            }
+            KeyCode::Home => self.scroll.set(0),
+            KeyCode::End => self.scroll.set(usize::MAX / 2),
+            KeyCode::PageUp | KeyCode::Char('b') => {
+                App::bump_offset(self.scroll, App::page_offset(self.viewport, -1))
+            }
+            KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => {
+                App::bump_offset(self.scroll, App::page_offset(self.viewport, 1))
+            }
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('H') => {
+                App::bump_offset(self.hscroll, -ten)
+            }
+            KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('L') => {
+                App::bump_offset(self.hscroll, ten)
+            }
+            KeyCode::Char('0') => self.hscroll.set(0),
+            _ => {}
+        }
     }
 }

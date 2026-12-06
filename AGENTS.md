@@ -192,7 +192,10 @@ sighting no longer creates it.
   projected cache refreshes so a held row missing from every map (an
   address, since #550) still gets one), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
-  `questions` (question routing), `input` (keys, mouse, selection),
+  `questions` (question routing), `input` (keys, mouse, selection; the
+  four overlays share one toggle and one scroll/pan key set through its
+  `Overlay`), `help` (the help overlay's static key table, #606, which
+  the README's Keys table mirrors),
   `view` (read-only accessors for `ui`, the service views over the
   cache; `App` has no public fields), `diagnostics`, `findings`
   (analyzer snapshot), `state_dump`, `rusage` (mex's own process cost:
@@ -273,8 +276,11 @@ sighting no longer creates it.
   `address_book` (overlay, #575: the device book's entries with their
   remaining TTL, ranked owner names, announcing source with its interface,
   and inferred link-local correlation; `a` toggles it and it works in
-  passive mode too); `ui.rs` keeps terminal init/restore/suspend, the
-  frame layout and shared cell/finding helpers.
+  passive mode too); `help` (overlay, #606: every binding from
+  `App::help_sections`, one section per context; `?` toggles it, in
+  every mode); `ui.rs` keeps terminal init/restore/suspend, the frame
+  layout, the header (status plus `[q] quit` and `[?] help` only) and
+  shared cell/finding helpers.
 
 ## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 

@@ -27,6 +27,7 @@ use std::collections::HashSet;
 
 mod address_book;
 mod diagnostics;
+mod help;
 mod hex;
 mod questions;
 mod records;
@@ -34,6 +35,7 @@ mod scheduler;
 mod services;
 use address_book::*;
 use diagnostics::*;
+use help::*;
 use hex::*;
 use questions::*;
 use records::*;
@@ -143,6 +145,10 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
     if app.view_state().show_address_book {
         draw_address_book_overlay(frame, app);
     }
+    // The key reference (#606), the fourth overlay, exclusive with all.
+    if app.view_state().show_help {
+        draw_help_overlay(frame, app);
+    }
     if let Some(text) = app.status_popup() {
         draw_status_popup(frame, text);
     }
@@ -162,39 +168,12 @@ fn fmt_uptime(secs: u64) -> String {
 fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let uptime_str = fmt_uptime(app.start_time().elapsed().as_secs());
 
-    // An open overlay owns every key, so the pane hints would name moves
-    // it never makes (`j`/`k` scroll it, Tab and Enter do nothing). Keep
-    // the global keys: `q`, `d` and `s` still work from an overlay, and
-    // the popup's own title carries its scroll keys.
-    let overlay_open = app.overlay_open();
-    // Hints in priority order. The header paragraph does not wrap, so
-    // whatever does not fit is dropped whole: a hint clipped mid-word
-    // reads as a broken key.
-    let mut hints: Vec<&str> = vec!["[q] quit"];
-    if !overlay_open {
-        hints.extend(["[tab] pane", "[j/k] move", "[enter] fold", "[*] all"]);
-    }
-    hints.push("[d] diagnostics");
-    // The address book is traffic-derived (#575): it works in passive
-    // mode too, unlike the scheduler.
-    hints.push("[a] addresses");
-    // The scheduler overlay schedules nothing in passive mode (#548):
-    // hint `s` only where it works.
-    if !app.is_passive() {
-        hints.push("[s] scheduler");
-    }
-    // `r` acts only on a `self` question in the Questions pane (#394):
-    // hint it only there, and never while an overlay owns the key.
-    if !overlay_open
-        && app.view_state().focus == Focus::Questions
-        && matches!(
-            app.selected_detail_entry(),
-            Some(crate::app::DetailEntry::Question { source, .. })
-                if *source == crate::app::SELF_SOURCE
-        )
-    {
-        hints.push("[r] send");
-    }
+    // Status plus two hints (#606): how to quit and where every other
+    // key is explained. The help overlay lists the rest, so nothing here
+    // depends on focus, mode or an open overlay. The paragraph does not
+    // wrap, so on a very narrow terminal a hint that does not fit is
+    // dropped whole: one clipped mid-word reads as a broken key.
+    let hints = ["[q] quit", "[?] help"];
     let status = format!(
         "│ {} pkts │ {} svcs │ uptime {}{}",
         app.packet_count(),

@@ -1264,13 +1264,11 @@ impl App {
         self.query_ifaces().into_iter().collect()
     }
 
-    /// Whether a modal overlay (diagnostics, the scheduler #548, or the
-    /// address book #575) owns all input. While one is open, mouse and
-    /// resize events leave the panes alone, and panes never glow behind
-    /// it.
+    /// Whether a modal overlay (diagnostics, the scheduler #548, the
+    /// address book #575, or help #606) owns all input. While one is
+    /// open, mouse and resize events leave the panes alone, and panes
+    /// never glow behind it.
     pub fn overlay_open(&self) -> bool {
-        self.view_state.show_diagnostics
-            || self.view_state.show_scheduler
-            || self.view_state.show_address_book
+        self.open_overlay().is_some()
     }
 }

@@ -48,9 +48,11 @@ pub struct ViewState {
     pub show_scheduler: bool,
     /// Address-book overlay popup (#575: `a` toggles, `a`/`Esc` closes;
     /// it is traffic-derived, so it works in passive/capture mode too).
-    /// The three overlays are mutually exclusive: each owns all input
-    /// while open.
     pub show_address_book: bool,
+    /// Help overlay popup (#606: `?` toggles, `?`/`Esc` closes): every
+    /// key binding, in every mode. The four overlays are mutually
+    /// exclusive: each owns all input while open.
+    pub show_help: bool,
 }
 
 impl Default for ViewState {
@@ -69,6 +71,7 @@ impl Default for ViewState {
             show_diagnostics: false,
             show_scheduler: false,
             show_address_book: false,
+            show_help: false,
         }
     }
 }
