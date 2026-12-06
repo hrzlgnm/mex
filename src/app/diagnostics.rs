@@ -228,8 +228,8 @@ impl App {
             let live_answers = answers.iter().filter(|r| r.is_live()).count();
             let mut eq = HashSet::new();
             for q in &entry.questions {
-                if q.2 != SELF_SOURCE {
-                    eq.insert(q.2);
+                if q.source != SELF_SOURCE {
+                    eq.insert(q.source);
                 }
             }
             kv(
@@ -319,15 +319,15 @@ impl App {
         for s in &self.services {
             for q in &s.questions {
                 // Own inferred sends are demand, not queriers.
-                if q.2 != SELF_SOURCE {
-                    queriers.insert(q.2);
+                if q.source != SELF_SOURCE {
+                    queriers.insert(q.source);
                 }
             }
         }
         for e in &self.enum_entries {
             for q in &e.questions {
-                if q.2 != SELF_SOURCE {
-                    queriers.insert(q.2);
+                if q.source != SELF_SOURCE {
+                    queriers.insert(q.source);
                 }
             }
         }

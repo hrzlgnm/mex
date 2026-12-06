@@ -531,10 +531,11 @@ impl App {
     /// `address_book` plus the inference evidence only the overlay and
     /// the dump show (`AddressEntry::inferred_from`; resolution is the
     /// same): the sources of every cached record (kept for the session,
-    /// #531) and of the retained packets, queries included. A source
-    /// heard only asking keeps that evidence only while its packet is
-    /// retained: Questions rows carry no ingress interface name. Walks
-    /// the whole cache, so only those two on-demand views build it.
+    /// #531), of the retained packets, and of every held question (a
+    /// Questions row or an unowned in-scope question sighting, with the
+    /// interface it came in on, #612), so a source heard only asking keeps its
+    /// evidence as long as one of its questions is held. Walks the whole
+    /// cache, so only those two on-demand views build it.
     pub(super) fn address_book_with_evidence(&self) -> AddressBook {
         let mut book = self.address_book();
         for store in cache::Store::ALL {
@@ -547,6 +548,24 @@ impl App {
         for event in &self.raw_events {
             if let Some((iface, ifindex)) = event.ingress() {
                 book.note_source(event.source, iface, ifindex);
+            }
+        }
+        let rows = self
+            .services
+            .iter()
+            .map(|s| &s.questions)
+            .chain(self.unresolved_instances.iter().map(|p| &p.questions))
+            .chain(self.enum_entries.iter().map(|e| &e.questions));
+        // Our own sends (`SELF_SOURCE`) carry no ingress, and the source
+        // is no link-local address: `note_source` passes them by.
+        for q in rows.flatten() {
+            book.note_source(q.source, &q.iface, q.ifindex);
+        }
+        // Only in-scope questions: out-of-scope ones are sighted for a
+        // shorter, separate lifetime and say nothing about a device.
+        for s in &self.sightings {
+            if s.kind == SightingKind::Question && anomalies::is_mdns_question_type(s.rec.rtype) {
+                book.note_source(s.rec.source, &s.rec.iface, s.rec.ifindex);
             }
         }
         book
@@ -951,10 +970,10 @@ impl App {
             .into_iter()
             .nth(self.view_state.detail_selected - raws.len())
             .map(|q| DetailEntry::Question {
-                name: &q.0,
-                rtype_str: &q.1,
-                raw: &q.4,
-                source: &q.2,
+                name: &q.name,
+                rtype_str: &q.rtype_str,
+                raw: &q.bytes,
+                source: &q.source,
             })
     }
 
@@ -1078,9 +1097,9 @@ impl App {
                 }
             }
         }
-        for (name, rtype_str, source, _, _) in &questions {
+        for q in &questions {
             for (j, a) in own.iter().enumerate() {
-                if finding_matches_question(a, name, rtype_str, source) {
+                if finding_matches_question(a, &q.name, &q.rtype_str, &q.source) {
                     placed[j] = true;
                 }
             }

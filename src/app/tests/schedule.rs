@@ -103,7 +103,7 @@ fn settled_address_rows_are_maintained_not_queried() {
     assert!(
         !svc.questions
             .iter()
-            .any(|q| q.0 == "test.local." && matches!(q.1.as_str(), "A" | "AAAA")),
+            .any(|q| q.name == "test.local." && matches!(q.rtype_str.as_str(), "A" | "AAAA")),
         "no pending self row for an address"
     );
     for rtype in [rtype::A, rtype::AAAA] {

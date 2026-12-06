@@ -163,7 +163,7 @@ fn out_of_scope_questions_are_findings_not_rows() {
     let mut rows: Vec<(String, SocketAddr)> = detail
         .ordered_questions()
         .iter()
-        .map(|q| (q.1.clone(), q.2))
+        .map(|q| (q.rtype_str.clone(), q.source))
         .collect();
     rows.sort();
     let mut want = vec![("HINFO".to_string(), src_b), ("NS".to_string(), src_a)];
@@ -568,7 +568,7 @@ fn global_srv_target_question_is_not_flagged() {
         .find(|s| s.instance == "Fritzel")
         .expect("service");
     assert!(
-        svc.questions.iter().any(|(name, ..)| name == "fritz.box."),
+        svc.questions.iter().any(|q| q.name == "fritz.box."),
         "question filed on the service"
     );
     let questions: Vec<_> = app

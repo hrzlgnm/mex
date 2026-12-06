@@ -248,9 +248,26 @@ struct UnresolvedInstance {
     last_seen: Instant,
 }
 
-/// One Questions-pane row: (name, type label, querier, seen at, query
-/// packet bytes). `SELF_SOURCE` marks our own inferred sends.
-type QuestionRow = (String, String, std::net::SocketAddr, Instant, Vec<u8>);
+/// One Questions-pane row: one querier asking one name and type, as of
+/// its latest asking. `SELF_SOURCE` marks our own inferred sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionRow {
+    /// The asked name, in the latest asking's case.
+    pub name: String,
+    /// The asked type's label (`PTR`, `SRV`, …).
+    pub rtype_str: String,
+    /// The querier (`SELF_SOURCE` for our own sends).
+    pub source: std::net::SocketAddr,
+    /// When it was last asked.
+    pub at: Instant,
+    /// The latest asking's query packet, for the Hex pane.
+    pub bytes: Vec<u8>,
+    /// The interface the latest asking came in on: name (empty when it
+    /// never resolved) and kernel index (#612). Empty and 0 for our own
+    /// sends. Only inference evidence for the address book reads it.
+    pub iface: String,
+    pub ifindex: u32,
+}
 
 /// What the latest query activity for an interest was: we transmitted
 /// it on schedule, the user sent it by hand (`r`, #394), §7.3
@@ -1108,16 +1125,14 @@ impl ServiceEntry {
     /// Questions sorted by type, then newest first — mirroring how answers
     /// sort by type. Reverse age keeps the freshest query for each type on
     /// top while the cursor identity (name/type/source) stays stable.
-    pub fn ordered_questions(
-        &self,
-    ) -> Vec<&(String, String, std::net::SocketAddr, Instant, Vec<u8>)> {
+    pub fn ordered_questions(&self) -> Vec<&QuestionRow> {
         let mut out: Vec<_> = self.questions.iter().collect();
         out.sort_by(|a, b| {
-            (&a.1, std::cmp::Reverse(a.3), a.2, &a.0).cmp(&(
-                &b.1,
-                std::cmp::Reverse(b.3),
-                b.2,
-                &b.0,
+            (&a.rtype_str, std::cmp::Reverse(a.at), a.source, &a.name).cmp(&(
+                &b.rtype_str,
+                std::cmp::Reverse(b.at),
+                b.source,
+                &b.name,
             ))
         });
         out
@@ -1139,16 +1154,14 @@ pub struct EnumEntry {
 }
 
 impl EnumEntry {
-    pub fn ordered_questions(
-        &self,
-    ) -> Vec<&(String, String, std::net::SocketAddr, Instant, Vec<u8>)> {
+    pub fn ordered_questions(&self) -> Vec<&QuestionRow> {
         let mut out: Vec<_> = self.questions.iter().collect();
         out.sort_by(|a, b| {
-            (&a.1, std::cmp::Reverse(a.3), a.2, &a.0).cmp(&(
-                &b.1,
-                std::cmp::Reverse(b.3),
-                b.2,
-                &b.0,
+            (&a.rtype_str, std::cmp::Reverse(a.at), a.source, &a.name).cmp(&(
+                &b.rtype_str,
+                std::cmp::Reverse(b.at),
+                b.source,
+                &b.name,
             ))
         });
         out
@@ -1170,9 +1183,7 @@ pub enum DetailTarget<'a> {
 }
 
 impl<'a> DetailTarget<'a> {
-    pub fn ordered_questions(
-        &self,
-    ) -> Vec<&'a (String, String, std::net::SocketAddr, Instant, Vec<u8>)> {
+    pub fn ordered_questions(&self) -> Vec<&'a QuestionRow> {
         match self {
             DetailTarget::Service(s) => s.ordered_questions(),
             DetailTarget::Enum(e) => e.ordered_questions(),
@@ -1892,7 +1903,7 @@ impl App {
         self.address_denials.retain_owned_by(&owners);
         // Questions rows age out once their querier stopped asking for
         // the question window (#238); not a drop, so no counter moves.
-        let fresh = |q: &QuestionRow| now.saturating_duration_since(q.3) <= QUESTION_WINDOW;
+        let fresh = |q: &QuestionRow| now.saturating_duration_since(q.at) <= QUESTION_WINDOW;
         let mut aged = false;
         for rows in self
             .services

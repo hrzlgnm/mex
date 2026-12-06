@@ -156,7 +156,7 @@ fn a_full_live_list_evicts_its_stalest_row() {
 }
 
 /// Backdate every question row from `source` by `secs`.
-fn age_questions(app: &mut App, source: SocketAddr, secs: u64) {
+pub(super) fn age_questions(app: &mut App, source: SocketAddr, secs: u64) {
     let at = Instant::now()
         .checked_sub(Duration::from_secs(secs))
         .unwrap_or_else(Instant::now);
@@ -171,8 +171,8 @@ fn age_questions(app: &mut App, source: SocketAddr, secs: u64) {
         )
         .chain(app.enum_entries.iter_mut().map(|e| &mut e.questions))
     {
-        for q in rows.iter_mut().filter(|q| q.2 == source) {
-            q.3 = at;
+        for q in rows.iter_mut().filter(|q| q.source == source) {
+            q.at = at;
         }
     }
 }
@@ -185,4 +185,4 @@ fn dumped_sources(app: &App) -> Vec<String> {
         .collect()
 }
 
-const PAST_WINDOW: u64 = QUESTION_WINDOW.as_secs() + 60;
+pub(super) const PAST_WINDOW: u64 = QUESTION_WINDOW.as_secs() + 60;

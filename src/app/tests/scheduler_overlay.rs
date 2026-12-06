@@ -961,14 +961,14 @@ fn the_questions_pane_keeps_four_columns_and_uses_the_freed_width() {
     // renders whatever it holds, with a blank LAST rather than a panic.
     let long = format!("{}.local.", "a".repeat(29));
     app.services[0].questions = vec![
-        (
+        question_row(
             long.clone(),
             "SRV".to_string(),
             remote_source(),
             Instant::now(),
             Vec::new(),
         ),
-        (
+        question_row(
             "opaque.local.".to_string(),
             "?".to_string(),
             remote_source(),
