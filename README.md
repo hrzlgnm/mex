@@ -255,7 +255,7 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 
 | Key | Action |
 | --- | ------ |
-| `?` | help overlay: every key below, grouped by where it applies (global, each pane, the overlays, the mouse); scrolls and pans like the other overlays, and works in passive/capture mode too |
+| `?` | help overlay: every key, by where it applies (also in passive/capture mode) |
 | `Tab` / `Shift+Tab` | switch pane (Hosts → Answers → Questions → Hex; not while an overlay is open) |
 | `Up` / `Down`, `j` / `k` | move within the focused pane (scroll Hex when focused) |
 | `h` / `l`, `←` / `→` | jump between host groups |
@@ -264,15 +264,15 @@ mex exits with an error (after writing the dump, with `--dump-state`).
 | `PageUp` / `PageDown`, `b` / `f`, `Space` | page (viewport scroll in Hex) |
 | `Enter` | fold / unfold host (Hosts) or TXT record (Answers) |
 | `+` / `-` | fold / unfold host (Hosts) |
-| `r` | send the `self` question under the cursor now (Questions; its LAST then reads `manual`; QM, at most once per second per question, never in passive mode) |
+| `r` | send the `self` question under the cursor now (Questions; at most once per second, never in passive mode) |
 | `*` | collapse all host groups / unfold all |
 | `F` | turn every finding off / back on (like `--no-findings`; `f` pages) |
 | `Ctrl+↑/↓`, `Ctrl+k`, `Shift+↑/↓`, `J` / `K` | scroll Answers viewport freely (Hex viewport when Hex focused) |
-| `Ctrl+J` | dump mex state to JSON, `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing; does nothing while an overlay is open); its `records` section lists the raw record cache by store (`ptr`, `subtypes`, `instances`, `hosts`) and owner, expired and goodbye rows included, whatever the panes show; it is the unfiltered cache (hostnames, host-only devices, CNAME/NS targets included; only TXT values and public IPv6 literals are redacted, as elsewhere), so review it before sharing |
+| `Ctrl+J` | dump mex state to `<timestamp>-mex-<version>.json` (experimental; redaction is heuristic, review before sharing; close an open overlay first) |
 | `d` | diagnostics overlay (traffic, discovery, queries, interfaces, process) |
-| `a` | address-book overlay: what the device book knows, one section per announced address and ingress interface (`address @iface[index] (names) · ttl Ns`), each owner name ranked (own announcement first, then Hosts-pane group key, `.local`, alphabetical) with its announcing source (`ip@iface`, `ip%iface` for a link-local IPv6 source) and ranking basis; a global/ULA IPv6 entry marks a link-local source heard sending on the same link with the same interface ID (`~fe80::…`), for as long as mex holds something that source sent (a cached record, a retained packet, or one of its in-scope questions): a correlation only, since a source with an exact entry of its own still resolves to that entry first, and an address heard on several links lists the others (`also wlan0`) so a bare label's cross-interface fallback is visible; the title names the usable interfaces and the row count, an empty book says `No addresses yet`; `j/k`, paging, `Home`/`End` scroll and `h/l` pans, and it works in passive/capture mode too (the book is traffic-derived) |
-| `s` | scheduler overlay: every interest mex holds with the schedule that asks it, grouped into one section per timer word (`continuous`, `paused`, `cache refresh`, `expired`; interests never scheduled stay out, and a continuous interest a transmit hold stops reads `paused`, not `expired`), each header carrying its row count (`continuous (4)`, the Hosts pane's group-header notation) — rows show next-due age, missed cache-refresh count (`n/4`; the record expires after four misses), and the interfaces the next send asks, spelled out (the whole usable set when it asks everywhere; a QU send marked on its own interface); the title names the usable interfaces (`on eth0,wlan0`), the transmit hold, and the visible-line range whenever the list scrolls, and offers only the hints it can honour (`j/k ↕` when it scrolls, `h/l ↔` when a cell clips; the pan walks the question names first, then the third-width-capped interfaces list, so a docker host's many bridges stay reachable); does nothing in passive/capture mode, where nothing is ever scheduled |
-| `q` / `Esc` / `Ctrl+C` | quit (`Esc`, or the open overlay's own `d` / `a` / `s` / `?`, closes the overlay first; `s` does nothing in passive/capture mode, so there `a` or `Esc` closes the address book) |
+| `a` | address-book overlay: what the device book knows about each source address (also in passive/capture mode) |
+| `s` | scheduler overlay: every interest and the schedule that asks it (does nothing in passive/capture mode) |
+| `q` / `Esc` / `Ctrl+C` | quit (`Esc` closes an open overlay first) |
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |
 | mouse drag on pane borders | resize panes |
 | mouse click | focus pane + move cursor (host header folds) |

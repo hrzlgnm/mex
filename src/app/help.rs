@@ -4,7 +4,7 @@
 //! The key reference the help overlay shows (#606): every binding,
 //! grouped by the context it applies in. A static table, so adding a key
 //! means editing one place here (the handlers live in `input`) and its
-//! long form in the README's Keys table, which this mirrors.
+//! row in the README's Keys table, which says the same.
 
 use super::*;
 
