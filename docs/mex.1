@@ -1,6 +1,8 @@
 .\" Copyright 2026 hrzlgnm
 .\" SPDX-License-Identifier: MIT
-.TH mex 1 "2026-11-09" "mex" "User Commands"
+.\" OPTIONS and CONTROLS are checked against `mex --help` and the help
+.\" overlay's key table by the man_page_* tests in src/main.rs.
+.TH mex 1 "2026-12-06" "mex" "User Commands"
 
 .SH NAME
 mex \- terminal UI to browse and debug mDNS/DNS-SD on the local link,
@@ -13,41 +15,42 @@ with anomaly detection
 .SH DESCRIPTION
 Terminal UI to browse and debug mDNS/DNS-SD on the local link \(em live
 services, records, queries, raw packets, and anomaly detection. Listens
-passively on UDP port
-5353 (IPv4 + IPv6 multicast) and also sends the standard browse queries
-(service enumeration, PTR/SRV/TXT); addresses are harvested from
-additionals, announcements and overheard answers, and refreshed as
-held rows. Suspicious records and
-questions are flagged as anomalies, shown under the record they concern
-and counted in the diagnostics overlay summary.
+on UDP port 5353 (IPv4 + IPv6 multicast) and sends the standard queries
+(Service Type Enumeration, browsing for PTRs, SRV/TXT); addresses are harvested from
+additionals, announcements and overheard answers, and refreshed by cache
+maintenance. Traffic is checked against the mDNS and DNS-SD RFCs; each
+deviation is reported as a finding next to what it is about (see
+\fBFINDINGS\fR).
 
 .SH OPTIONS
 .TP
 .B \-\-passive
 Listen only: never transmit queries, just observe announcements.
-With this flag mex transmits nothing: no startup QU batch, no continuous
-queries, no TTL refreshes \(em the view shows recently heard traffic
-decaying by TTL instead of actively maintained state.
+mex transmits nothing: no startup QU batch, no continuous queries, no
+cache maintenance \(em the view shows recently heard traffic decaying by
+TTL instead of actively maintained state.
 .TP
-.B \-i, \-\-interfaces \fIIFACES\fR
+.B \-i, \-\-interfaces \fIINTERFACES\fR
 Network interfaces to use for mDNS discovery (e.g., br0, eth0).
-Repeatable and comma-separated. Only the named links are joined, queried,
-and ingested; unknown names abort at startup with the available list.
-An explicit selection overrides the default loopback/container skip.
-Without the flag, all usable links are browsed.
+Repeatable and comma-separated. Only the named interfaces are joined,
+queried, and ingested; unknown names abort at startup with the available
+list. An explicit selection overrides the default loopback/container
+skip. Without the flag, every usable interface is used.
 .TP
 .B \-\-capture \fIPATH\fR
 Replay a classic pcap capture (\fB\-\fR for stdin) instead of listening
 live: its UDP datagrams to port 5353 go through the same analysis as live
 traffic. Implies \fB\-\-passive\fR, opens no socket, and cannot be
-combined with \fB\-i\fR. Ethernet, raw IP, BSD loopback and Linux cooked
-(v1, v2) captures are read; pcapng is refused (convert with
-\fBeditcap \-F pcap\fR). Runs in the TUI when stdin is a terminal;
-headless, mex exits at the end of the capture.
+combined with \fB\-i\fR. Ethernet (VLAN tags skipped), raw IP, BSD
+loopback and Linux cooked (v1, v2) captures are read; pcapng is refused
+(convert with \fBeditcap \-F pcap\fR). Runs in the TUI when stdin is a
+terminal; headless, mex exits at the end of the capture. A replay has no
+notion of the capturing host, so that host's own queries read as another
+querier's.
 .TP
 .B \-\-replay\-speed \fIFACTOR\fR
 Capture replay pacing. 1 (the default) delivers each packet at its
-original offset from the first, 2 at half that offset. 0 delivers the
+original offset from the earliest, 2 at half that offset. 0 delivers the
 whole capture at once, shifted so the last packet arrives now and earlier
 ones keep their age.
 .TP
@@ -55,139 +58,354 @@ ones keep their age.
 Which packet \fB\-\-replay\-speed 0\fR stamps now: \fBlast\fR (the
 default; the end-of-capture state, aged as captured) or \fBfirst\fR (the
 earliest packet is now, later ones lie ahead and read as age 0 until the
-clock reaches them). Paced replay always starts at the first packet.
+clock reaches them). Paced replay always starts at the earliest packet.
 .TP
 .B \-\-capture\-iface \fINAME\fR
 Interface name replayed rows carry. Default: capture, or
 capture<index> for a Linux cooked v2 capture.
 .TP
 .B \-\-dump\-state \fIPATH\fR
-With \fB\-\-capture\fR: replay to the end, write the state dump to
-\fIPATH\fR (\fB\-\fR for stdout), print the replay summary to stderr
-and exit, without the TUI.
+With \fB\-\-capture\fR: replay to the end, write the state dump (see
+\fBSTATE DUMPS\fR) to \fIPATH\fR (\fB\-\fR for stdout), print the replay
+summary to stderr and exit, without the TUI.
 .TP
 .B \-\-log\-file \fIPATH\fR
-Override the default log file (state-dir mex.log on Linux,
-~/Library/Logs/mex on macOS, %LOCALAPPDATA%\\mex\\logs on Windows).
-Appended; rotated past 5 MiB with 3 backups kept. Without it, both
-modes log to the default file; headless mode additionally logs
-warnings to stderr.
+Override the default log file (see \fBFILES\fR). Appended; rotated past
+5 MiB with 3 backups kept. Without it, both modes log to the default
+file; headless mode additionally logs warnings to stderr.
 .TP
 .B \-\-log\-level \fILEVEL\fR
 Minimum log level recorded by every active sink (off, error, warn, info,
 debug, trace). When omitted, the file sink records info and above and
-headless stderr records warn and above. When provided, the chosen level
-applies to all active sinks.
+headless stderr records warn and above.
+.TP
+.B \-\-no\-findings
+Don't report any finding: the analyzer is skipped, so mex is a plain
+mDNS/DNS-SD browser. No badges, no finding rows, no (unattributed) entry;
+browsing, querying, the cache and the Hex pane are unchanged.
+\fBF\fR in the TUI turns findings back on.
 .TP
 .B \-\-no\-\fIKIND\fR
-Don't report findings of \fIKIND\fR, the finding's identifier (for example
-\-\-no\-multicast\-rate\-limit, \-\-no\-ttl\-low); one flag per finding
-kind, repeatable. Every kind is reported by default. Only what is reported
-changes: queries, the cache and the packet and cache diagnostics stay the
-same; the diagnostics overlay's Anomalies summary and the dump's anomaly
-totals leave hidden kinds out.
+Don't report findings of \fIKIND\fR, the finding kind's identifier (for
+example \-\-no\-multicast\-storm, \-\-no\-ttl\-low); one flag per finding
+kind, repeatable; \fB\-\-help\fR lists them all. Every kind is reported
+by default. Only what is reported changes: queries, the cache and the
+packet and cache diagnostics stay the same.
 .TP
 .B \-h, \-\-help
-Display help message and exit.
+Print help and exit.
 .TP
 .B \-V, \-\-version
-Display version information and exit.
+Print version and exit.
 
 .SH LAYOUT
 .TP
 .B Hosts (left)
-Collapsible tree grouped by hostname. Each header shows the service count
-and primary address; each row shows the instance name with a short
-service type and port. Instances, the enumeration row and host headers
-carry a [<icon> N] badge counting their findings, with the worst level
-icon. An (unattributed) entry lists findings with no owner while any
-exist. The selection is inverted, and the pane title always
-names the selected row's host.
+Collapsible tree grouped by hostname (.local stripped). Each header shows
+the service count and primary address (+N when more than one live address
+is known); each row shows the instance name with a short service type and
+port, after a state dot: \[u25CF] live, \[u25CB] gone. mex forgets nothing it has
+seen during a session: a service whose records all lapsed or said goodbye
+stays listed as gone, after the live ones, and a host with nothing live
+left is marked \[u25CB] and listed after the live hosts. Gone entries are
+never queried and come back to life in place when the device is heard
+again. When one of this host's interfaces goes away, every record heard
+on it expires at the next interface refresh (within 10 s), so a device
+heard only there goes gone. Instances, the enumeration row and host headers carry a
+[<icon> N] badge counting their findings. The pane title always names the
+selected row's host.
 .TP
 .B Answers (right top)
-For the selected service: derived rows, then one row per observed raw
-record with remaining TTL, flush bit, source, and rdata. Multi-pair TXT
-records expand into unlabeled child rows. Records announced by this host
-are highlighted; goodbye (TTL 0) records show bye (dimmed, dark gray) and
-expired ones exp (red) in the TTL column.
-A source is followed by the device that announces its address, e.g.
-(FritzBoxRepeater), or (~name) when inferred from an IPv6 interface ID;
-answer rows name only responders other than the service's own host. Each live
-record's findings follow it as child rows, and the record carries the
-worst finding's level icon (TTL cell for TTL findings, type cell
-otherwise). Findings about the service as a whole, or about its host,
-sit in service and host blocks at the top. The cursor skips finding
-rows; the title counts the findings shown.
+For the selected service: derived rows (srvc, subt), then one row per
+observed raw record and source, with remaining TTL (yellow past 80%,
+red past ~95%), flush bit, source, and rdata. Multi-pair TXT records
+expand into child rows. Records announced by this host are highlighted;
+goodbye records show bye and expired ones exp in the TTL column. Only A,
+AAAA, NS, CNAME, PTR, TXT, SRV, NSEC and HINFO become rows; any other
+type is out of scope, named by number only (TYPEnn, e.g. TYPE6 for SOA)
+and never a row. An address family the service's own responder denies
+with an NSEC shows no rows on that service.
 .TP
 .B Questions (right middle)
 Recently observed queries asking for the selected service, newest first,
-with per-query age instead of TTL. Questions from this host are highlighted
-like local records.
+with per-query age instead of TTL. A row stays while its querier asked
+within the last 75 minutes, up to 100 per list. Only questions for A,
+AAAA, NS, CNAME, PTR, TXT, SRV, HINFO and ANY become rows. Questions from
+this host are
+highlighted; queriers asking from an ephemeral port are tagged
+(one-shot). On mex's own (self) rows, LAST is mex's latest query event
+(transmitted, manual, suppressed).
 .TP
 .B Hex (right bottom)
 Wire bytes of the selected record or question packet, falling back to the
 service's latest packet. Tab focuses it for scrolling.
 .TP
+.B Device names
+A source address is followed by the device that announces it, e.g.
+(FritzBoxRepeater), or (~name) when inferred from an IPv6 interface ID.
+Answer rows name only responders other than the service's own host.
+.TP
 .B Mouse
 Drag the shared pane borders to resize Hosts vs detail, and Answers /
-Questions / Hex (the seam lights up). Click a row to
-focus its pane and move the cursor there; clicking a host header folds it.
-While mouse input is captured, use Shift+drag to select text in most
-terminals.
+Questions / Hex. Click a row to focus its pane and move the cursor there;
+clicking a host header folds it. While mouse input is captured, use
+Shift+drag to select text in most terminals.
 
 .SH CONTROLS
+The header shows live status plus [q] quit and [?]\& help; \fB?\fR lists
+every key, by where it applies. The rows below are that overlay's. In
+the diagnostics, address-book, scheduler and help overlays, Tab and Enter
+do nothing; the address-book (\fBa\fR) and help overlays also work in
+passive and capture mode.
+.SS Global
 .TP
-.B Pane switching
-.br
-Tab / Shift+Tab      - Switch pane (Hosts \(-> Answers \(-> Questions \(-> Hex)
+.B ?
+help (this view)
 .TP
-.B Navigation
-.br
-Up/Down or j/k       - Move within the focused pane (scroll Hex when focused)
-.br
-h/l or \(<-/\(->         - Jump between host groups
-.br
-H/L                  - First / last host group
-.br
-Home/End             - First / last row of the focused pane (top / bottom of Hex)
-.br
-PageUp/PageDown or b/f or Space - Page (viewport scroll in Hex)
-.br
-Enter                - Fold / unfold host (Hosts) or TXT record (Answers)
-.br
-+/\-                  - Fold / unfold host (Hosts)
-.br
-*                    - Collapse all host groups / unfold all
-.br
-Ctrl+Up/Down, Ctrl+k, Shift+Up/Down, J/K - Scroll Answers viewport freely (Hex viewport when Hex focused)
-.br
-Ctrl+J                 - Dump mex state to JSON (experimental)
+.B q / Esc / Ctrl+C
+quit (Esc closes an open overlay first)
 .TP
-.B Other
-.br
-d                      - Diagnostics overlay (traffic, discovery, queries, links, process)
-.br
-s                      - Scheduler overlay (every interest with the schedule that asks it, grouped into sections: continuous, paused, cache refresh, expired; interests never scheduled stay out, and a continuous interest a transmit hold stops reads paused, not expired; each header carries its row count in the Hosts pane's group-header notation, e.g. continuous (4); next-due age, missed cache-refresh count (n/4), the interfaces the next send asks, spelled out (the whole usable set when it asks everywhere; a QU send marked on its own interface); the title names the usable interfaces, the transmit hold and the visible-line range when it scrolls, and offers only the hints it can honour (j/k when it scrolls, h/l when a cell clips; the pan walks the question names first, then the third-width-capped interfaces list, so a docker host's many bridges stay reachable); nothing in passive/capture mode)
-.br
-j/k or Up/Down, h/l or \(<-/\(->, 0 - Scroll the overlay while open (vertical, horizontal, reset)
-.br
-q or Esc or Ctrl+C     - Quit (d / s / Esc closes the overlay first)
-.br
-Ctrl+Z (unix)          - Suspend to shell (fg resumes)
-.br
-Mouse drag on pane borders - Resize panes
-.br
-Mouse click            - Focus pane + move cursor (host header folds)
-.br
-Mouse wheel            - Move cursor one row / scroll one line (focused pane; overlay when open)
+.B Tab / Shift+Tab
+switch pane (Hosts \(-> Answers \(-> Questions \(-> Hex; no overlay open)
+.TP
+.B F
+turn every finding off / back on (like \-\-no\-findings; f pages)
+.TP
+.B Ctrl+J
+dump mex state to JSON (experimental; review before sharing; close an open overlay first)
+.TP
+.B Ctrl+Z
+suspend to shell (unix; fg resumes)
+.SS Hosts
+.TP
+.B \(ua / \(da, j / k
+move the cursor
+.TP
+.B h / l, \(<- / \(->
+jump between host groups
+.TP
+.B H / L
+first / last host group
+.TP
+.B Home / End
+first / last row
+.TP
+.B PageUp / PageDown, b / f, Space
+page
+.TP
+.B Enter, + / \-
+fold / unfold the host
+.TP
+.B *
+collapse all host groups / unfold all (from any pane)
+.TP
+.B /
+filter the host list as you type (Enter keeps it, Esc clears it; from any pane)
+.TP
+.B n
+clear the filter (from any pane)
+.SS Answers
+.TP
+.B \(ua / \(da, j / k
+move the cursor
+.TP
+.B Home / End
+first / last row
+.TP
+.B PageUp / PageDown, b / f, Space
+page
+.TP
+.B Enter
+expand / collapse a TXT record
+.TP
+.B Ctrl+\(ua/\(da, Ctrl+K, Shift+\(ua/\(da, J / K
+scroll the Answers viewport freely, from any pane (the dump when Hex is focused)
+.SS Questions
+.TP
+.B \(ua / \(da, j / k
+move the cursor
+.TP
+.B Home / End
+first / last row
+.TP
+.B PageUp / PageDown, b / f, Space
+page
+.TP
+.B r
+send the self question under the cursor now (at most once per second per question, never in passive mode)
+.SS Hex
+.TP
+.B \(ua / \(da, j / k
+scroll the dump
+.TP
+.B Home / End
+top / bottom
+.TP
+.B PageUp / PageDown, b / f, Space
+page
+.SS Overlays
+.TP
+.B d
+diagnostics: traffic, discovery, queries, interfaces, process
+.TP
+.B s
+scheduler: every interest and the schedule that asks it (does nothing in passive/capture mode)
+.TP
+.B a
+address book: what each source address means
+.TP
+.B its own key, Esc
+close the overlay (q still quits)
+.TP
+.B \(ua / \(da, j / k
+scroll
+.TP
+.B PageUp / PageDown, b / f, Space
+page
+.TP
+.B Home / End
+first / last line
+.TP
+.B \(<- / \(->, h / l
+pan long cells (Ctrl: ten chars)
+.TP
+.B 0
+pan back to the start
+.TP
+.B /
+filter this overlay as you type (its own filter, kept while it's closed; Enter keeps it, Esc clears it)
+.TP
+.B n
+clear this overlay's filter
+.SS Mouse
+.TP
+.B drag a pane border
+resize panes
+.TP
+.B click
+focus the pane and move the cursor (a host header folds)
+.TP
+.B wheel
+move the cursor one row / scroll one line (the open overlay)
+.TP
+.B horizontal wheel
+pan the open overlay
+
+.SH QUICK FILTER
+\fB/\fR narrows the Hosts pane as you type; Enter keeps the filter, Esc
+clears it. Every space-separated term must match some field of a row:
+instance, type, subtype, host, port, TXT or address. ASCII case is
+ignored. A term of up to three characters matches as written, a longer
+one matches its characters in order with gaps allowed. A matching host
+header keeps its whole group. The filter only changes what's shown, never
+what mex sends or reports. In an overlay, \fB/\fR filters that overlay
+with its own query, kept while it's closed.
+
+.SH FINDINGS
+Each finding has a severity: \fBerror\fR (a definite RFC violation),
+\fBwarning\fR (a likely problem, or a violation mex can't fully confirm)
+or \fBinfo\fR (a SHOULD-level deviation or an observation). A record's
+findings sit under its Answers row, findings about a service or its host
+in blocks at the top of the Answers pane, and findings with no owner
+under an (unattributed) Hosts entry. A finding row names its kind, the
+message and the cited RFC. The diagnostics overlay (\fBd\fR) shows the
+session's totals. \fB\-\-no\-\fIKIND\fR, \fB\-\-no\-findings\fR and
+\fBF\fR turn findings off. The kinds, with their severity and trigger:
+.TP
+.B non\-utf8\-name
+warning: a record's name, or a name in its data such as an SRV target, with bytes that aren't valid UTF\-8 (RFC 6762 §16, MUST NOT)
+.TP
+.B type\-format
+warning: malformed service type, subtype or enumerated type (RFC 6763 §7, MUST)
+.TP
+.B enum\-subtype
+warning: subtype listed in service enumeration instead of a base type (RFC 6763 §9)
+.TP
+.B conflicting\-answers
+warning, or info for shared records outside mDNS domains: responders on one link announce different A or AAAA sets for the same hostname. On that link, one device on several transports or NICs counts as one responder (RFC 6762 §9)
+.TP
+.B unresolved\-srv\-target
+warning when NSEC denies both A and AAAA, else info: a live SRV target whose addresses mex couldn't resolve over mDNS. Not raised when the service's own NSEC denies both (RFC 6762 §6.1)
+.TP
+.B shared\-flush
+error: shared PTR with the cache\-flush bit set (RFC 6762 §10.2, MUST NOT)
+.TP
+.B no\-flush
+warning in a response's Answer or Additional section, else info: unique SRV/TXT record without the cache\-flush bit (RFC 6762 §10.2, MUST)
+.TP
+.B unicast\-style\-response
+error, warning or info: response carrying a unicast DNS record: ANY is an error (RFC 1035 §3.2.3), SOA a warning, or info for a name outside mDNS domains such as a router's fritz.box unless it's in the Authority section (RFC 6762 §6.1, §12)
+.TP
+.B unsupported\-type
+warning: response carrying another out\-of\-scope record type, such as MX or an unknown TYPEnn (RFC 6763 §12)
+.TP
+.B nsec\-inverted\-bitmap
+info: instance NSEC listing the \fImissing\fR address types instead of the existing ones, as older python\-zeroconf does. mex still honours it (RFC 6762 §6.1)
+.TP
+.B unsupported\-question
+info: question for an out\-of\-scope type. ANY questions are probes and stay quiet (RFC 6762 §12, RFC 6763 §12)
+.TP
+.B query\-rate\-limit
+warning: querier repeated a question on one link within a second. Probes and one\-shot queriers are exempt (RFC 6762 §5.2, MUST)
+.TP
+.B multicast\-storm
+warning: responder sent multicast responses less than a second apart for at least 10 s (RFC 6762 §6, MUST NOT)
+.TP
+.B query\-aa\-bit
+warning: query with the Authoritative Answer bit set (RFC 6762 §18.4, MUST)
+.TP
+.B misplaced\-known\-answer
+warning: query carrying known answers in its Additional section instead of its Answer section, so responders answer anyway (RFC 6762 §7.1)
+.TP
+.B known\-answer\-ignored
+warning: responder multicast a record that every query on that link in the second before listed as a known answer (RFC 6762 §7.1, MUST NOT)
+.TP
+.B ttl\-low / ttl\-high
+warning: TTL below 10 s or above 7200 s. Known answers, which carry the querier's remaining TTL, aren't checked (RFC 6762 §10, SHOULD)
+.TP
+.B ttl\-mismatch
+info: service PTR at 120 s or less instead of 4500 s (RFC 6762 §10, SHOULD)
+.TP
+.B ttl\-unstable
+warning: same name and type announced with different original TTLs (RFC 6762 §10)
+.TP
+.B srv\-target
+warning when malformed, else info: SRV target malformed, outside mDNS, or . (service not available) (RFC 2782)
+.TP
+.B txt\-oversize
+warning: TXT record over 1300 bytes (RFC 6763 §6.2, SHOULD NOT)
+
+.SH STATE DUMPS
+A state dump is a JSON snapshot of mex's state, for bug reports and
+debugging; the format is experimental. \fBCtrl+J\fR writes one to
+<timestamp>\-mex\-<version>.json in the current directory;
+\fB\-\-dump\-state\fR writes one after a capture replay. Redaction is
+heuristic, so review a dump before sharing it: TXT values that look like
+tokens or public URLs become key=*REDACTED*, and public IPv6 addresses
+keep only their first and last hextet (2003:*REDACTED*:7927). Everything
+else stays: hostnames, host-only devices, CNAME/NS targets, IPv4,
+link-local and unique-local addresses.
+
+.SH FILES
+.TP
+.I mex.log
+The default log file, in \fI$XDG_STATE_HOME/mex\fR (else
+\fI~/.local/state/mex\fR) on Linux, \fI~/Library/Logs/mex\fR on macOS,
+\fI%LOCALAPPDATA%\emex\elogs\fR on Windows. Overridden by
+\fB\-\-log\-file\fR.
+.TP
+.I <timestamp>\-mex\-<version>.json
+A state dump written by \fBCtrl+J\fR, in the current directory.
 
 .SH ENVIRONMENT
-Setting the NO_COLOR environment variable to any non-empty value (see https://no-color.org/) disables colors. The interface remains usable through text attributes such as reverse video for the selection.
+Setting the NO_COLOR environment variable to any non-empty value (see
+https://no-color.org/) disables colors. The interface remains usable
+through text attributes such as reverse video for the selection.
 
 .SH EXAMPLES
 .RS
 .IP \(bu
-Browse mDNS traffic:
+Watch mDNS traffic:
 .br
 .B mex
 .IP \(bu
@@ -195,14 +413,21 @@ Listen only, never transmit:
 .br
 .B mex \-\-passive
 .IP \(bu
-Browse only one link:
+Use only one interface:
 .br
 .B mex \-i br0
+.IP \(bu
+Run without the analyzer:
+.br
+.B mex \-\-no\-findings
 .IP \(bu
 Replay a capture at once and dump the result:
 .br
 .B mex \-\-capture lan.pcap \-\-replay\-speed 0 \-\-dump\-state \-
 .RE
+
+.SH SEE ALSO
+The README at https://github.com/hrzlgnm/mex, with links to the cited RFCs.
 
 .SH AUTHOR
 Written by hrzlgnm.

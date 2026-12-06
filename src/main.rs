@@ -713,4 +713,152 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::DisplayVersion);
         }
     }
+
+    /// The man page as shipped: `docs/mex.1`.
+    const MAN_PAGE: &str = include_str!("../docs/mex.1");
+
+    /// The man page's `.SH <name>` section, up to the next one.
+    fn man_section(name: &str) -> &'static str {
+        let start = MAN_PAGE
+            .find(&format!("\n.SH {name}\n"))
+            .unwrap_or_else(|| panic!("docs/mex.1 has no {name} section"));
+        let body = &MAN_PAGE[start + 1..];
+        let body = &body[body.find('\n').unwrap() + 1..];
+        &body[..body.find("\n.SH ").unwrap_or(body.len())]
+    }
+
+    /// The `.B` lines that head a section's `.TP` entries, `.B ` cut off.
+    fn man_entries(section: &str) -> Vec<&str> {
+        man_entries_with_text(section)
+            .into_iter()
+            .map(|(head, _)| head)
+            .collect()
+    }
+
+    /// Each `.TP` entry's `.B` head with its text, the text's lines joined
+    /// by a space, up to the next request.
+    fn man_entries_with_text(section: &str) -> Vec<(&str, String)> {
+        let mut entries: Vec<(&str, String)> = Vec::new();
+        let mut in_entry = false;
+        for line in section.lines() {
+            if let Some(head) = line.strip_prefix(".B ") {
+                entries.push((head, String::new()));
+                in_entry = true;
+            } else if line.starts_with('.') {
+                in_entry = false;
+            } else if in_entry {
+                if let Some((_, text)) = entries.last_mut() {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(line);
+                }
+            }
+        }
+        entries
+    }
+
+    /// Plain text as the man page spells it: roff's minus and arrows.
+    fn roff(text: &str) -> String {
+        text.chars()
+            .map(|c| match c {
+                '-' => r"\-".to_string(),
+                '←' => r"\(<-".to_string(),
+                '→' => r"\(->".to_string(),
+                '↑' => r"\(ua".to_string(),
+                '↓' => r"\(da".to_string(),
+                c => c.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn man_page_lists_exactly_the_cli_options() {
+        use clap::CommandFactory;
+        let mut cmd = Args::command();
+        cmd.build();
+        let kind_flags: HashSet<String> = anomalies::AnomalyKind::ALL
+            .into_iter()
+            .map(FindingFlags::flag_id)
+            .collect();
+        let mut expected: Vec<String> = cmd
+            .get_arguments()
+            .filter(|a| a.get_long().is_some_and(|l| !kind_flags.contains(l)))
+            .map(|a| {
+                let mut line = String::new();
+                if let Some(short) = a.get_short() {
+                    line.push_str(&format!(r"\-{short}, "));
+                }
+                line.push_str(&format!(r"\-\-{}", roff(a.get_long().unwrap())));
+                if a.get_action().takes_values() {
+                    for value in a.get_value_names().into_iter().flatten() {
+                        line.push_str(&format!(r" \fI{value}\fR"));
+                    }
+                }
+                line
+            })
+            .collect();
+        // The generated `--no-<kind>` flags share one entry.
+        expected.push(r"\-\-no\-\fIKIND\fR".to_string());
+        expected.sort();
+        let mut documented: Vec<String> = man_entries(man_section("OPTIONS"))
+            .into_iter()
+            .map(String::from)
+            .collect();
+        documented.sort();
+        assert_eq!(documented, expected, "docs/mex.1 OPTIONS vs mex --help");
+    }
+
+    #[test]
+    fn man_page_controls_mirror_the_help_overlay() {
+        let app = app::App::new().unwrap();
+        let controls = man_section("CONTROLS");
+        let mut subsections = controls.split("\n.SS ").skip(1);
+        for section in app.help_sections() {
+            let sub = subsections
+                .next()
+                .unwrap_or_else(|| panic!("docs/mex.1 CONTROLS lacks {}", section.title));
+            let (title, body) = sub.split_once('\n').unwrap_or((sub, ""));
+            assert_eq!(title, section.title, "docs/mex.1 CONTROLS order");
+            let expected: Vec<(String, String)> = section
+                .rows
+                .iter()
+                .map(|r| (roff(r.keys), roff(r.action)))
+                .collect();
+            let documented: Vec<(String, String)> = man_entries_with_text(body)
+                .into_iter()
+                .map(|(head, text)| (head.to_string(), text))
+                .collect();
+            assert_eq!(
+                documented, expected,
+                "docs/mex.1 CONTROLS {} vs the help overlay",
+                section.title
+            );
+        }
+        assert_eq!(
+            subsections.next(),
+            None,
+            "docs/mex.1 CONTROLS has extra subsections"
+        );
+    }
+
+    #[test]
+    fn man_page_lists_every_finding_kind() {
+        let documented: HashSet<String> = man_entries(man_section("FINDINGS"))
+            .into_iter()
+            .flat_map(|head| head.split(" / "))
+            .map(String::from)
+            .collect();
+        for kind in anomalies::AnomalyKind::ALL {
+            assert!(
+                documented.contains(&roff(kind.as_str())),
+                "docs/mex.1 FINDINGS lacks {kind}"
+            );
+        }
+        assert_eq!(
+            documented.len(),
+            anomalies::AnomalyKind::ALL.len(),
+            "docs/mex.1 FINDINGS lists a kind mex doesn't have"
+        );
+    }
 }

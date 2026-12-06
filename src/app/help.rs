@@ -3,8 +3,10 @@
 
 //! The key reference the help overlay shows (#606): every binding,
 //! grouped by the context it applies in. A static table, so adding a key
-//! means editing one place here (the handlers live in `input`) and its
-//! row in the README's Keys table, which says the same.
+//! means editing one place here (the handlers live in `input`), its
+//! row in the README's Keys table, which says the same, and its entry in
+//! the man page's CONTROLS section (`docs/mex.1`), which a test in
+//! `main.rs` holds to this table: same sections, keys and actions.
 
 use super::input::Overlay;
 use super::*;
