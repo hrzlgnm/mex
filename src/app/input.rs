@@ -169,7 +169,7 @@ impl App {
         if no_ctrl_alt {
             match key.code {
                 KeyCode::Char('/') => return self.start_filter(),
-                KeyCode::Char('n') => return self.clear_filter(),
+                KeyCode::Char('n') | KeyCode::Char('N') => return self.clear_filter(),
                 _ => {}
             }
         }
@@ -1262,6 +1262,9 @@ impl App {
             self.sticky_key = None;
             self.sticky_enum_key = None;
         }
+        // A row the quick filter (#618) no longer lists, after a data
+        // change, takes its detail target with it.
+        self.drop_filtered_out_detail();
         self.sync_detail_cursor();
     }
 

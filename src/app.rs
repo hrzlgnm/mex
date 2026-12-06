@@ -2076,6 +2076,10 @@ impl App {
         if self.clamped_gen != Some(self.state_gen) {
             self.clamp_selection();
             self.clamped_gen = Some(self.state_gen);
+        } else if !self.main_filter().is_empty() {
+            // A row can stop matching the quick filter (#618) as its data
+            // lapses, which touches nothing: its detail target goes too.
+            self.drop_filtered_out_detail();
         }
     }
 }

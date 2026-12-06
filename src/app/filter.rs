@@ -151,22 +151,29 @@ impl App {
     /// top as keeps the cursor in view. The row is named before the
     /// change: its index means nothing in the new list.
     fn change_filter(&mut self, edit: impl FnOnce(&mut FilterQuery)) {
+        // `n` on no filter, Backspace on an empty input: nothing changes,
+        // so nothing scrolls.
+        let mut query = self.view_state.main_filter.clone();
+        edit(&mut query);
+        if query.text() == self.view_state.main_filter.text() {
+            return;
+        }
         let before = self.selected_identity();
-        edit(&mut self.view_state.main_filter);
+        self.view_state.main_filter = query;
         let items = self.display_items();
         self.view_state.selected_display = before
             .and_then(|id| items.iter().position(|it| self.item_identity(it) == id))
             .or_else(|| items.iter().position(|it| self.is_selectable(it)))
             .unwrap_or(0);
         self.layout.list_offset.set(0);
+        // Also drops a detail target the query hides.
         self.clamp_selection();
-        self.drop_filtered_out_detail();
     }
 
     /// Forget a remembered detail target the query hides: with no row
     /// left to select, the right panes would otherwise keep showing it.
     /// A target hidden only by folding stays, as without a filter.
-    fn drop_filtered_out_detail(&mut self) {
+    pub(super) fn drop_filtered_out_detail(&mut self) {
         let hosts = HostFields::default();
         let mut dropped = false;
         if let Some((ty, inst)) = &self.sticky_key {

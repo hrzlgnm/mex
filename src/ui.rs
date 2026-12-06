@@ -195,13 +195,21 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let editing = app.filter_editing();
     let shown = editing || !query.is_empty();
     let cursor = if editing { "▏" } else { "" };
-    let (sep, label) = (" │ ", "filter: ");
+    let sep = " │ ";
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;
     let mut left = avail.saturating_sub(name_width(" mex "));
+    let need = MIN_FILTER_ROOM.min(name_width(query).max(1));
+    // A header too narrow for `filter: ` and a few cells of query says
+    // `/ ` instead, the key that opens it.
+    let label = if left >= name_width(sep) + name_width("filter: ") + name_width(cursor) + need {
+        "filter: "
+    } else {
+        "/ "
+    };
     let need = if shown {
         left = left.saturating_sub(name_width(sep) + name_width(label) + name_width(cursor));
-        MIN_FILTER_ROOM.min(name_width(query).max(1))
+        need
     } else {
         0
     };

@@ -626,3 +626,83 @@ fn the_filter_comes_last_in_the_header_and_stands_out() {
     let row = screen(&app, 120, 20)[1].clone();
     assert!(!row.contains("filter:"), "{row}");
 }
+
+fn select_instance(app: &mut App, name: &str) {
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Instance { index } if app.services[*index].instance == name))
+        .unwrap();
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+}
+
+#[test]
+fn a_row_that_stops_matching_takes_its_detail_target_along() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    // Matches by its host's address only.
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(app.display_detail(), Some(DetailTarget::Service(s)) if s.instance == "NAS Web")
+    );
+    // The address says goodbye: the row no longer matches.
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.20", 0),
+    );
+    app.evict_expired();
+    assert!(instances(&app).is_empty());
+    assert!(
+        app.display_detail().is_none(),
+        "no detail for a row the filter hides"
+    );
+}
+
+#[test]
+fn a_lapsed_match_drops_the_detail_target_on_an_idle_tick() {
+    let mut app = two_hosts();
+    select_instance(&mut app, "NAS Web");
+    filter(&mut app, "192.168.1.20");
+    press(&mut app, KeyCode::Enter);
+    app.evict_expired();
+    // Nothing arrives: the address's TTL just runs out.
+    for rec in app.records.host_rows_mut("nas.local") {
+        rec.received_at = Instant::now() - Duration::from_secs(121);
+    }
+    app.evict_expired();
+    assert!(instances(&app).is_empty(), "the row no longer matches");
+    assert!(app.display_detail().is_none());
+}
+
+#[test]
+fn n_on_no_filter_and_backspace_on_an_empty_input_keep_the_scroll() {
+    let mut app = two_hosts();
+    app.layout.list_offset.set(2);
+    let selected = app.view_state.selected_display;
+    press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(app.layout.list_offset.get(), 2);
+    assert_eq!(app.view_state.selected_display, selected);
+}
+
+#[test]
+fn shifted_n_clears_the_filter_too() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('N'));
+    assert!(app.main_filter().is_empty());
+}
+
+#[test]
+fn a_very_narrow_header_shortens_the_label_to_keep_the_query() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    let row = screen(&app, 20, 20)[1].clone();
+    assert!(row.contains("│ / nas▏"), "{row}");
+    let row = screen(&app, 40, 20)[1].clone();
+    assert!(row.contains("│ filter: nas▏"), "{row}");
+}
