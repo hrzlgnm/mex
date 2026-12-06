@@ -528,6 +528,9 @@ impl App {
                     entry.address.to_string(),
                     entry.iface_text(),
                     entry.iface.clone(),
+                    // The remaining TTL as the title draws it. It counts
+                    // down, so a number matches only while it's shown.
+                    format!("ttl {}s", entry.ttl_remaining_secs),
                 ];
                 // The inferred link-local source as drawn (`~fe80::…`)
                 // and bare.

@@ -663,6 +663,11 @@ fn the_address_book_keeps_an_entry_whole_or_its_matching_owners() {
     let entries = app.address_book_entries();
     assert!(!entries.is_empty());
     assert!(entries.iter().all(|e| !e.also_on.is_empty()));
+    // `ttl`, in every title, keeps every entry whole.
+    press(&mut app, KeyCode::Esc);
+    let all = app.address_book_entries();
+    filter(&mut app, "ttl");
+    assert_eq!(app.address_book_entries(), all);
 }
 
 #[test]
