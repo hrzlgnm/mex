@@ -498,17 +498,27 @@ fn masked_public_ipv6(addr: &str) -> Option<String> {
     }
 }
 
-/// Mask every public IPv6 literal among the words of `text`
-/// (`masked_public_ipv6` per word, ignoring a trailing `,` or `;`), leaving
+/// Mask a source label's public IPv6 address (`[addr]:port`, optionally
+/// followed by `@iface`), keeping the port and interface; `None` for
+/// anything else.
+fn masked_source_label(label: &str) -> Option<String> {
+    let (addr, tail) = label.strip_prefix('[')?.split_once(']')?;
+    masked_public_ipv6(addr).map(|masked| format!("[{masked}]{tail}"))
+}
+
+/// Mask every public IPv6 literal and source label among the words of
+/// `text`, ignoring a leading `(` and a trailing `,`, `;` or `)`, leaving
 /// everything else as is. Word-wise, so an address that prefixes another
 /// never rewrites part of the longer one.
 pub fn redact_ip_words(text: &str) -> String {
     text.split(' ')
         .map(|word| {
-            let addr = word.trim_end_matches([',', ';']);
-            let tail = &word[addr.len()..];
-            match masked_public_ipv6(addr) {
-                Some(masked) => format!("{masked}{tail}"),
+            let inner = word.trim_start_matches('(');
+            let head = &word[..word.len() - inner.len()];
+            let token = inner.trim_end_matches([',', ';', ')']);
+            let tail = &inner[token.len()..];
+            match masked_public_ipv6(token).or_else(|| masked_source_label(token)) {
+                Some(masked) => format!("{head}{masked}{tail}"),
                 None => word.to_string(),
             }
         })
@@ -522,16 +532,16 @@ pub fn redact_ip_literal(rdata: &str) -> String {
     masked_public_ipv6(rdata).unwrap_or_else(|| rdata.to_string())
 }
 
-/// Redact the address of a source label (`[addr]:port`, optionally
-/// followed by `@iface`, as `RawRecord::source_label` writes it), keeping
-/// the port and interface. IPv4, link-local and other non-public sources
-/// pass through unchanged.
-pub fn redact_source(label: &str) -> String {
-    let masked = label
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']'))
-        .and_then(|(addr, tail)| masked_public_ipv6(addr).map(|m| format!("[{m}]{tail}")));
-    masked.unwrap_or_else(|| label.to_string())
+/// Redact the addresses of a source label (`[addr]:port`, optionally
+/// followed by `@iface`, as `RawRecord::source_label` writes it), or of a
+/// `, `-joined list of them, keeping ports and interfaces. IPv4,
+/// link-local and other non-public sources pass through unchanged.
+pub fn redact_source(labels: &str) -> String {
+    labels
+        .split(", ")
+        .map(|label| masked_source_label(label).unwrap_or_else(|| label.to_string()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Redact a `key=value` pair, keeping the key so dumps stay comparable:
@@ -635,6 +645,19 @@ mod tests {
         ] {
             assert_eq!(redact_source(kept), kept);
         }
+        // Several responders' labels, joined.
+        assert_eq!(
+            redact_source("[2003::1]:5353@eth0, 192.168.1.3:5353@eth0, [2003::2]:5353@wlan0"),
+            "[2003:*REDACTED*:1]:5353@eth0, 192.168.1.3:5353@eth0, [2003:*REDACTED*:2]:5353@wlan0"
+        );
+    }
+
+    #[test]
+    fn redact_ip_words_masks_source_labels_in_text() {
+        assert_eq!(
+            redact_ip_words("box ([2003::1]:5353@eth0, [fd00::1]:5353) answers 2003::2;"),
+            "box ([2003:*REDACTED*:1]:5353@eth0, [fd00::1]:5353) answers 2003:*REDACTED*:2;"
+        );
     }
 
     #[test]

@@ -542,13 +542,10 @@ impl App {
                                     .collect(),
                             })
                             .collect(),
-                        // The conflict message spells out the addresses:
+                        // Messages spell out addresses and source labels
+                        // (conflicts, known-answer and rate findings):
                         // mask public IPv6 there too, word by word.
-                        message: if a.responders.is_empty() {
-                            a.message.clone()
-                        } else {
-                            dump::redact_ip_words(&a.message)
-                        },
+                        message: dump::redact_ip_words(&a.message),
                         rfc: a.rfc.to_string(),
                         requirement: a.requirement.to_string(),
                         section: a.response.as_ref().map(|r| r.section.as_str().to_string()),
