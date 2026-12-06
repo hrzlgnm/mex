@@ -282,6 +282,8 @@ fn the_unattributed_row_matches_its_findings_text() {
             4500,
         ),
     );
+    // The row's text is the last analysis's, which every draw runs.
+    app.anomalies();
     filter(&mut app, "fritz");
     let items = app.display_items();
     assert!(items
@@ -386,8 +388,21 @@ fn filtering_sends_nothing_and_changes_no_interest() {
     let rx = capture(&mut app);
     app.send_queries();
     while rx.try_recv().is_ok() {}
+    // Wall-clock times are converted per dump, so they may differ by a
+    // microsecond between two dumps: compare without them.
+    fn untimed(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                map.retain(|k, _| k != "received_at");
+                map.values_mut().for_each(untimed);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(untimed),
+            _ => {}
+        }
+    }
     let interests = |app: &App| {
-        let v = serde_json::to_value(app.state_dump()).unwrap();
+        let mut v = serde_json::to_value(app.state_dump()).unwrap();
+        untimed(&mut v);
         (
             v["services"].clone(),
             v["interests"].as_array().map(Vec::len),
@@ -410,4 +425,58 @@ fn filtering_works_in_passive_mode() {
     app.passive = true;
     filter(&mut app, "ipp");
     assert_eq!(instances(&app), ["Office Printer"]);
+}
+
+#[test]
+fn a_query_that_hides_the_shown_service_clears_the_detail_panes() {
+    let mut app = two_hosts();
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Instance { index } if app.services[*index].instance == "NAS Web"))
+        .unwrap();
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+    assert!(app.display_detail().is_some());
+    filter(&mut app, "zzzz");
+    assert!(app.display_items().is_empty());
+    assert!(
+        app.display_detail().is_none(),
+        "no filtered-out service in the detail panes"
+    );
+    assert_eq!(app.view_state.detail_selected, 0);
+}
+
+#[test]
+fn folding_keeps_the_detail_target_the_query_still_shows() {
+    let mut app = two_hosts();
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Instance { index } if app.services[*index].instance == "NAS Web"))
+        .unwrap();
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+    filter(&mut app, "nas");
+    press(&mut app, KeyCode::Enter);
+    // Fold the NAS group: the cursor sits on its header, and the
+    // remembered target still shows.
+    app.view_state.selected_display = 0;
+    app.toggle_collapse();
+    assert!(app.display_detail().is_some());
+    press(&mut app, KeyCode::Char('/'));
+    type_str(&mut app, " w");
+    assert!(
+        matches!(app.display_detail(), Some(DetailTarget::Service(s)) if s.instance == "NAS Web"),
+        "a target hidden only by folding stays"
+    );
+}
+
+#[test]
+fn a_long_query_keeps_its_end_visible_in_the_header() {
+    let mut app = two_hosts();
+    filter(&mut app, &format!("{}tail-end", "x".repeat(200)));
+    let text = screen(&app, 100, 30).join("\n");
+    assert!(text.contains("…"), "{text}");
+    assert!(text.contains("tail-end▏"), "{text}");
 }

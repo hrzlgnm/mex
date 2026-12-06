@@ -176,24 +176,27 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     // wrap, so on a very narrow terminal a hint that does not fit is
     // dropped whole: one clipped mid-word reads as a broken key.
     let hints = ["[q] quit", "[?] help"];
-    // The quick filter (#618) while it has text, with a cursor mark
-    // while it edits.
-    let filter = app.main_filter().text();
-    let filter = if app.filter_editing() {
-        format!(" │ filter: {filter}▏")
-    } else if filter.is_empty() {
-        String::new()
-    } else {
-        format!(" │ filter: {filter}")
-    };
-    let status = format!(
-        "│ {} pkts │ {} svcs │ uptime {}{}{}",
+    let base = format!(
+        "│ {} pkts │ {} svcs │ uptime {}{}",
         app.packet_count(),
         app.services().len(),
         uptime_str,
         if app.is_passive() { " │ passive" } else { "" },
-        filter,
     );
+    // The quick filter (#618) while it has text, with a cursor mark
+    // while it edits. A query wider than the room left keeps its end,
+    // where the typing happens, behind a leading `…`.
+    let query = app.main_filter().text();
+    let cursor = if app.filter_editing() { "▏" } else { "" };
+    let status = if query.is_empty() && cursor.is_empty() {
+        base
+    } else {
+        let label = " │ filter: ";
+        let room = (area.width.saturating_sub(2) as usize)
+            .saturating_sub(name_width(" mex ") + name_width(&base) + name_width(label))
+            .saturating_sub(name_width(cursor));
+        format!("{base}{label}{}{cursor}", tail_fit(query, room))
+    };
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;
     let mut used = name_width(" mex ") + name_width(&status);
@@ -278,6 +281,29 @@ fn clamp_scroll(offset: usize, total: usize, viewport: usize) -> usize {
 fn name_width(name: &str) -> usize {
     use unicode_width::UnicodeWidthStr;
     name.width()
+}
+
+/// `text` when it fits `width` display cells, else its longest tail that
+/// fits behind a leading `…`.
+fn tail_fit(text: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    if name_width(text) <= width {
+        return text.to_string();
+    }
+    let mut room = width.saturating_sub(1);
+    let mut start = text.len();
+    for (i, c) in text.char_indices().rev() {
+        let w = c.width().unwrap_or(0);
+        if w > room {
+            break;
+        }
+        room -= w;
+        start = i;
+    }
+    if width == 0 {
+        return String::new();
+    }
+    format!("…{}", &text[start..])
 }
 
 /// How far a cell can pan: the fewest characters `shift_str` must skip

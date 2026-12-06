@@ -122,8 +122,10 @@ impl App {
     }
 
     /// A key while the filter input edits: text appends, Backspace
-    /// deletes, Enter applies, Esc cancels (clears). Every other key,
-    /// the overlay toggles and `q` included, is text or nothing.
+    /// deletes, Enter applies, Esc cancels (clears). Every other
+    /// unmodified character, the overlay toggles and `q` included, is
+    /// text; Ctrl/Alt chords and other keys do nothing (the caller takes
+    /// Ctrl+C and Ctrl+Z first).
     pub(super) fn handle_filter_key(&mut self, key: &KeyEvent) {
         match key.code {
             KeyCode::Enter => self.view_state.filter_editing = false,
@@ -157,6 +159,55 @@ impl App {
             .unwrap_or(0);
         self.layout.list_offset.set(0);
         self.clamp_selection();
+        self.drop_filtered_out_detail();
+    }
+
+    /// Forget a remembered detail target the query hides: with no row
+    /// left to select, the right panes would otherwise keep showing it.
+    /// A target hidden only by folding stays, as without a filter.
+    fn drop_filtered_out_detail(&mut self) {
+        let mut dropped = false;
+        if let Some((ty, inst)) = &self.sticky_key {
+            let shown = self
+                .services
+                .iter()
+                .position(|s| &s.service_type == ty && &s.instance == inst)
+                .is_some_and(|index| {
+                    let label = Self::host_key(&self.services[index].hostname);
+                    self.filter_group(&label, vec![DisplayItem::Instance { index }])
+                        .is_some()
+                });
+            if !shown {
+                self.sticky_key = None;
+                dropped = true;
+            }
+        }
+        if let Some(name) = &self.sticky_enum_key {
+            let shown = self
+                .enum_entries
+                .iter()
+                .position(|e| &e.name == name)
+                .is_some_and(|index| {
+                    self.filter_group(ENUM_HOST, vec![DisplayItem::Enum { index }])
+                        .is_some()
+                });
+            if !shown {
+                self.sticky_enum_key = None;
+                dropped = true;
+            }
+        }
+        if self.sticky_unattributed
+            && self
+                .filter_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed])
+                .is_none()
+        {
+            self.sticky_unattributed = false;
+            dropped = true;
+        }
+        if dropped && self.display_detail().is_none() {
+            self.view_state.detail_selected = 0;
+            self.restart_for_new_row();
+        }
     }
 
     /// A Hosts row's identity, stable across a filter change (indices
@@ -254,23 +305,11 @@ impl App {
                 );
                 fields
             }
-            DisplayItem::Unattributed => self
-                .anomalies()
-                .into_iter()
-                .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)
-                .flat_map(|a| {
-                    [
-                        Some(a.kind.as_str().to_string()),
-                        Some(a.message),
-                        Some(a.rfc.to_string()),
-                        Some(a.requirement.to_string()),
-                        a.record_name,
-                        a.rdata,
-                        a.source,
-                    ]
-                })
-                .flatten()
-                .collect(),
+            // The last analysis's text (`App::anomalies`, run every
+            // draw), as `has_unattributed` reads its flag: rerunning the
+            // analyzer for every list build would cost a full analysis
+            // per keypress and per lookup.
+            DisplayItem::Unattributed => self.unattributed_text.borrow().clone(),
         }
     }
 }

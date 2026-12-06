@@ -57,6 +57,7 @@ impl App {
         // plain browser costs no analysis per frame.
         if !self.findings_enabled {
             self.unattributed_findings.set(false);
+            self.unattributed_text.borrow_mut().clear();
             return Vec::new();
         }
         // Service views over the cache (#460, #461): each service's
@@ -306,6 +307,22 @@ impl App {
                 .iter()
                 .any(|a| a.service == anomalies::UNATTRIBUTED_SERVICE),
         );
+        *self.unattributed_text.borrow_mut() = found
+            .iter()
+            .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)
+            .flat_map(|a| {
+                [
+                    Some(a.kind.as_str().to_string()),
+                    Some(a.message.clone()),
+                    Some(a.rfc.to_string()),
+                    Some(a.requirement.to_string()),
+                    a.record_name.clone(),
+                    a.rdata.clone(),
+                    a.source.clone(),
+                ]
+            })
+            .flatten()
+            .collect();
         found
     }
 
