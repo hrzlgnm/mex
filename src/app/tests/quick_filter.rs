@@ -740,7 +740,6 @@ fn a_narrow_header_drops_the_counters_for_the_query() {
     assert!(wide.contains("filter: nas web▏"), "{wide}");
 }
 
-
 #[test]
 fn the_scheduler_matches_the_interfaces_a_row_shows() {
     let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
@@ -771,6 +770,33 @@ fn the_address_book_matches_an_unresolved_interface_label() {
         .any(|e| e.iface_text() == "if#0"));
     filter(&mut app, "if#0");
     assert!(!app.address_book_entries().is_empty());
+}
+
+#[test]
+fn the_address_book_matches_the_drawn_marker_and_source() {
+    let mut app = App::new().unwrap();
+    super::per_iface::pin_ifaces(&mut app, &["eth0"]);
+    ingest(
+        &mut app,
+        &on_iface(
+            from(
+                raw_record("Host.local.", rtype::AAAA, "AAAA", "fd00::7", 120),
+                "[fe80::7]:5353",
+            ),
+            "eth0",
+            2,
+        ),
+    );
+    press(&mut app, KeyCode::Char('a'));
+    // The section header's marker, as drawn.
+    filter(&mut app, "~fe80::7");
+    assert_eq!(app.address_book_entries().len(), 1);
+    // The owner's SOURCE cell, as drawn.
+    press(&mut app, KeyCode::Esc);
+    filter(&mut app, "fe80::7%eth0");
+    let entries = app.address_book_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].owners.len(), 1);
 }
 
 #[test]

@@ -519,12 +519,24 @@ impl App {
                     entry.iface_text(),
                     entry.iface.clone(),
                 ];
-                header.extend(entry.inferred_from.map(|a| a.to_string()));
+                // The inferred link-local source as drawn (`~fe80::…`)
+                // and bare.
+                if let Some(link_local) = entry.inferred_from {
+                    header.push(format!("~{link_local}"));
+                    header.push(link_local.to_string());
+                }
                 header.extend(entry.also_on.iter().cloned());
                 let owners = std::mem::take(&mut entry.owners);
-                entry.owners = query.filter_group(&header, owners, |o| {
-                    vec![o.name.clone(), o.announcer.to_string()]
+                // An owner's SOURCE cell as drawn (`ip@iface`,
+                // `ip%iface`) and the bare address.
+                let kept = query.filter_group(&header, owners, |o| {
+                    vec![
+                        o.name.clone(),
+                        entry.source_text(o),
+                        o.announcer.to_string(),
+                    ]
                 })?;
+                entry.owners = kept;
                 Some(entry)
             })
             .collect()
