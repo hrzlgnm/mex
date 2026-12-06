@@ -127,6 +127,12 @@ impl App {
     /// text; Ctrl/Alt chords and other keys do nothing (the caller takes
     /// Ctrl+C and Ctrl+Z first).
     pub(super) fn handle_filter_key(&mut self, key: &KeyEvent) {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return;
+        }
         match key.code {
             KeyCode::Enter => self.view_state.filter_editing = false,
             KeyCode::Esc => {
@@ -134,13 +140,7 @@ impl App {
                 self.clear_filter();
             }
             KeyCode::Backspace => self.change_filter(FilterQuery::pop),
-            KeyCode::Char(c)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                self.change_filter(|q| q.push(c))
-            }
+            KeyCode::Char(c) => self.change_filter(|q| q.push(c)),
             _ => {}
         }
     }
@@ -285,11 +285,12 @@ impl App {
                     s.hostname.clone(),
                     s.port.to_string(),
                 ];
-                fields.extend(
-                    s.subtypes
-                        .iter()
-                        .map(|st| String::from_utf8_lossy(st).into_owned()),
-                );
+                // As the Answers pane shows them (`\xNN` escapes), and
+                // as text.
+                for st in &s.subtypes {
+                    fields.push(anomalies::display_subtype(st));
+                    fields.push(String::from_utf8_lossy(st).into_owned());
+                }
                 fields.extend(
                     self.records
                         .instance_rows(&service_key(&s.instance, &s.service_type))

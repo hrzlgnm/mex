@@ -480,3 +480,48 @@ fn a_long_query_keeps_its_end_visible_in_the_header() {
     assert!(text.contains("…"), "{text}");
     assert!(text.contains("tail-end▏"), "{text}");
 }
+
+#[test]
+fn ctrl_and_alt_chords_leave_the_query_alone_while_editing() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas");
+    for code in [
+        KeyCode::Enter,
+        KeyCode::Esc,
+        KeyCode::Backspace,
+        KeyCode::Char('x'),
+    ] {
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            press_with(&mut app, code, modifiers);
+            assert!(app.filter_editing(), "{code:?} {modifiers:?}");
+            assert_eq!(app.main_filter().text(), "nas", "{code:?} {modifiers:?}");
+        }
+    }
+}
+
+#[test]
+fn a_subtype_matches_as_the_answers_pane_shows_it() {
+    let mut app = two_hosts();
+    let index = app
+        .services
+        .iter()
+        .position(|s| s.instance == "NAS Web")
+        .unwrap();
+    app.services[index]
+        .subtypes
+        .push(b"_pr\xffint\\er".to_vec());
+    filter(&mut app, r"_pr\xFFint\\er");
+    assert_eq!(instances(&app), ["NAS Web"]);
+}
+
+#[test]
+fn a_narrow_header_drops_the_counters_for_the_query() {
+    let mut app = two_hosts();
+    filter(&mut app, "nas web");
+    let narrow = screen(&app, 40, 20)[1].clone();
+    assert!(narrow.contains("│ filter: nas web▏"), "{narrow}");
+    assert!(!narrow.contains("pkts"), "{narrow}");
+    let wide = screen(&app, 120, 20)[1].clone();
+    assert!(wide.contains("pkts"), "{wide}");
+    assert!(wide.contains("filter: nas web▏"), "{wide}");
+}

@@ -167,6 +167,10 @@ fn fmt_uptime(secs: u64) -> String {
     )
 }
 
+/// The fewest cells the header's filter query keeps before the status
+/// counters make way for it.
+const MIN_FILTER_ROOM: usize = 8;
+
 fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let uptime_str = fmt_uptime(app.start_time().elapsed().as_secs());
 
@@ -192,10 +196,20 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
         base
     } else {
         let label = " │ filter: ";
-        let room = (area.width.saturating_sub(2) as usize)
-            .saturating_sub(name_width(" mex ") + name_width(&base) + name_width(label))
-            .saturating_sub(name_width(cursor));
-        format!("{base}{label}{}{cursor}", tail_fit(query, room))
+        let line = (area.width.saturating_sub(2) as usize)
+            .saturating_sub(name_width(" mex ") + name_width(label) + name_width(cursor));
+        // On a narrow terminal the query wins over the counters: they
+        // go when they'd leave the query fewer than a few cells.
+        let with_base = line.saturating_sub(name_width(&base));
+        if with_base >= MIN_FILTER_ROOM.min(name_width(query).max(1)) {
+            format!("{base}{label}{}{cursor}", tail_fit(query, with_base))
+        } else {
+            format!(
+                "{}{}{cursor}",
+                label.trim_start(),
+                tail_fit(query, line + 1)
+            )
+        }
     };
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;
