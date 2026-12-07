@@ -252,28 +252,46 @@ impl App {
     /// record's owner, and for a PTR its target. A service matches by
     /// full instance name, instance label, selected hostname or a live
     /// SRV target (alternate hosts count, as for addresses) — the host
-    /// rule, answered by the cache (#453, #461).
+    /// rule, answered by the cache (#453, #461). In list order, each
+    /// once, every match a lookup (#661).
     fn goodbye_hits(&self, rec: &browse::RawRecord) -> Vec<usize> {
-        let mut names = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
-        if rec.rtype == rtype::PTR {
-            names.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
+        let mut hits = Vec::new();
+        for name in goodbye_names(rec) {
+            hits.extend(self.services_named(&name));
+            if name.is_empty() {
+                // The root name: only a service whose SRV named no host
+                // (an empty or root target, never indexed) has it as its
+                // hostname, and nothing lives on it.
+                hits.extend(
+                    self.services
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| anomalies::host_id(&s.hostname).is_empty())
+                        .map(|(i, _)| i),
+                );
+            } else {
+                hits.extend(self.services_on_host(&name));
+            }
         }
-        self.services
-            .iter()
-            .enumerate()
-            .filter(|(_, svc)| {
-                let full = crate::browse::instance_name(&svc.instance, &svc.service_type)
-                    .to_ascii_lowercase();
-                let host = svc.hostname.trim_end_matches('.').to_ascii_lowercase();
-                let inst = browse::escape_label(&svc.instance).to_ascii_lowercase();
-                let alternate = self
-                    .service_live_hosts(svc)
-                    .iter()
-                    .any(|target| names.contains(target));
-                names.iter().any(|n| *n == full || *n == host || *n == inst) || alternate
-            })
-            .map(|(i, _)| i)
-            .collect()
+        hits.sort_unstable();
+        hits.dedup();
+        hits
+    }
+
+    /// The services `name` (a goodbye name, `goodbye_names`) names as
+    /// a full instance name or a bare instance label, in list order.
+    fn services_named(&self, name: &str) -> Vec<usize> {
+        let full = self.services.by_key(name).filter(|&i| {
+            let s = &self.services[i];
+            browse::instance_name(&s.instance, &s.service_type).to_ascii_lowercase() == name
+        });
+        let mut hits: Vec<usize> = full
+            .into_iter()
+            .chain(self.services.by_label(name).iter().copied())
+            .collect();
+        hits.sort_unstable();
+        hits.dedup();
+        hits
     }
 
     pub(super) fn ingest_record(
@@ -931,17 +949,12 @@ impl App {
     /// phone stopping its share), so match that too. DNS names are
     /// case-insensitive.
     pub(super) fn mark_goodbye(&mut self, rec: &browse::RawRecord) {
-        let mut candidates = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
-        if rec.rtype == rtype::PTR {
-            candidates.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
-        }
-        let Some(idx) = self.services.iter().position(|svc| {
-            let full =
-                crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase();
-            candidates.iter().any(|n| {
-                n == &full || *n == browse::escape_label(&svc.instance).to_ascii_lowercase()
-            })
-        }) else {
+        // The first service in list order either name names (#661).
+        let Some(idx) = goodbye_names(rec)
+            .iter()
+            .filter_map(|name| self.services_named(name).first().copied())
+            .min()
+        else {
             return;
         };
         // The goodbye already replaced its own observation in the cache,
@@ -962,6 +975,16 @@ impl App {
             }
         }
     }
+}
+
+/// The names a goodbye withdraws, trimmed and ASCII case folded: the
+/// record's owner, and for a PTR its target.
+fn goodbye_names(rec: &browse::RawRecord) -> Vec<String> {
+    let mut names = vec![rec.name.trim_end_matches('.').to_ascii_lowercase()];
+    if rec.rtype == rtype::PTR {
+        names.push(rec.rdata.trim_end_matches('.').to_ascii_lowercase());
+    }
+    names
 }
 
 /// Whether `r` is a live row of `key` still inside its 80%-TTL cache maintenance

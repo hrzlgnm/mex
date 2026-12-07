@@ -498,7 +498,7 @@ fn txt_children_render_upright() {
     );
 }
 
-fn bare_service(instance: &str, hostname: &str, port: u16) -> ServiceEntry {
+pub(super) fn bare_service(instance: &str, hostname: &str, port: u16) -> ServiceEntry {
     ServiceEntry {
         instance: instance.to_string(),
         service_type: "_http._tcp.local".to_string(),
