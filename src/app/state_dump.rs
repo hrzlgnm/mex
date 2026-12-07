@@ -268,14 +268,16 @@ impl App {
             "enum_known".to_string(),
             self.live_enum_types().len() as u64,
         );
-        diagnostics.insert(
-            "continuous_interests".to_string(),
-            self.scheduler.continuous().len() as u64,
-        );
-        diagnostics.insert(
-            "maintenance_pending".to_string(),
-            self.scheduler.maintenance().len() as u64,
-        );
+        // One pass index (#548), read by the section counts and the
+        // per-interest snapshot below: O(1) lookups instead of a rescan
+        // of the maps and the cache per interest.
+        let index = self.build_interest_index();
+        // The scheduler overlay's sections counted (#652): what each
+        // lists, not the internal maps.
+        let tally = self.schedule_tally(&index);
+        diagnostics.insert("continuous_interests".to_string(), tally.continuous as u64);
+        diagnostics.insert("paused_interests".to_string(), tally.paused as u64);
+        diagnostics.insert("maintenance_pending".to_string(), tally.refresh as u64);
         diagnostics.insert(
             "uptime_secs".to_string(),
             self.start_time.elapsed().as_secs(),
@@ -342,10 +344,6 @@ impl App {
         }
         let mut interest_keys: Vec<(String, u16)> = interest_keys.into_iter().collect();
         interest_keys.sort();
-        // One pass index (#548): the per-interest snapshot below is O(1)
-        // lookups instead of a rescan of the maps and the cache per
-        // interest.
-        let index = self.build_interest_index();
         let interests = interest_keys
             .iter()
             .map(|key| {
