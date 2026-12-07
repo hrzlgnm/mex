@@ -231,3 +231,46 @@ fn an_nsec_before_the_srv_notes_its_unresolved_instance() {
     assert!(seen(&app, "Middle") > middle);
     assert_eq!(seen(&app, "First"), first);
 }
+
+fn subtype_ptr(subtype: &str, instance: &str) -> browse::RawRecord {
+    raw_record(
+        &format!("{subtype}._sub._http._tcp.local."),
+        rtype::PTR,
+        "PTR",
+        &format!("{instance}._http._tcp.local."),
+        4500,
+    )
+}
+
+#[test]
+fn promotion_carries_every_subtype_once() {
+    // Two subtypes, one heard twice in another case: the service gets
+    // each once (ASCII case folded), in the order first heard.
+    let mut app = App::new_with(true, None).unwrap();
+    ingest(&mut app, &ptr("Main"));
+    ingest(&mut app, &subtype_ptr("_printer", "Main"));
+    ingest(&mut app, &subtype_ptr("_scanner", "Main"));
+    ingest(&mut app, &subtype_ptr("_PRINTER", "Main"));
+    ingest(&mut app, &srv("Main", "main.local", 120));
+    assert_eq!(
+        service_of(&app, "Main").subtypes,
+        vec![b"_printer".to_vec(), b"_scanner".to_vec()]
+    );
+}
+
+#[test]
+fn a_record_on_a_name_both_instance_and_host_reaches_its_service() {
+    // An SRV may target its own instance name: a record there is both
+    // the instance's and the host's, and still reaches the service.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr("Main"));
+    ingest(&mut app, &srv("Main", "Main._http._tcp.local", 120));
+    let hinfo = raw_record(
+        "Main._http._tcp.local.",
+        rtype::HINFO,
+        "HINFO",
+        "\"x86\" \"linux\"",
+        120,
+    );
+    assert_eq!(marked_by(&mut app, hinfo), ["Main"]);
+}
