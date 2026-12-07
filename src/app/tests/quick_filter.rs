@@ -410,15 +410,17 @@ fn filtering_sends_nothing_and_changes_no_interest() {
             v["anomalies"].clone(),
         )
     };
-    let before = interests(&app);
-    let rows = app.scheduler_rows().len();
-    // A name term, then a finding term (#669).
+    // A name term, then a finding term (#669). The filter leaves the
+    // outbox empty: whatever a later `send_queries` sends is a schedule
+    // that came due while the test ran, not the filter's doing, and on a
+    // slow runner that can happen between any two statements.
     for text in ["nas", "ttl-mismatch"] {
         press(&mut app, KeyCode::Esc);
+        let before = interests(&app);
+        let rows = app.scheduler_rows().len();
         filter(&mut app, text);
         press(&mut app, KeyCode::Enter);
-        app.send_queries();
-        assert!(rx.try_recv().is_err(), "the filter queued no query");
+        assert!(app.outbox.is_empty(), "the filter queued no query");
         assert_eq!(app.scheduler_rows().len(), rows);
         assert_eq!(interests(&app), before);
     }
