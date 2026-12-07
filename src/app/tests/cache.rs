@@ -472,3 +472,121 @@ fn instance_owned_hinfo_ns_cname_stay_with_the_instance() {
     let rows = cache.instance_rows("Test._http._tcp.local.");
     assert_eq!(rows.len(), 3);
 }
+
+// #646: what `instance_ptrs` returns for one instance, pinned before
+// the lookup reads a per-instance index instead of scanning the type.
+
+fn owners_and_targets(rows: &[&browse::RawRecord]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|r| (r.name.clone(), r.rdata.clone()))
+        .collect()
+}
+
+#[test]
+fn an_instances_ptrs_are_its_own_typed_and_subtype_rows() {
+    let mut cache = RecordCache::default();
+    cache.insert(&ptr_for(
+        "_printer._sub._http._tcp.local.",
+        "Test._http._tcp.local.",
+        4500,
+    ));
+    cache.insert(&ptr_for(
+        "_http._tcp.local.",
+        "Other._http._tcp.local.",
+        4500,
+    ));
+    cache.insert(&ptr_for(
+        "_http._tcp.local.",
+        "Test._http._tcp.local.",
+        4500,
+    ));
+    // Typed rows first, then subtype rows; another instance's left out.
+    assert_eq!(
+        owners_and_targets(&cache.instance_ptrs("Test", "_http._tcp.local")),
+        vec![
+            (
+                "_http._tcp.local.".to_string(),
+                "Test._http._tcp.local.".to_string()
+            ),
+            (
+                "_printer._sub._http._tcp.local.".to_string(),
+                "Test._http._tcp.local.".to_string()
+            ),
+        ]
+    );
+    assert_eq!(cache.instance_ptrs("Other", "_http._tcp.local").len(), 1);
+    assert!(cache
+        .instance_ptrs("Missing", "_http._tcp.local")
+        .is_empty());
+}
+
+#[test]
+fn a_replaced_ptr_keeps_its_first_seen_place_among_the_instances_rows() {
+    let mut cache = RecordCache::default();
+    cache.insert(&from_source(
+        ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 4500),
+        "192.168.1.2",
+    ));
+    cache.insert(&from_source(
+        ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 4500),
+        "192.168.1.3",
+    ));
+    // The first source again, target case varied: replaced where it was.
+    cache.insert(&from_source(
+        ptr_for("_http._tcp.local.", "TEST._http._tcp.local.", 120),
+        "192.168.1.2",
+    ));
+    let rows = cache.instance_ptrs("Test", "_http._tcp.local");
+    let seen: Vec<(String, u32)> = rows
+        .iter()
+        .map(|r| (r.source.ip().to_string(), r.ttl))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("192.168.1.2".to_string(), 120),
+            ("192.168.1.3".to_string(), 4500)
+        ]
+    );
+}
+
+#[test]
+fn a_multi_label_target_names_the_deeper_types_instance() {
+    let mut cache = RecordCache::default();
+    cache.insert(&ptr_for(
+        "_http._tcp.local.",
+        "a._ipp._http._tcp.local.",
+        4500,
+    ));
+    assert_eq!(cache.instance_ptrs("a", "_ipp._http._tcp.local").len(), 1);
+    // Not an instance of the shorter type.
+    assert!(cache.instance_ptrs("a._ipp", "_http._tcp.local").is_empty());
+}
+
+#[test]
+fn a_case_varied_ptr_and_its_goodbye_stay_one_row_of_the_instance() {
+    let mut cache = RecordCache::default();
+    cache.insert(&ptr_for(
+        "_http._tcp.local.",
+        "Test._http._tcp.local.",
+        4500,
+    ));
+    cache.insert(&ptr_for("_http._tcp.local.", "TEST._http._tcp.local.", 120));
+    let rows = cache.instance_ptrs("test", "_HTTP._tcp.local");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ttl, 120, "replaced in place");
+    cache.insert(&ptr_for("_http._tcp.local.", "test._http._tcp.local.", 0));
+    let rows = cache.instance_ptrs("Test", "_http._tcp.local");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ttl, 0, "the goodbye is the instance's row");
+}
+
+#[test]
+fn a_reverse_ptr_names_no_instance() {
+    let mut cache = RecordCache::default();
+    cache.insert(&ptr_for("4.3.2.1.in-addr.arpa.", "host.local.", 120));
+    assert!(cache
+        .instance_ptrs("host.local", "4.3.2.1.in-addr.arpa")
+        .is_empty());
+    assert!(cache.instance_ptrs("host", "local").is_empty());
+}

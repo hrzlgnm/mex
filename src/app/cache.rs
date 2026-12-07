@@ -67,6 +67,22 @@ pub(super) struct RecordCache {
     /// A/AAAA and host-owned records (HINFO, host NSEC, NS, CNAME) by
     /// hostname.
     hosts: HashMap<String, Vec<browse::RawRecord>>,
+    /// Where the PTR and subtype PTR rows naming each instance sit, by
+    /// the instance's name key (#646), so `instance_ptrs` reads one
+    /// instance's rows instead of scanning its type. Filing keeps it
+    /// right on its own: a row is recorded when appended; a replacement
+    /// names the same instance (a PTR's identity includes its target);
+    /// rows are never removed (#531).
+    ptrs_by_instance: HashMap<String, Vec<PtrSlot>>,
+}
+
+/// One indexed PTR row: its store (`Store::Ptr` or `Store::Subtypes`),
+/// owner key and position in that owner's rows.
+#[derive(Debug)]
+struct PtrSlot {
+    store: Store,
+    owner: String,
+    pos: usize,
 }
 
 impl RecordCache {
@@ -85,7 +101,25 @@ impl RecordCache {
         if !anomalies::is_mdns_answer_type(rec.rtype) {
             return None;
         }
-        self.rows_for(rec).and_then(|rows| Self::push(rows, rec))
+        let store = Self::store_for(rec);
+        let owner = anomalies::name_key(&rec.name);
+        let rows = self.store_mut(store).entry(owner.clone()).or_default();
+        let replaced = Self::push(rows, rec);
+        // A row new to a PTR store is indexed under the instance it names
+        // (a reverse-mapping PTR files as a host record, #480, and names
+        // none); a replacement names the same instance and keeps its slot.
+        if replaced.is_none() && matches!(store, Store::Ptr | Store::Subtypes) {
+            let pos = rows.len() - 1;
+            let (instance, service_type) = ptr_row_instance(rec);
+            self.ptrs_by_instance
+                .entry(anomalies::name_key(&browse::instance_name(
+                    &instance,
+                    &service_type,
+                )))
+                .or_default()
+                .push(PtrSlot { store, owner, pos });
+        }
+        replaced
     }
 
     /// The PTR observations of one service type (the PTR owner name;
@@ -102,38 +136,43 @@ impl RecordCache {
     /// instance `(instance, service_type)`: the rows `handle_ptr`
     /// files on the service (or its unresolved instance) — its type's
     /// PTRs, a shorter type's PTRs whose multi-label target names it
-    /// as the deeper type, and the subtype PTRs naming it. First-seen
-    /// order. What the per-service copies held until #462.
+    /// as the deeper type, and the subtype PTRs naming it. Typed rows
+    /// first, then subtype rows, each first-seen. What the per-service
+    /// copies held until #462. Read from the per-instance index (#646):
+    /// it costs this instance's rows, not its type's.
     pub(super) fn instance_ptrs(
         &self,
         instance: &str,
         service_type: &str,
     ) -> Vec<&browse::RawRecord> {
-        let type_key = anomalies::name_key(service_type);
-        let mut out = Vec::new();
-        for (owner_key, rows) in &self.ptr {
-            // The type's own PTRs, and a shorter type's: a multi-label
-            // target under the shorter owner names an instance of the
-            // deeper type, so its rows can belong to this service.
-            if !ptr_owner_covers(owner_key, &type_key) {
+        let key = anomalies::name_key(&browse::instance_name(instance, service_type));
+        let mut typed = Vec::new();
+        let mut subtyped = Vec::new();
+        for slot in self.ptrs_by_instance.get(&key).into_iter().flatten() {
+            // Checked, not trusted: a store reshaped by hand (tests) can
+            // only leave rows out, never panic or add another's.
+            let Some(row) = self
+                .store(slot.store)
+                .get(&slot.owner)
+                .and_then(|rows| rows.get(slot.pos))
+            else {
                 continue;
+            };
+            // A subtype PTR may name the instance from any owner.
+            let subtype = slot.store == Store::Subtypes;
+            let owner = (!subtype).then_some(slot.owner.as_str());
+            if ptr_names(owner, &ptr_row_instance(row), instance, service_type) {
+                if subtype {
+                    subtyped.push(row);
+                } else {
+                    typed.push(row);
+                }
             }
-            out.extend(rows.iter().filter(|r| {
-                ptr_names(
-                    Some(owner_key),
-                    &ptr_row_instance(r),
-                    instance,
-                    service_type,
-                )
-            }));
         }
-        for rows in self.subtypes.values() {
-            out.extend(
-                rows.iter()
-                    .filter(|r| ptr_names(None, &ptr_row_instance(r), instance, service_type)),
-            );
-        }
-        out
+        // The type's (and a shorter type's) PTRs first, then subtype
+        // PTRs, each first-seen.
+        typed.extend(subtyped);
+        typed
     }
 
     /// Every PTR and subtype PTR observation in one walk, each with the
@@ -193,13 +232,8 @@ impl RecordCache {
         &self,
         store: Store,
     ) -> impl Iterator<Item = (&str, &[browse::RawRecord])> {
-        let map = match store {
-            Store::Ptr => &self.ptr,
-            Store::Subtypes => &self.subtypes,
-            Store::Instances => &self.instances,
-            Store::Hosts => &self.hosts,
-        };
-        map.iter()
+        self.store(store)
+            .iter()
             .map(|(key, rows)| (key.as_str(), rows.as_slice()))
     }
 
@@ -323,7 +357,9 @@ impl RecordCache {
     }
 
     /// [`RecordCache::instance_rows_mut`] for a type's PTR rows (the
-    /// enumeration name included).
+    /// enumeration name included). Rows pushed here bypass the
+    /// per-instance index, so `instance_ptrs` won't see them: file
+    /// through `insert` for that.
     #[cfg(test)]
     pub(super) fn ptrs_of_type_mut(&mut self, service_type: &str) -> &mut Vec<browse::RawRecord> {
         self.ptr
@@ -336,46 +372,42 @@ impl RecordCache {
     /// instance, everything host-owned by hostname. An odd row an
     /// instance owns (NS, CNAME, HINFO for the instance name) belongs
     /// with its instance, as `handle_other` files it on the service.
-    fn rows_for(&mut self, rec: &browse::RawRecord) -> Option<&mut Vec<browse::RawRecord>> {
+    fn store_for(rec: &browse::RawRecord) -> Store {
         match rec.rtype {
             // Reverse-mapping PTRs map addresses to hostnames (#480):
             // host records under their reverse name, next to that name's
             // NSEC, never service enumeration (`handle_ptr` keeps them off
             // services).
-            rtype::PTR if anomalies::is_reverse_ptr(&rec.name) => Some(
-                self.hosts
-                    .entry(anomalies::name_key(&rec.name))
-                    .or_default(),
-            ),
-            rtype::PTR if subtype_owner_parts(rec).is_some() => Some(
-                self.subtypes
-                    .entry(anomalies::name_key(&rec.name))
-                    .or_default(),
-            ),
-            rtype::PTR => Some(self.ptr.entry(anomalies::name_key(&rec.name)).or_default()),
+            rtype::PTR if anomalies::is_reverse_ptr(&rec.name) => Store::Hosts,
+            rtype::PTR if subtype_owner_parts(rec).is_some() => Store::Subtypes,
+            rtype::PTR => Store::Ptr,
             // An instance NSEC (legacy-form address denial, denials.rs)
             // carries a service type in its owner; a host NSEC (RFC
             // form) names a host.
-            rtype::NSEC if is_instance_owner(rec) => Some(
-                self.instances
-                    .entry(anomalies::name_key(&rec.name))
-                    .or_default(),
-            ),
-            rtype::SRV | rtype::TXT => Some(
-                self.instances
-                    .entry(anomalies::name_key(&rec.name))
-                    .or_default(),
-            ),
-            rtype::NS | rtype::CNAME | rtype::HINFO if is_instance_owner(rec) => Some(
-                self.instances
-                    .entry(anomalies::name_key(&rec.name))
-                    .or_default(),
-            ),
-            _ => Some(
-                self.hosts
-                    .entry(anomalies::name_key(&rec.name))
-                    .or_default(),
-            ),
+            rtype::NSEC if is_instance_owner(rec) => Store::Instances,
+            rtype::SRV | rtype::TXT => Store::Instances,
+            rtype::NS | rtype::CNAME | rtype::HINFO if is_instance_owner(rec) => Store::Instances,
+            _ => Store::Hosts,
+        }
+    }
+
+    /// One store's rows by owner key.
+    fn store(&self, store: Store) -> &HashMap<String, Vec<browse::RawRecord>> {
+        match store {
+            Store::Ptr => &self.ptr,
+            Store::Subtypes => &self.subtypes,
+            Store::Instances => &self.instances,
+            Store::Hosts => &self.hosts,
+        }
+    }
+
+    /// [`RecordCache::store`], to file into.
+    fn store_mut(&mut self, store: Store) -> &mut HashMap<String, Vec<browse::RawRecord>> {
+        match store {
+            Store::Ptr => &mut self.ptr,
+            Store::Subtypes => &mut self.subtypes,
+            Store::Instances => &mut self.instances,
+            Store::Hosts => &mut self.hosts,
         }
     }
 
