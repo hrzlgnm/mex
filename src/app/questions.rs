@@ -6,14 +6,20 @@ use super::*;
 impl App {
     /// The names a service's Questions pane claims, as lowercased keys:
     /// its instance name, every host its live SRVs name (the cache's
-    /// live-SRV rule, #453/#461), and its service type.
-    fn service_claim_keys(&self, svc: &ServiceEntry) -> Vec<String> {
-        let mut keys = vec![
-            crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase(),
-        ];
-        keys.extend(self.service_live_hosts(svc));
-        keys.push(svc.service_type.to_ascii_lowercase());
-        keys
+    /// live-SRV rule, #453/#461), and its service type. Lazy, in that
+    /// order, so a check stops at the first match before asking the
+    /// cache for live hosts.
+    fn service_claim_keys<'a>(
+        &'a self,
+        svc: &'a ServiceEntry,
+    ) -> impl Iterator<Item = String> + 'a {
+        std::iter::once_with(|| {
+            crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase()
+        })
+        .chain(std::iter::once_with(|| self.service_live_hosts(svc)).flatten())
+        .chain(std::iter::once_with(|| {
+            svc.service_type.to_ascii_lowercase()
+        }))
     }
 
     /// The names an unresolved instance's Questions pane claims, as
@@ -77,7 +83,7 @@ impl App {
     /// Whether a question for `name` (an ASCII-folded key, no root dot)
     /// asks for this service: one of its claim keys.
     pub(super) fn claims_question(&self, svc: &ServiceEntry, name: &str) -> bool {
-        self.service_claim_keys(svc).iter().any(|k| k == name)
+        self.service_claim_keys(svc).any(|k| k == name)
     }
 
     /// The row an observed question files: its querier, its packet, and
