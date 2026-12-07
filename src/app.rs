@@ -1746,7 +1746,11 @@ impl App {
 
             let sec = self.start_time.elapsed().as_secs();
             if redraw.due(sec) {
+                // The draw runs the analysis, which can reorder the
+                // filtered list: keep the cursor on its row.
+                let anchor = self.selected_identity();
                 terminal.draw(|f| ui::draw(f, self))?;
+                self.follow_identity(anchor);
                 redraw.drawn(sec);
             }
 

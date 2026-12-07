@@ -1477,3 +1477,45 @@ fn a_gone_service_matches_its_name_but_not_a_lapsed_finding() {
     let (_, instances) = filtered(&mut app, "printer ttl-mismatch");
     assert!(instances.is_empty(), "{instances:?}");
 }
+
+#[test]
+fn the_cursor_follows_its_row_when_a_finding_reorders_the_list() {
+    let mut app = App::new().unwrap();
+    announce(&mut app, "Later", "_http._tcp.local.", "zzz.local.", 80);
+    announce(&mut app, "Earlier", "_http._tcp.local.", "aaa.local.", 80);
+    ingest(
+        &mut app,
+        &raw_record("zzz.local.", rtype::A, "A", "192.168.1.2", 120),
+    );
+    ingest(
+        &mut app,
+        &raw_record("zzz.local.", rtype::A, "A", "192.168.1.3", 600),
+    );
+    app.evict_expired();
+    app.anomalies();
+    filter(&mut app, "warning");
+    press(&mut app, KeyCode::Enter);
+    select_instance(&mut app, "Later");
+    let anchor = app.selected_identity();
+    // The earlier host gains an unstable-TTL warning: on the next
+    // analysis (the draw) its group is inserted above the cursor's row.
+    ingest(
+        &mut app,
+        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.4", 120),
+    );
+    ingest(
+        &mut app,
+        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.5", 600),
+    );
+    app.evict_expired();
+    app.anomalies();
+    assert!(
+        !matches!(selected(&app), Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"),
+        "the inserted group shifted the row under the cursor"
+    );
+    app.follow_identity(anchor);
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
+    ));
+}

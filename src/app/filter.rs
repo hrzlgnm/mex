@@ -319,11 +319,31 @@ impl App {
         }
     }
 
-    fn selected_identity(&self) -> Option<ItemIdentity> {
+    pub(super) fn selected_identity(&self) -> Option<ItemIdentity> {
         let items = self.display_items();
         items
             .get(self.view_state.selected_display)
             .map(|it| self.item_identity(it))
+    }
+
+    /// Keep the cursor on its row after the list was rebuilt under it:
+    /// `anchor` is the selected row's identity from before a draw ran
+    /// the analysis. A finding reorders the filtered list (a group that
+    /// gains one is inserted above), so the row's index means nothing
+    /// afterwards. When the row is gone, the cursor is clamped as after
+    /// any data change.
+    pub(super) fn follow_identity(&mut self, anchor: Option<ItemIdentity>) {
+        let Some(anchor) = anchor else { return };
+        let items = self.display_items();
+        match items.iter().position(|it| self.item_identity(it) == anchor) {
+            Some(pos) if pos != self.view_state.selected_display => {
+                self.view_state.selected_display = pos;
+                self.clamp_selection();
+                self.touch();
+            }
+            Some(_) => {}
+            None => self.clamp_selection(),
+        }
     }
 
     /// One host group's rows as the filter leaves them (#618): every
@@ -600,7 +620,7 @@ pub(super) struct HostFields(RefCell<HashMap<String, Vec<String>>>);
 
 /// A Hosts row by name rather than position.
 #[derive(PartialEq, Eq)]
-enum ItemIdentity {
+pub(super) enum ItemIdentity {
     Host(String),
     Instance(String, String),
     Enum(String),
