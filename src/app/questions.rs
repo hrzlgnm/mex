@@ -4,14 +4,86 @@
 use super::*;
 
 impl App {
+    /// The names a service's Questions pane claims, as lowercased keys:
+    /// its instance name, every host its live SRVs name (the cache's
+    /// live-SRV rule, #453/#461), and its service type. Lazy, in that
+    /// order, so a check stops at the first match before asking the
+    /// cache for live hosts.
+    fn service_claim_keys<'a>(
+        &'a self,
+        svc: &'a ServiceEntry,
+    ) -> impl Iterator<Item = String> + 'a {
+        std::iter::once_with(|| {
+            crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase()
+        })
+        .chain(std::iter::once_with(|| self.service_live_hosts(svc)).flatten())
+        .chain(std::iter::once_with(|| {
+            svc.service_type.to_ascii_lowercase()
+        }))
+    }
+
+    /// The names an unresolved instance's Questions pane claims, as
+    /// lowercased keys: its instance name and its type.
+    fn unresolved_claim_keys(p: &UnresolvedInstance) -> [String; 2] {
+        [
+            crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase(),
+            p.service_type.to_ascii_lowercase(),
+        ]
+    }
+
+    /// Who claims each name (#650): the claim keys turned around, list
+    /// positions in list order, each once per name.
+    fn build_question_claims(&self) -> QuestionClaims {
+        fn claim(map: &mut HashMap<String, Vec<usize>>, name: String, i: usize) {
+            let owners = map.entry(name).or_default();
+            if owners.last() != Some(&i) {
+                owners.push(i);
+            }
+        }
+        let mut claims = QuestionClaims::default();
+        for (i, svc) in self.services.iter().enumerate() {
+            for key in self.service_claim_keys(svc) {
+                claim(&mut claims.services, key, i);
+            }
+        }
+        for (i, p) in self.unresolved_instances.iter().enumerate() {
+            for key in Self::unresolved_claim_keys(p) {
+                claim(&mut claims.unresolved, key, i);
+            }
+        }
+        claims
+    }
+
+    /// The services and unresolved instances claiming `key`, by list
+    /// position: from this pass's map, or a walk outside a pass.
+    fn question_claimants(&self, key: &str) -> (Vec<usize>, Vec<usize>) {
+        if let Some(cell) = &self.own_question_claims {
+            let claims = cell.get_or_init(|| self.build_question_claims());
+            let positions =
+                |map: &HashMap<String, Vec<usize>>| map.get(key).cloned().unwrap_or_default();
+            return (positions(&claims.services), positions(&claims.unresolved));
+        }
+        let services = self
+            .services
+            .iter()
+            .enumerate()
+            .filter(|(_, svc)| self.claims_question(svc, key))
+            .map(|(i, _)| i)
+            .collect();
+        let unresolved = self
+            .unresolved_instances
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| Self::unresolved_claim_keys(p).iter().any(|k| k == key))
+            .map(|(i, _)| i)
+            .collect();
+        (services, unresolved)
+    }
+
     /// Whether a question for `name` (an ASCII-folded key, no root dot)
-    /// asks for this service: its instance name, a host it lives on by
-    /// the live-SRV rule (the cache answers it, #453/#461), or its
-    /// service type.
+    /// asks for this service: one of its claim keys.
     pub(super) fn claims_question(&self, svc: &ServiceEntry, name: &str) -> bool {
-        crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase() == name
-            || self.service_live_hosts(svc).iter().any(|h| h == name)
-            || svc.service_type.to_ascii_lowercase() == name
+        self.service_claim_keys(svc).any(|k| k == name)
     }
 
     /// The row an observed question files: its querier, its packet, and
@@ -201,9 +273,9 @@ impl App {
             }
             return;
         }
-        for i in 0..self.services.len() {
-            if self.claims_question(&self.services[i], &key) {
-                let svc = &mut self.services[i];
+        let (services, unresolved) = self.question_claimants(&key);
+        for i in services {
+            if let Some(svc) = self.services.get_mut(i) {
                 Self::file_question_counted(
                     &mut svc.questions,
                     &mut svc.questions_dropped,
@@ -211,12 +283,19 @@ impl App {
                 );
             }
         }
-        for p in &mut self.unresolved_instances {
-            let full =
-                crate::browse::instance_name(&p.instance, &p.service_type).to_ascii_lowercase();
-            if full == key || p.service_type.to_ascii_lowercase() == key {
+        for i in unresolved {
+            if let Some(p) = self.unresolved_instances.get_mut(i) {
                 Self::file_question_counted(&mut p.questions, &mut p.questions_dropped, own_row());
             }
         }
     }
+}
+
+/// Who claims each name for our own questions (#650): positions in
+/// `App::services` and `App::unresolved_instances` by lowercased,
+/// dot-less name.
+#[derive(Debug, Default)]
+pub(super) struct QuestionClaims {
+    services: HashMap<String, Vec<usize>>,
+    unresolved: HashMap<String, Vec<usize>>,
 }
