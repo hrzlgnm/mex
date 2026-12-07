@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.6.0](https://github.com/hrzlgnm/mex/compare/v3.5.3...v3.6.0) (2026-12-07)
+
+
+### Features
+
+* --min-severity hides findings below a severity ([#668](https://github.com/hrzlgnm/mex/issues/668)) ([885887d](https://github.com/hrzlgnm/mex/commit/885887d6845d8bfb941e13d81c8c3c5d3acea63b))
+* flag non-zero priority or weight on a lone SRV ([#665](https://github.com/hrzlgnm/mex/issues/665)) ([94cabad](https://github.com/hrzlgnm/mex/commit/94cabad028e677ef443e9834fa81ee41f3df099f))
+
 ## [3.5.3](https://github.com/hrzlgnm/mex/compare/v3.5.2...v3.5.3) (2026-12-07)
 
 
