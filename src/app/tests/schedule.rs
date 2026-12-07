@@ -1441,13 +1441,13 @@ fn an_enumeration_goodbye_drops_the_known_answer_then_the_type_at_eviction() {
 // #648: which cached answers count as fresh unique answers to a question,
 // and on which interfaces, pinned before the lookup reads by name.
 
-fn on(mut rec: browse::RawRecord, iface: &str, age_secs: u64) -> browse::RawRecord {
+fn received_on_ago(mut rec: browse::RawRecord, iface: &str, age_secs: u64) -> browse::RawRecord {
     rec.iface = iface.to_string();
     rec.received_at = Instant::now() - Duration::from_secs(age_secs);
     rec
 }
 
-fn unique(mut rec: browse::RawRecord) -> browse::RawRecord {
+fn with_flush_bit(mut rec: browse::RawRecord) -> browse::RawRecord {
     rec.flush_bit = true;
     rec
 }
@@ -1463,7 +1463,7 @@ fn http_ptr(instance: &str) -> browse::RawRecord {
 }
 
 fn instance_srv(instance: &str) -> browse::RawRecord {
-    unique(raw_record(
+    with_flush_bit(raw_record(
         &format!("{instance}._http._tcp.local."),
         rtype::SRV,
         "SRV",
@@ -1473,7 +1473,7 @@ fn instance_srv(instance: &str) -> browse::RawRecord {
 }
 
 fn instance_txt(instance: &str, ttl: u32) -> browse::RawRecord {
-    unique(raw_record(
+    with_flush_bit(raw_record(
         &format!("{instance}._http._tcp.local."),
         rtype::TXT,
         "TXT",
@@ -1482,7 +1482,7 @@ fn instance_txt(instance: &str, ttl: u32) -> browse::RawRecord {
     ))
 }
 
-fn answered_on(app: &App, name: &str, rtype: u16) -> (bool, Vec<String>) {
+fn fresh_answer_ifaces(app: &App, name: &str, rtype: u16) -> (bool, Vec<String>) {
     let (unknown, ifaces) = app.fresh_unique_ifaces(&Scheduler::continuous_key(name, rtype));
     (unknown, ifaces.into_iter().collect())
 }
@@ -1490,16 +1490,19 @@ fn answered_on(app: &App, name: &str, rtype: u16) -> (bool, Vec<String>) {
 #[test]
 fn a_services_fresh_srv_and_txt_count_where_they_came_in() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &on(http_ptr("Svc"), "eth0", 0));
-    ingest(&mut app, &on(instance_srv("Svc"), "eth0", 0));
-    ingest(&mut app, &on(instance_txt("Svc", 4500), "wlan0", 0));
+    ingest(&mut app, &received_on_ago(http_ptr("Svc"), "eth0", 0));
+    ingest(&mut app, &received_on_ago(instance_srv("Svc"), "eth0", 0));
+    ingest(
+        &mut app,
+        &received_on_ago(instance_txt("Svc", 4500), "wlan0", 0),
+    );
     assert_eq!(
-        answered_on(&app, "SVC._http._tcp.local", rtype::SRV),
+        fresh_answer_ifaces(&app, "SVC._http._tcp.local", rtype::SRV),
         (false, vec!["eth0".to_string()]),
         "ASCII case folds (RFC 6762 §16)"
     );
     assert_eq!(
-        answered_on(&app, "Svc._http._tcp.local", rtype::TXT),
+        fresh_answer_ifaces(&app, "Svc._http._tcp.local", rtype::TXT),
         (false, vec!["wlan0".to_string()])
     );
 }
@@ -1507,34 +1510,41 @@ fn a_services_fresh_srv_and_txt_count_where_they_came_in() {
 #[test]
 fn rows_in_maintenance_goodbyes_and_expired_rows_are_not_fresh() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &on(http_ptr("Svc"), "eth0", 0));
+    ingest(&mut app, &received_on_ago(http_ptr("Svc"), "eth0", 0));
     // 100 s into 120 s: inside the 80% maintenance window.
-    ingest(&mut app, &on(instance_srv("Svc"), "eth0", 100));
-    ingest(&mut app, &on(instance_txt("Svc", 0), "eth0", 0));
-    ingest(&mut app, &on(http_ptr("Old"), "eth0", 0));
-    ingest(&mut app, &on(instance_srv("Old"), "eth0", 200));
+    ingest(&mut app, &received_on_ago(instance_srv("Svc"), "eth0", 100));
+    ingest(
+        &mut app,
+        &received_on_ago(instance_txt("Svc", 0), "eth0", 0),
+    );
+    ingest(&mut app, &received_on_ago(http_ptr("Old"), "eth0", 0));
+    ingest(&mut app, &received_on_ago(instance_srv("Old"), "eth0", 200));
     for (name, rtype) in [
         ("Svc._http._tcp.local", rtype::SRV),
         ("Svc._http._tcp.local", rtype::TXT),
         ("Old._http._tcp.local", rtype::SRV),
     ] {
-        assert_eq!(answered_on(&app, name, rtype), (false, vec![]), "{name}");
+        assert_eq!(
+            fresh_answer_ifaces(&app, name, rtype),
+            (false, vec![]),
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn another_instances_fresh_rows_answer_nothing() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &on(http_ptr("A"), "eth0", 0));
-    ingest(&mut app, &on(instance_srv("A"), "eth0", 0));
-    ingest(&mut app, &on(http_ptr("B"), "wlan0", 0));
-    ingest(&mut app, &on(instance_srv("B"), "wlan0", 0));
+    ingest(&mut app, &received_on_ago(http_ptr("A"), "eth0", 0));
+    ingest(&mut app, &received_on_ago(instance_srv("A"), "eth0", 0));
+    ingest(&mut app, &received_on_ago(http_ptr("B"), "wlan0", 0));
+    ingest(&mut app, &received_on_ago(instance_srv("B"), "wlan0", 0));
     assert_eq!(
-        answered_on(&app, "A._http._tcp.local", rtype::SRV),
+        fresh_answer_ifaces(&app, "A._http._tcp.local", rtype::SRV),
         (false, vec!["eth0".to_string()])
     );
     assert_eq!(
-        answered_on(&app, "C._http._tcp.local", rtype::SRV),
+        fresh_answer_ifaces(&app, "C._http._tcp.local", rtype::SRV),
         (false, vec![])
     );
 }
@@ -1542,17 +1552,20 @@ fn another_instances_fresh_rows_answer_nothing() {
 #[test]
 fn a_flush_bit_ptr_counts_for_its_type_only_when_it_names_an_instance() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &on(unique(http_ptr("Svc")), "eth0", 0));
+    ingest(
+        &mut app,
+        &received_on_ago(with_flush_bit(http_ptr("Svc")), "eth0", 0),
+    );
     assert_eq!(
-        answered_on(&app, "_http._tcp.local", rtype::PTR),
+        fresh_answer_ifaces(&app, "_http._tcp.local", rtype::PTR),
         (false, vec!["eth0".to_string()])
     );
     // An enumeration answer names a type, no instance: never a row a
     // view shows, so never fresh.
     ingest(
         &mut app,
-        &on(
-            unique(raw_record(
+        &received_on_ago(
+            with_flush_bit(raw_record(
                 "_services._dns-sd._udp.local.",
                 rtype::PTR,
                 "PTR",
@@ -1564,7 +1577,7 @@ fn a_flush_bit_ptr_counts_for_its_type_only_when_it_names_an_instance() {
         ),
     );
     assert_eq!(
-        answered_on(&app, "_services._dns-sd._udp.local", rtype::PTR),
+        fresh_answer_ifaces(&app, "_services._dns-sd._udp.local", rtype::PTR),
         (false, vec![])
     );
 }
@@ -1572,11 +1585,14 @@ fn a_flush_bit_ptr_counts_for_its_type_only_when_it_names_an_instance() {
 #[test]
 fn an_unresolved_instances_fresh_txt_counts() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &on(http_ptr("Wait"), "eth0", 0));
-    ingest(&mut app, &on(instance_txt("Wait", 4500), "wlan0", 0));
+    ingest(&mut app, &received_on_ago(http_ptr("Wait"), "eth0", 0));
+    ingest(
+        &mut app,
+        &received_on_ago(instance_txt("Wait", 4500), "wlan0", 0),
+    );
     assert!(app.services.is_empty(), "no SRV yet: unresolved");
     assert_eq!(
-        answered_on(&app, "Wait._http._tcp.local", rtype::TXT),
+        fresh_answer_ifaces(&app, "Wait._http._tcp.local", rtype::TXT),
         (false, vec!["wlan0".to_string()])
     );
 }
@@ -1584,10 +1600,10 @@ fn an_unresolved_instances_fresh_txt_counts() {
 #[test]
 fn an_answer_on_an_unknown_interface_counts_everywhere() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &on(http_ptr("Svc"), "eth0", 0));
-    ingest(&mut app, &on(instance_srv("Svc"), "", 0));
+    ingest(&mut app, &received_on_ago(http_ptr("Svc"), "eth0", 0));
+    ingest(&mut app, &received_on_ago(instance_srv("Svc"), "", 0));
     assert_eq!(
-        answered_on(&app, "Svc._http._tcp.local", rtype::SRV),
+        fresh_answer_ifaces(&app, "Svc._http._tcp.local", rtype::SRV),
         (true, vec![])
     );
 }
@@ -1598,8 +1614,8 @@ fn a_host_row_counts_only_where_a_service_shows_its_family() {
     // No SRV names orphan.local: no view shows its address.
     ingest(
         &mut app,
-        &on(
-            unique(raw_record(
+        &received_on_ago(
+            with_flush_bit(raw_record(
                 "orphan.local.",
                 rtype::A,
                 "A",
@@ -1610,7 +1626,10 @@ fn a_host_row_counts_only_where_a_service_shows_its_family() {
             0,
         ),
     );
-    assert_eq!(answered_on(&app, "orphan.local", rtype::A), (false, vec![]));
+    assert_eq!(
+        fresh_answer_ifaces(&app, "orphan.local", rtype::A),
+        (false, vec![])
+    );
 
     // knulp's one service denies AAAA (legacy instance NSEC): its A
     // counts, its AAAA doesn't.
@@ -1619,15 +1638,21 @@ fn a_host_row_counts_only_where_a_service_shows_its_family() {
         &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
     );
     ingest(&mut app, &srv_on_knulp(DACP));
-    ingest(&mut app, &on(unique(a_knulp()), "eth0", 0));
-    ingest(&mut app, &on(unique(aaaa_knulp()), "eth0", 0));
+    ingest(
+        &mut app,
+        &received_on_ago(with_flush_bit(a_knulp()), "eth0", 0),
+    );
+    ingest(
+        &mut app,
+        &received_on_ago(with_flush_bit(aaaa_knulp()), "eth0", 0),
+    );
     ingest(&mut app, &legacy_aaaa_denial());
     assert_eq!(
-        answered_on(&app, "knulp.local", rtype::A),
+        fresh_answer_ifaces(&app, "knulp.local", rtype::A),
         (false, vec!["eth0".to_string()])
     );
     assert_eq!(
-        answered_on(&app, "knulp.local", rtype::AAAA),
+        fresh_answer_ifaces(&app, "knulp.local", rtype::AAAA),
         (false, vec![])
     );
 }
