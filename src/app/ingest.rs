@@ -214,22 +214,6 @@ impl App {
             .collect()
     }
 
-    /// Lowercased keys of every kept service and unresolved instance,
-    /// live or gone. Denials are filed against these, so a gone service
-    /// that returns in the same packet keeps its fresh NSEC; one that
-    /// stays gone drops it at the next eviction (`live_owner_keys`).
-    pub(super) fn kept_service_keys(&self) -> HashSet<String> {
-        self.services
-            .iter()
-            .map(|s| service_key(&s.instance, &s.service_type))
-            .chain(
-                self.unresolved_instances
-                    .iter()
-                    .map(|p| service_key(&p.instance, &p.service_type)),
-            )
-            .collect()
-    }
-
     /// File a goodbye (TTL 0) record with the matching services so it
     /// renders as an expired row instead of vanishing silently. PTR
     /// goodbyes name the type, so the withdrawn instance is matched via
@@ -365,10 +349,7 @@ impl App {
             // service directly; otherwise they wait in pending for the SRV
             // merge. Touching pending when the service exists strands a
             // duplicate entry, kept for the session (#531).
-            if let Some(idx) = self.services.iter().position(|s| {
-                s.instance.eq_ignore_ascii_case(instance)
-                    && s.service_type.eq_ignore_ascii_case(&svc_type)
-            }) {
+            if let Some(idx) = self.services.position(instance, &svc_type) {
                 if !self.services[idx]
                     .subtypes
                     .iter()
@@ -402,9 +383,7 @@ impl App {
         // service: after a goodbye the service is inactive, and
         // note_filed_record reactivates on a live PTR (SRV/TXT answers
         // still cannot resurrect a withdrawn service).
-        if let Some(idx) = self.services.iter().position(|s| {
-            s.instance.eq_ignore_ascii_case(instance) && s.service_type.eq_ignore_ascii_case(st)
-        }) {
+        if let Some(idx) = self.services.position(instance, st) {
             self.services[idx].last_event = Some(ev.clone());
             // The row itself is the cache's already (#462); only its
             // filing effects remain.
@@ -623,38 +602,27 @@ impl App {
         // moves no records).
         let svc_idx = idx;
         let mut promoted: Vec<(String, String)> = Vec::new();
-        let mut i = 0;
-        while i < self.unresolved_instances.len() {
-            if self.unresolved_instances[i]
-                .instance
-                .eq_ignore_ascii_case(&instance)
-                && self.unresolved_instances[i]
-                    .service_type
-                    .eq_ignore_ascii_case(&service_type)
-            {
-                let p = self.unresolved_instances.swap_remove(i);
-                for sub in p.subtypes {
-                    if !self.services[svc_idx]
-                        .subtypes
-                        .iter()
-                        .any(|s| s.as_slice().eq_ignore_ascii_case(&sub))
-                    {
-                        self.services[svc_idx].subtypes.push(sub);
-                    }
+        // One entry per key: the index finds it (#656).
+        if let Some(i) = self.unresolved_instances.position(&instance, &service_type) {
+            let p = self.unresolved_instances.swap_remove(i);
+            for sub in p.subtypes {
+                if !self.services[svc_idx]
+                    .subtypes
+                    .iter()
+                    .any(|s| s.as_slice().eq_ignore_ascii_case(&sub))
+                {
+                    self.services[svc_idx].subtypes.push(sub);
                 }
-                for q in p.questions {
-                    let svc = &mut self.services[svc_idx];
-                    Self::file_question_counted(&mut svc.questions, &mut svc.questions_dropped, q);
-                }
-                // Evicted pending rows never reappear: carry the count so
-                // the dump still marks the promoted list as truncated.
-                self.services[svc_idx].questions_dropped += p.questions_dropped;
-                self.services[svc_idx].last_seen =
-                    self.services[svc_idx].last_seen.max(p.last_seen);
-                promoted.push((p.instance.clone(), p.service_type.clone()));
-            } else {
-                i += 1;
             }
+            for q in p.questions {
+                let svc = &mut self.services[svc_idx];
+                Self::file_question_counted(&mut svc.questions, &mut svc.questions_dropped, q);
+            }
+            // Evicted pending rows never reappear: carry the count so
+            // the dump still marks the promoted list as truncated.
+            self.services[svc_idx].questions_dropped += p.questions_dropped;
+            self.services[svc_idx].last_seen = self.services[svc_idx].last_seen.max(p.last_seen);
+            promoted.push((p.instance.clone(), p.service_type.clone()));
         }
         for (p_instance, p_type) in &promoted {
             // Collected: `note_filed_record` needs `&mut self`, the
@@ -685,10 +653,7 @@ impl App {
         // the normal passive-mode order) lands on the live service
         // directly; otherwise the row waits in the cache as a pending
         // instance's (#462) for the SRV promotion to run its effects.
-        if let Some(idx) = self.services.iter().position(|s| {
-            s.instance.eq_ignore_ascii_case(&instance)
-                && s.service_type.eq_ignore_ascii_case(&service_type)
-        }) {
+        if let Some(idx) = self.services.position(&instance, &service_type) {
             self.services[idx].last_event = Some(ev.clone());
             self.note_filed_record(idx, rec);
             return;
@@ -741,14 +706,7 @@ impl App {
     /// packet touched.
     pub(super) fn handle_addr(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
         let host = rec.name.trim_end_matches('.').to_ascii_lowercase();
-        let mut hits = Vec::new();
-        for (i, svc) in self.services.iter().enumerate() {
-            let selected = svc.hostname.trim_end_matches('.').to_ascii_lowercase() == host;
-            let alternate = self.service_live_hosts(svc).contains(&host);
-            if selected || alternate {
-                hits.push(i);
-            }
-        }
+        let hits = self.services_on_host(&host);
         for i in &hits {
             self.services[*i].last_event = Some(ev.clone());
         }
@@ -791,21 +749,16 @@ impl App {
     /// (#460), shown by every service on it through the host rule.
     pub(super) fn handle_other(&mut self, rec: &browse::RawRecord, ev: &browse::Event) {
         let name = rec.name.trim_end_matches('.').to_ascii_lowercase();
-        let hits: Vec<usize> = self
-            .services
-            .iter()
-            .enumerate()
-            .filter(|(_, svc)| {
-                // Instance name, selected hostname, or any live SRV target
-                // (alternate targets own host records too, as for
-                // addresses) — the host rule, answered by the cache.
-                crate::browse::instance_name(&svc.instance, &svc.service_type).to_ascii_lowercase()
-                    == name
-                    || svc.hostname.trim_end_matches('.').to_ascii_lowercase() == name
-                    || self.service_live_hosts(svc).contains(&name)
-            })
-            .map(|(i, _)| i)
-            .collect();
+        // Instance name, selected hostname, or any live SRV target
+        // (alternate targets own host records too, as for addresses) —
+        // the host rule, answered by the cache.
+        let mut hits = self.services_on_host(&name);
+        if let Some(i) = self.services.by_key(&name) {
+            if !hits.contains(&i) {
+                hits.push(i);
+                hits.sort_unstable();
+            }
+        }
         for i in &hits {
             self.services[*i].last_event = Some(ev.clone());
         }
@@ -817,13 +770,8 @@ impl App {
             // per-instance already (#462); the unresolved instance only
             // notes the packet.
             if rec.rtype == rtype::NSEC {
-                for p in &mut self.unresolved_instances {
-                    let full = crate::browse::instance_name(&p.instance, &p.service_type)
-                        .to_ascii_lowercase();
-                    if full != name {
-                        continue;
-                    }
-                    p.last_seen = Instant::now();
+                if let Some(i) = self.unresolved_instances.by_key(&name) {
+                    self.unresolved_instances[i].last_seen = Instant::now();
                 }
             }
             return;
@@ -850,15 +798,10 @@ impl App {
     }
 
     pub(super) fn ensure_unresolved(&mut self, instance: &str, service_type: &str) -> usize {
-        for (i, p) in self.unresolved_instances.iter().enumerate() {
-            if p.instance.eq_ignore_ascii_case(instance)
-                && p.service_type.eq_ignore_ascii_case(service_type)
-            {
-                self.unresolved_instances[i].last_seen = Instant::now();
-                return i;
-            }
+        if let Some(i) = self.unresolved_instances.position(instance, service_type) {
+            self.unresolved_instances[i].last_seen = Instant::now();
+            return i;
         }
-        let i = self.unresolved_instances.len();
         self.unresolved_instances.push(UnresolvedInstance {
             instance: instance.to_string(),
             service_type: service_type.to_string(),
@@ -866,21 +809,16 @@ impl App {
             questions: Vec::new(),
             questions_dropped: 0,
             last_seen: Instant::now(),
-        });
-        i
+        })
     }
 
     pub(super) fn ensure_svc(&mut self, instance: &str, service_type: &str) -> usize {
         let now = Instant::now();
-        for (i, s) in self.services.iter().enumerate() {
-            if s.instance.eq_ignore_ascii_case(instance)
-                && s.service_type.eq_ignore_ascii_case(service_type)
-            {
-                self.services[i].last_seen = now;
-                return i;
-            }
+        if let Some(i) = self.services.position(instance, service_type) {
+            self.services[i].last_seen = now;
+            return i;
         }
-        self.services.push(ServiceEntry {
+        let i = self.services.push(ServiceEntry {
             instance: instance.to_string(),
             service_type: service_type.to_string(),
             hostname: String::new(),
@@ -894,7 +832,7 @@ impl App {
             last_event: None,
         });
         self.diagnostics.services_seen_total += 1;
-        self.services.len() - 1
+        i
     }
 
     /// The per-service effects of filing `rec`; the row itself lives in

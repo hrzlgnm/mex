@@ -155,6 +155,28 @@ impl App {
             .live_hosts_of(&service_key(&svc.instance, &svc.service_type))
     }
 
+    /// The services on `host` (a host key), in list order: those whose
+    /// last-known hostname it is, or whose live SRVs name it (alternate
+    /// targets included) — the host rule both ways, as a scan of every
+    /// service would answer it. Both are among the instances whose SRVs
+    /// ever named the host, since the hostname comes from an SRV and the
+    /// cache keeps every row (#531): one lookup per record (#656).
+    pub(super) fn services_on_host(&self, host: &str) -> Vec<usize> {
+        let mut hits: Vec<usize> = self
+            .records
+            .instances_naming(host)
+            .filter_map(|key| {
+                let i = self.services.by_key(key)?;
+                let svc = &self.services[i];
+                (anomalies::host_id(&svc.hostname) == host
+                    || self.records.live_srv_names(key, host))
+                .then_some(i)
+            })
+            .collect();
+        hits.sort_unstable();
+        hits
+    }
+
     /// The same hosts as its live SRVs name them, wire case kept,
     /// without the root dot, one per host: for address queries and
     /// interest pruning (#453).

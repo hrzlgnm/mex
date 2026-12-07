@@ -1496,10 +1496,13 @@ impl App {
     /// SRV of a live service names, once. One only a gone service names
     /// is nobody's interest (#531).
     pub(super) fn maintained_hosts(&self) -> Vec<String> {
+        let mut seen: HashSet<String> = HashSet::new();
         let mut hosts: Vec<String> = Vec::new();
         for svc in self.services.iter().filter(|s| s.is_active) {
             for host in self.service_live_hosts(svc) {
-                if !hosts.contains(&host) {
+                // A set, not `hosts.contains`: one host per service makes
+                // the list as long as the services (#656).
+                if seen.insert(host.clone()) {
                     hosts.push(host);
                 }
             }
@@ -2427,10 +2430,7 @@ impl App {
     /// index build.
     fn instance_interest_rows_walked(&self, instance: &str) -> Vec<&browse::RawRecord> {
         let mut rows = self.own_interest_rows(instance);
-        let named = |inst: &str, ty: &str| {
-            anomalies::name_key(&browse::instance_name(inst, ty)) == instance
-        };
-        for (inst, ty) in self.listed_instances().filter(|(inst, ty)| named(inst, ty)) {
+        for (inst, ty) in self.listed_by_key(instance) {
             rows.extend(self.records.instance_ptrs(inst, ty));
         }
         rows
@@ -2659,6 +2659,21 @@ impl App {
             .map(|(_, r)| r)
     }
 
+    /// The listed instances (`listed_instances`) whose full name has the
+    /// name key `key`: the service of that name and its unresolved
+    /// instance, each by its list's index (#656).
+    fn listed_by_key<'s>(&'s self, key: &str) -> impl Iterator<Item = (&'s str, &'s str)> {
+        let service = self.services.by_key(key).map(|i| {
+            let s = &self.services[i];
+            (s.instance.as_str(), s.service_type.as_str())
+        });
+        let unresolved = self.unresolved_instances.by_key(key).map(|i| {
+            let p = &self.unresolved_instances[i];
+            (p.instance.as_str(), p.service_type.as_str())
+        });
+        service.into_iter().chain(unresolved)
+    }
+
     /// Every service's and unresolved instance's (instance, service type).
     fn listed_instances(&self) -> impl Iterator<Item = (&str, &str)> {
         self.services
@@ -2679,18 +2694,20 @@ impl App {
     fn shows_row(&self, store: cache::Store, rec: &browse::RawRecord) -> bool {
         match store {
             cache::Store::Ptr | cache::Store::Subtypes => {
+                // `ptr_names` matches only the instance the target
+                // names, so only that one is looked up.
                 let owner = (store == cache::Store::Ptr).then(|| anomalies::name_key(&rec.name));
                 let named = cache::ptr_row_instance(rec);
-                self.listed_instances()
-                    .any(|(i, t)| cache::ptr_names(owner.as_deref(), &named, i, t))
+                let key = anomalies::name_key(&browse::instance_name(&named.0, &named.1));
+                let shown = self
+                    .listed_by_key(&key)
+                    .any(|(i, t)| cache::ptr_names(owner.as_deref(), &named, i, t));
+                shown
             }
             cache::Store::Instances => {
-                let name = rec.name.trim_end_matches('.');
-                self.listed_instances().any(|(i, t)| {
-                    browse::instance_name(i, t)
-                        .trim_end_matches('.')
-                        .eq_ignore_ascii_case(name)
-                })
+                let key = anomalies::name_key(&rec.name);
+                let shown = self.listed_by_key(&key).next().is_some();
+                shown
             }
             cache::Store::Hosts => {
                 self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype)

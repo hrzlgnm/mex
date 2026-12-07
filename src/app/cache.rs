@@ -74,6 +74,13 @@ pub(super) struct RecordCache {
     /// names the same instance (a PTR's identity includes its target);
     /// rows are never removed (#531).
     ptrs_by_instance: HashMap<String, Vec<PtrSlot>>,
+    /// The instances whose SRV rows name each host, live or not, by
+    /// host key (#656), so the host rule's reverse (`instances_naming`,
+    /// `instances_on`) reads one host's instances instead of scanning
+    /// every instance. Kept right by filing alone, as `ptrs_by_instance`
+    /// is: an SRV's identity includes its target, so a replacement names
+    /// the same host, and rows are never removed (#531).
+    srvs_by_host: HashMap<String, HashSet<String>>,
 }
 
 /// One indexed PTR row: its store (`Store::Ptr` or `Store::Subtypes`),
@@ -103,23 +110,61 @@ impl RecordCache {
         }
         let store = Self::store_for(rec);
         let owner = anomalies::name_key(&rec.name);
+        if matches!(store, Store::Ptr | Store::Subtypes) {
+            return self.insert_ptr(store, owner, rec);
+        }
         let rows = self.store_mut(store).entry(owner.clone()).or_default();
         let replaced = Self::push(rows, rec);
-        // A row new to a PTR store is indexed under the instance it names
-        // (a reverse-mapping PTR files as a host record, #480, and names
-        // none); a replacement names the same instance and keeps its slot.
-        if replaced.is_none() && matches!(store, Store::Ptr | Store::Subtypes) {
-            let pos = rows.len() - 1;
-            let (instance, service_type) = ptr_row_instance(rec);
-            self.ptrs_by_instance
-                .entry(anomalies::name_key(&browse::instance_name(
-                    &instance,
-                    &service_type,
-                )))
-                .or_default()
-                .push(PtrSlot { store, owner, pos });
+        if replaced.is_none() && rec.rtype == rtype::SRV {
+            if let Some(target) = srv_target(&rec.rdata) {
+                // A set: a host with many services pays one insert per
+                // new SRV, not a scan of its instances.
+                self.srvs_by_host
+                    .entry(anomalies::host_id(target))
+                    .or_default()
+                    .insert(owner);
+            }
         }
         replaced
+    }
+
+    /// `insert` for a PTR or subtype PTR row. A type's store holds a row
+    /// per instance, so the observation it replaces is looked up among
+    /// the rows naming the same instance (`ptrs_by_instance`), not by a
+    /// scan of the whole store (#656): one with the same identity names
+    /// the same target, hence the same instance. A new row is indexed
+    /// under the instance it names (a reverse-mapping PTR files as a host
+    /// record, #480, and names none); a replacement keeps its slot.
+    fn insert_ptr(
+        &mut self,
+        store: Store,
+        owner: String,
+        rec: &browse::RawRecord,
+    ) -> Option<browse::RawRecord> {
+        let (instance, service_type) = ptr_row_instance(rec);
+        let instance_key = anomalies::name_key(&browse::instance_name(&instance, &service_type));
+        let slots = self.ptrs_by_instance.entry(instance_key).or_default();
+        let rows = match store {
+            Store::Ptr => &mut self.ptr,
+            _ => &mut self.subtypes,
+        }
+        .entry(owner.clone())
+        .or_default();
+        let same = slots.iter().find_map(|slot| {
+            (slot.store == store && slot.owner == owner)
+                .then_some(slot.pos)
+                .filter(|&pos| rows.get(pos).is_some_and(|r| same_observation(r, rec)))
+        });
+        if let Some(pos) = same {
+            return Some(std::mem::replace(&mut rows[pos], rec.clone()));
+        }
+        rows.push(rec.clone());
+        slots.push(PtrSlot {
+            store,
+            owner,
+            pos: rows.len() - 1,
+        });
+        None
     }
 
     /// The PTR observations of one service type (the PTR owner name;
@@ -296,19 +341,30 @@ impl RecordCache {
     pub(super) fn instances_on(&self, host: &str) -> Vec<String> {
         let host = anomalies::host_id(host);
         let mut instances: Vec<String> = self
-            .instances
-            .iter()
-            .filter(|(_, rows)| {
-                rows.iter().any(|r| {
-                    r.rtype == rtype::SRV
-                        && r.is_live()
-                        && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
-                })
-            })
-            .map(|(key, _)| key.clone())
+            .instances_naming(&host)
+            .filter(|key| self.live_srv_names(key, &host))
+            .map(str::to_string)
             .collect();
         instances.sort();
         instances
+    }
+
+    /// The instances (owner keys) with an SRV row naming `host` (a host
+    /// key), live or not, in no order: every instance that lives on
+    /// the host or ever named it, for a caller that applies its own rule.
+    pub(super) fn instances_naming<'s>(&'s self, host: &str) -> impl Iterator<Item = &'s str> {
+        self.srvs_by_host
+            .get(host)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+
+    /// Whether a live SRV of `instance` (owner key) names `host` (a host
+    /// key): the live-SRV rule (#453) for one pair.
+    pub(super) fn live_srv_names(&self, instance: &str, host: &str) -> bool {
+        self.live_srvs_of(instance)
+            .any(|r| srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host))
     }
 
     /// Flush, as of `at`, every live record that arrived on the interface
@@ -374,8 +430,9 @@ impl RecordCache {
 
     /// [`RecordCache::instance_rows_mut`] for a type's PTR rows (the
     /// enumeration name included). Rows pushed here bypass the
-    /// per-instance index, so `instance_ptrs` won't see them: file
-    /// through `insert` for that.
+    /// per-instance index, so neither `instance_ptrs` nor `insert`'s
+    /// replacement lookup sees them: file through `insert` for that.
+    /// Edit only what leaves a row's identity (`same_observation`) as is.
     #[cfg(test)]
     pub(super) fn ptrs_of_type_mut(&mut self, service_type: &str) -> &mut Vec<browse::RawRecord> {
         self.ptr

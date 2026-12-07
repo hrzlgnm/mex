@@ -23,7 +23,7 @@ fn age_service_rows(app: &mut App, secs: u64) {
 
 /// Let `secs` pass for the service's own clock too (its gone time).
 fn age_services(app: &mut App, secs: u64) {
-    for s in &mut app.services {
+    for s in app.services.iter_mut() {
         if let Some(t) = &mut s.gone_since {
             *t -= Duration::from_secs(secs);
         }
