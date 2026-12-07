@@ -194,7 +194,11 @@ sighting no longer creates it.
   while one answer at ingest walks for its own instance alone;
   the view reads the poll's own candidates map; the row set includes
   projected cache refreshes so a held row missing from every map (an
-  address, since #550) still gets one), `ingest`
+  address, since #550) still gets one; the diagnostics overlay's
+  `continuous interests` and `cache refresh` rows and the dump's
+  `continuous_interests`, `paused_interests` and `maintenance_pending`
+  count that same listing's sections, `App::schedule_tally`, #652,
+  never the maps), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
   `questions` (question routing; while `send_queries` runs the
   schedules, our own sends file through one map of who claims each

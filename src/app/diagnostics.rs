@@ -405,24 +405,36 @@ impl App {
                 }
             ),
         );
+        // Counted as the scheduler overlay lists them (#652), never the
+        // internal maps.
+        let tally = self.schedule_tally(&self.build_interest_index());
+        // A transmit hold leaves nothing asking: the paused count stands
+        // in for the histogram rather than beside "no interests".
+        let intervals = match tally.paused {
+            0 => interval_histogram(&tally.continuous_intervals),
+            n if tally.continuous == 0 => format!("{n} paused"),
+            n => format!(
+                "{} · {n} paused",
+                interval_histogram(&tally.continuous_intervals)
+            ),
+        };
         kv(
             &mut rows,
             "continuous interests",
             format!(
-                "{} · next in {} · {}",
-                self.scheduler.continuous().len(),
-                self.next_continuous_in(),
-                self.interval_histogram()
+                "{} · next in {} · {intervals}",
+                tally.continuous,
+                next_due_in(tally.continuous_next_due),
             ),
         );
         kv(
             &mut rows,
-            "maintenance",
+            "cache refresh",
             format!(
                 "{} pending · {} overdue · {}",
-                self.scheduler.maintenance().len(),
-                self.maintenance_overdue(),
-                self.unanswered_histogram()
+                tally.refresh,
+                tally.refresh_overdue,
+                miss_histogram(&tally.refresh_misses)
             ),
         );
 
@@ -586,73 +598,6 @@ impl App {
             .sum()
     }
 
-    pub(super) fn next_continuous_in(&self) -> String {
-        let now = Instant::now();
-        self.scheduler
-            .continuous()
-            .values()
-            .map(|e| e.next_due.saturating_duration_since(now))
-            .min()
-            .map(|d| {
-                if d.as_millis() < 1000 {
-                    format!("{}ms", d.as_millis())
-                } else {
-                    fmt_age(d.as_secs())
-                }
-            })
-            .unwrap_or_else(|| "—".to_string())
-    }
-
-    pub(super) fn interval_histogram(&self) -> String {
-        if self.scheduler.continuous().is_empty() {
-            return "no interests".to_string();
-        }
-        let mut buckets: HashMap<String, usize> = HashMap::new();
-        for e in self.scheduler.continuous().values() {
-            let secs = e.interval.as_secs();
-            let label = if secs >= 3600 {
-                "1h".to_string()
-            } else if secs >= 60 {
-                format!("{}m", secs / 60)
-            } else {
-                format!("{secs}s")
-            };
-            *buckets.entry(label).or_insert(0) += 1;
-        }
-        let mut items: Vec<(u64, String, usize)> = buckets
-            .into_iter()
-            .map(|(label, count)| {
-                let secs = if label == "1h" {
-                    3600
-                } else if let Some(m) = label.strip_suffix('m') {
-                    m.parse::<u64>().unwrap_or(0) * 60
-                } else {
-                    label
-                        .strip_suffix('s')
-                        .unwrap_or(&label)
-                        .parse::<u64>()
-                        .unwrap_or(0)
-                };
-                (secs, label, count)
-            })
-            .collect();
-        items.sort_by_key(|(secs, _, _)| *secs);
-        items
-            .into_iter()
-            .map(|(_, label, count)| format!("{label}×{count}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
-    pub(super) fn maintenance_overdue(&self) -> usize {
-        let now = Instant::now();
-        self.scheduler
-            .maintenance()
-            .values()
-            .filter(|(due, _)| now >= *due)
-            .count()
-    }
-
     pub(super) fn suppressions_last_60s(&self) -> usize {
         self.diagnostics
             .suppressed_times
@@ -699,19 +644,63 @@ impl App {
             None => format!("{total} total"),
         }
     }
+}
 
-    pub(super) fn unanswered_histogram(&self) -> String {
-        if self.scheduler.maintenance().is_empty() {
-            return "none unanswered".to_string();
-        }
-        let mut counts = [0usize; 4];
-        for (_, c) in self.scheduler.maintenance().values() {
-            let idx = usize::from((*c).min(4).saturating_sub(1).min(3));
-            counts[idx] += 1;
-        }
-        format!(
-            "miss×1:{} ×2:{} ×3:{} ×4:{}",
-            counts[0], counts[1], counts[2], counts[3]
-        )
+/// Time until the soonest continuous query is due: milliseconds under a
+/// second, an age above.
+fn next_due_in(due: Option<Instant>) -> String {
+    let Some(due) = due else {
+        return "—".to_string();
+    };
+    let d = due.saturating_duration_since(Instant::now());
+    if d.as_millis() < 1000 {
+        format!("{}ms", d.as_millis())
+    } else {
+        fmt_age(d.as_secs())
     }
+}
+
+/// The continuous queries' intervals bucketed (seconds, minutes, an
+/// hour), shortest first: `2s×2 3m×1 1h×1`.
+fn interval_histogram(intervals: &[Duration]) -> String {
+    if intervals.is_empty() {
+        return "no interests".to_string();
+    }
+    let mut buckets: BTreeMap<u64, usize> = BTreeMap::new();
+    for i in intervals {
+        let secs = i.as_secs();
+        let bucket = if secs >= 3600 {
+            3600
+        } else if secs >= 60 {
+            secs / 60 * 60
+        } else {
+            secs
+        };
+        *buckets.entry(bucket).or_insert(0) += 1;
+    }
+    buckets
+        .into_iter()
+        .map(|(secs, count)| {
+            let label = if secs >= 3600 {
+                "1h".to_string()
+            } else if secs >= 60 {
+                format!("{}m", secs / 60)
+            } else {
+                format!("{secs}s")
+            };
+            format!("{label}×{count}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Cache refreshes by attempts already spent (`ScheduleTally::refresh_misses`).
+fn miss_histogram(misses: &[usize; 4]) -> String {
+    if misses.iter().all(|&n| n == 0) {
+        return "none unanswered".to_string();
+    }
+    format!(
+        "miss×1:{} ×2:{} ×3:{} ×4:{}",
+        misses[0], misses[1], misses[2], misses[3]
+    )
 }

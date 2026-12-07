@@ -43,7 +43,7 @@ fn type_str(app: &mut App, text: &str) {
     }
 }
 
-fn filter(app: &mut App, text: &str) {
+pub(super) fn filter(app: &mut App, text: &str) {
     press(app, KeyCode::Char('/'));
     type_str(app, text);
 }
