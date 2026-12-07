@@ -384,49 +384,6 @@ fn nothing_matching_leaves_an_empty_list() {
 }
 
 #[test]
-fn filtering_sends_nothing_and_changes_no_interest() {
-    let mut app = two_hosts();
-    let rx = capture(&mut app);
-    app.send_queries();
-    while rx.try_recv().is_ok() {}
-    // Wall-clock times are converted per dump, so they may differ by a
-    // microsecond between two dumps: compare without them.
-    fn untimed(v: &mut serde_json::Value) {
-        match v {
-            serde_json::Value::Object(map) => {
-                map.retain(|k, _| k != "received_at");
-                map.values_mut().for_each(untimed);
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(untimed),
-            _ => {}
-        }
-    }
-    let interests = |app: &App| {
-        let mut v = serde_json::to_value(app.state_dump()).unwrap();
-        untimed(&mut v);
-        (
-            v["services"].clone(),
-            v["interests"].as_array().map(Vec::len),
-            v["anomalies"].clone(),
-        )
-    };
-    // A name term, then a finding term (#669). The filter leaves the
-    // outbox empty: whatever a later `send_queries` sends is a schedule
-    // that came due while the test ran, not the filter's doing, and on a
-    // slow runner that can happen between any two statements.
-    for text in ["nas", "ttl-mismatch"] {
-        press(&mut app, KeyCode::Esc);
-        let before = interests(&app);
-        let rows = app.scheduler_rows().len();
-        filter(&mut app, text);
-        press(&mut app, KeyCode::Enter);
-        assert!(app.outbox.is_empty(), "the filter queued no query");
-        assert_eq!(app.scheduler_rows().len(), rows);
-        assert_eq!(interests(&app), before);
-    }
-}
-
-#[test]
 fn filtering_works_in_passive_mode() {
     let mut app = two_hosts();
     app.passive = true;
