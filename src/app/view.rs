@@ -610,13 +610,15 @@ impl App {
     /// Whether anything is filed under `anomalies::UNATTRIBUTED_SERVICE`:
     /// a live sighting with no owner, or a finding the last analysis put
     /// there (`unattributed_findings`). Cheap: no analyzer run. With
-    /// kinds turned off (`--no-<kind>`), a sighting may raise only hidden
-    /// findings, so only the last analysis decides: no empty entry.
+    /// kinds turned off (`--no-<kind>`) or a minimum above info
+    /// (`--min-severity`), a sighting may raise only hidden findings, so
+    /// only the last analysis decides: no empty entry.
     pub(super) fn has_unattributed(&self) -> bool {
         let now = Instant::now();
         self.unattributed_findings.get()
             || (self.findings_enabled
                 && self.disabled_findings.is_empty()
+                && self.min_severity == anomalies::Severity::Info
                 && self
                     .sightings
                     .iter()

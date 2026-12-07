@@ -973,6 +973,8 @@ pub struct App {
     /// Finding kinds not reported (`--no-<kind>`, #506): dropped from
     /// every view and dump. Empty by default: every kind is reported.
     disabled_findings: HashSet<anomalies::AnomalyKind>,
+    /// Findings below this severity are hidden (`--min-severity`, #666).
+    min_severity: anomalies::Severity,
     /// Whether the analyzer runs at all (`--no-findings`, #537): off, no
     /// finding of any kind is reported and the analyzer is skipped.
     findings_enabled: bool,
@@ -1549,6 +1551,16 @@ impl App {
         self.touch();
     }
 
+    /// Hide findings below `min` (`--min-severity`, #666), judged by each
+    /// finding's own severity; `Info`, the default, hides none.
+    pub fn set_min_severity(&mut self, min: anomalies::Severity) {
+        self.min_severity = min;
+        // The last analysis judged under the old minimum; the next one
+        // decides whether `(unattributed)` still holds a shown finding.
+        self.unattributed_findings.set(false);
+        self.touch();
+    }
+
     /// Turn every finding off (`--no-findings`, #537), or back on: off,
     /// the analyzer doesn't run, so no view, overlay or dump shows any.
     /// Browsing, querying and the raw evidence are unaffected.
@@ -1568,6 +1580,12 @@ impl App {
     #[cfg(test)]
     pub fn findings_enabled(&self) -> bool {
         self.findings_enabled
+    }
+
+    /// The lowest severity still reported (`--min-severity`).
+    #[cfg(test)]
+    pub fn min_severity(&self) -> anomalies::Severity {
+        self.min_severity
     }
 
     /// `passive` listens only: no QU batch, no continuous query, no
@@ -1643,6 +1661,7 @@ impl App {
             layout: Layout::default(),
             passive,
             disabled_findings: HashSet::new(),
+            min_severity: anomalies::Severity::Info,
             findings_enabled: true,
             interfaces,
             services: Services::default(),

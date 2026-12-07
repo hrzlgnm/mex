@@ -99,6 +99,9 @@ Options:
 
 Findings:
       --no-findings        Don't report any finding
+      --min-severity <SEVERITY>
+                           Hide findings below this severity (info, warning,
+                           error) [default: info]
       --no-<KIND>          Don't report findings of KIND, one flag per finding
                            kind (e.g. --no-multicast-storm, --no-ttl-low)
 ```
@@ -116,6 +119,11 @@ dump; repeat it to hide several. Only what is reported changes: queries,
 the cache and the packet and cache diagnostics stay the same; the
 Diagnostics overlay's Anomalies summary and the dump's anomaly totals
 leave hidden kinds out.
+
+`--min-severity warning` hides info findings, and `--min-severity error`
+hides warnings too, judged by each finding's own severity: a kind that
+can be info or warning keeps its warnings. It hides findings the way
+`--no-<kind>` does, and the two combine.
 
 `--no-findings` turns every finding off and skips the analyzer
 entirely, so mex is a plain mDNS/DNS-SD browser that costs no analysis
