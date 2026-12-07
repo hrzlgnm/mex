@@ -2660,24 +2660,18 @@ impl App {
     }
 
     /// The listed instances (`listed_instances`) whose full name has the
-    /// name key `key`: the service of that name by its index (#656), and
-    /// any unresolved instance of it (few: an instance is unresolved only
-    /// until its SRV arrives).
-    fn listed_by_key<'s>(&'s self, key: &'s str) -> impl Iterator<Item = (&'s str, &'s str)> {
+    /// name key `key`: the service of that name and its unresolved
+    /// instance, each by its list's index (#656).
+    fn listed_by_key<'s>(&'s self, key: &str) -> impl Iterator<Item = (&'s str, &'s str)> {
         let service = self.services.by_key(key).map(|i| {
-            (
-                self.services[i].instance.as_str(),
-                self.services[i].service_type.as_str(),
-            )
+            let s = &self.services[i];
+            (s.instance.as_str(), s.service_type.as_str())
         });
-        service.into_iter().chain(
-            self.unresolved_instances
-                .iter()
-                .filter(move |p| {
-                    anomalies::name_key(&browse::instance_name(&p.instance, &p.service_type)) == key
-                })
-                .map(|p| (p.instance.as_str(), p.service_type.as_str())),
-        )
+        let unresolved = self.unresolved_instances.by_key(key).map(|i| {
+            let p = &self.unresolved_instances[i];
+            (p.instance.as_str(), p.service_type.as_str())
+        });
+        service.into_iter().chain(unresolved)
     }
 
     /// Every service's and unresolved instance's (instance, service type).

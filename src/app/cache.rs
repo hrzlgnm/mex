@@ -80,7 +80,7 @@ pub(super) struct RecordCache {
     /// every instance. Kept right by filing alone, as `ptrs_by_instance`
     /// is: an SRV's identity includes its target, so a replacement names
     /// the same host, and rows are never removed (#531).
-    srvs_by_host: HashMap<String, Vec<String>>,
+    srvs_by_host: HashMap<String, HashSet<String>>,
 }
 
 /// One indexed PTR row: its store (`Store::Ptr` or `Store::Subtypes`),
@@ -117,13 +117,12 @@ impl RecordCache {
         let replaced = Self::push(rows, rec);
         if replaced.is_none() && rec.rtype == rtype::SRV {
             if let Some(target) = srv_target(&rec.rdata) {
-                let instances = self
-                    .srvs_by_host
+                // A set: a host with many services pays one insert per
+                // new SRV, not a scan of its instances.
+                self.srvs_by_host
                     .entry(anomalies::host_id(target))
-                    .or_default();
-                if !instances.contains(&owner) {
-                    instances.push(owner);
-                }
+                    .or_default()
+                    .insert(owner);
             }
         }
         replaced
@@ -351,7 +350,7 @@ impl RecordCache {
     }
 
     /// The instances (owner keys) with an SRV row naming `host` (a host
-    /// key), live or not, in filing order: every instance that lives on
+    /// key), live or not, in no order: every instance that lives on
     /// the host or ever named it, for a caller that applies its own rule.
     pub(super) fn instances_naming<'s>(&'s self, host: &str) -> impl Iterator<Item = &'s str> {
         self.srvs_by_host

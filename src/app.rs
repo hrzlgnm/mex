@@ -1067,7 +1067,7 @@ pub struct App {
     /// demand has a home; answers and questions file here instead of
     /// being skipped as noise.
     enum_entries: Vec<EnumEntry>,
-    unresolved_instances: Vec<UnresolvedInstance>,
+    unresolved_instances: UnresolvedInstances,
     /// Every in-scope record as observed, one store per kind (#456):
     /// A/AAAA and host-owned rows per host (#460), SRV, TXT and
     /// instance NSEC rows per instance (#461), PTR and subtype PTR
@@ -1107,102 +1107,161 @@ pub struct App {
     view_state: ViewState,
 }
 
-/// The services, in first-seen order, with an index by full instance
-/// name key (#656): ingest finds a record's service by one lookup
-/// instead of a scan of every service. Services are only ever appended
-/// and never renamed, so `push` keeps the index right on its own; it
-/// reads as a slice, and is written only entry by entry.
-#[derive(Default)]
-pub(super) struct Services {
-    list: Vec<ServiceEntry>,
+/// An entry kept by its service instance: a service, or an instance
+/// still waiting for its SRV.
+pub(super) trait InstanceEntry {
+    fn instance(&self) -> &str;
+    fn service_type(&self) -> &str;
+}
+
+impl InstanceEntry for ServiceEntry {
+    fn instance(&self) -> &str {
+        &self.instance
+    }
+    fn service_type(&self) -> &str {
+        &self.service_type
+    }
+}
+
+impl InstanceEntry for UnresolvedInstance {
+    fn instance(&self) -> &str {
+        &self.instance
+    }
+    fn service_type(&self) -> &str {
+        &self.service_type
+    }
+}
+
+/// Entries in first-seen order, with an index by full instance name
+/// key (#656): ingest finds a record's service or unresolved instance
+/// by one lookup instead of a scan of the list. The index follows every
+/// change the list allows: appending, and taking an entry out by
+/// `swap_remove` (promotion). An entry's `instance` and `service_type`
+/// are its identity: never write them.
+pub(super) struct InstanceList<T> {
+    list: Vec<T>,
     by_key: HashMap<String, usize>,
 }
 
-impl Services {
-    /// Append `entry`, returning its index.
-    fn push(&mut self, entry: ServiceEntry) -> usize {
-        let i = self.list.len();
-        let previous = self
-            .by_key
-            .insert(Self::key(&entry.instance, &entry.service_type), i);
-        // `ensure_svc` pushes only after `position` missed this key.
-        debug_assert!(previous.is_none(), "two services share one key");
-        self.list.push(entry);
-        i
-    }
+/// The services (#656).
+pub(super) type Services = InstanceList<ServiceEntry>;
 
+/// The instances waiting for their SRV (#656).
+type UnresolvedInstances = InstanceList<UnresolvedInstance>;
+
+impl<T> Default for InstanceList<T> {
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            by_key: HashMap::new(),
+        }
+    }
+}
+
+impl<T: InstanceEntry> InstanceList<T> {
     /// The index key: the full instance name as a name key, as the
     /// cache keys an instance's rows.
     fn key(instance: &str, service_type: &str) -> String {
         anomalies::name_key(&crate::browse::instance_name(instance, service_type))
     }
 
-    /// The service of (`instance`, `service_type`), ASCII case folded.
+    fn key_of(entry: &T) -> String {
+        Self::key(entry.instance(), entry.service_type())
+    }
+
+    /// Append `entry`, returning its index.
+    pub(super) fn push(&mut self, entry: T) -> usize {
+        let i = self.list.len();
+        let previous = self.by_key.insert(Self::key_of(&entry), i);
+        // Callers push only after `position` missed this key.
+        debug_assert!(previous.is_none(), "two entries share one key");
+        self.list.push(entry);
+        i
+    }
+
+    /// Take entry `i` out; the last entry moves into its place.
+    pub(super) fn swap_remove(&mut self, i: usize) -> T {
+        let entry = self.list.swap_remove(i);
+        self.by_key.remove(&Self::key_of(&entry));
+        if let Some(moved) = self.list.get(i) {
+            self.by_key.insert(Self::key_of(moved), i);
+        }
+        entry
+    }
+
+    /// The entry of (`instance`, `service_type`), ASCII case folded.
     pub(super) fn position(&self, instance: &str, service_type: &str) -> Option<usize> {
         self.by_key(&Self::key(instance, service_type))
     }
 
-    /// The service whose full instance name has the name key `key`.
+    /// The entry whose full instance name has the name key `key`.
     pub(super) fn by_key(&self, key: &str) -> Option<usize> {
         self.by_key.get(key).copied()
     }
 
-    /// Whether some service has the key `key`.
+    /// Whether some entry has the key `key`.
     pub(super) fn has_key(&self, key: &str) -> bool {
         self.by_key.contains_key(key)
     }
 
-    /// Drop services, for tests that stage a vanished one (mex itself
+    /// Drop entries, for tests that stage a vanished one (mex itself
     /// keeps every service for the session, #531).
     #[cfg(test)]
-    pub(super) fn retain(&mut self, f: impl FnMut(&ServiceEntry) -> bool) {
+    pub(super) fn retain(&mut self, f: impl FnMut(&T) -> bool) {
         self.list.retain(f);
         self.by_key = self
             .list
             .iter()
             .enumerate()
-            .map(|(i, s)| (Self::key(&s.instance, &s.service_type), i))
+            .map(|(i, e)| (Self::key_of(e), i))
             .collect();
     }
 }
 
-impl std::ops::Deref for Services {
-    type Target = [ServiceEntry];
-    fn deref(&self) -> &[ServiceEntry] {
+impl<T> std::ops::Deref for InstanceList<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
         &self.list
     }
 }
 
-impl<'a> IntoIterator for &'a Services {
-    type Item = &'a ServiceEntry;
-    type IntoIter = std::slice::Iter<'a, ServiceEntry>;
+impl<'a, T> IntoIterator for &'a InstanceList<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
     fn into_iter(self) -> Self::IntoIter {
         self.list.iter()
     }
 }
 
 /// Mutable access by position only: no slice, so nothing can sort,
-/// swap or drop an entry behind the index's back (#656). A service's
-/// `instance` and `service_type` are its identity: never write them.
-impl std::ops::Index<usize> for Services {
-    type Output = ServiceEntry;
-    fn index(&self, i: usize) -> &ServiceEntry {
+/// swap or drop an entry behind the index's back.
+impl<T> std::ops::Index<usize> for InstanceList<T> {
+    type Output = T;
+    fn index(&self, i: usize) -> &T {
         &self.list[i]
     }
 }
 
-impl std::ops::IndexMut<usize> for Services {
-    fn index_mut(&mut self, i: usize) -> &mut ServiceEntry {
+impl<T> std::ops::IndexMut<usize> for InstanceList<T> {
+    fn index_mut(&mut self, i: usize) -> &mut T {
         &mut self.list[i]
     }
 }
 
-impl Services {
-    pub(super) fn get_mut(&mut self, i: usize) -> Option<&mut ServiceEntry> {
+impl<'a, T> IntoIterator for &'a mut InstanceList<T> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.iter_mut()
+    }
+}
+
+impl<T> InstanceList<T> {
+    pub(super) fn get_mut(&mut self, i: usize) -> Option<&mut T> {
         self.list.get_mut(i)
     }
 
-    pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, ServiceEntry> {
+    pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         self.list.iter_mut()
     }
 }
@@ -1579,7 +1638,7 @@ impl App {
                 last_seen: Instant::now(),
                 last_event: None,
             }],
-            unresolved_instances: Vec::new(),
+            unresolved_instances: UnresolvedInstances::default(),
             records: cache::RecordCache::default(),
             raw_events: Vec::new(),
             ignored_events: Vec::new(),

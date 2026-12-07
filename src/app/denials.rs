@@ -305,12 +305,7 @@ impl App {
         // stays gone drops it at the next eviction (`live_owner_keys`).
         let services = &self.services;
         let unresolved = &self.unresolved_instances;
-        let known = |key: &str| {
-            services.has_key(key)
-                || unresolved
-                    .iter()
-                    .any(|p| service_key(&p.instance, &p.service_type) == key)
-        };
+        let known = |key: &str| services.has_key(key) || unresolved.has_key(key);
         let update = self.address_denials.ingest(ev, known);
         if update.changed {
             self.touch();

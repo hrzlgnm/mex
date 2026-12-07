@@ -160,3 +160,74 @@ fn a_dotted_instance_without_wire_labels_still_gets_its_hosts_records() {
     let a = raw_record("fire.local.", rtype::A, "A", "192.168.1.20", 120);
     assert_eq!(marked_by(&mut app, a), ["Fire.TV"]);
 }
+
+/// Instances heard only by their PTRs (passive mode hears no SRV for
+/// most), each unresolved; `Middle` also has a subtype and a parked
+/// question.
+fn ptr_only_app() -> App {
+    let mut app = App::new_with(true, None).unwrap();
+    for name in ["First", "Middle", "Last"] {
+        ingest(&mut app, &ptr(name));
+    }
+    ingest(
+        &mut app,
+        &raw_record(
+            "_printer._sub._http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Middle._http._tcp.local.",
+            4500,
+        ),
+    );
+    app.route_own_question("Middle._http._tcp.local.", rtype::SRV, false);
+    app
+}
+
+#[test]
+fn an_srv_promotes_its_own_unresolved_instance_only() {
+    // Promotion takes `Middle` out of the middle of the list: the
+    // instance moved into its place must still be found by its name.
+    let mut app = ptr_only_app();
+    ingest(&mut app, &srv("MIDDLE", "middle.local", 120));
+    // Found by its name ASCII case folded; the SRV's spelling names it.
+    let svc = service_of(&app, "MIDDLE");
+    assert_eq!(svc.subtypes, vec![b"_printer".to_vec()]);
+    assert_eq!(svc.questions.len(), 1, "the parked question moves along");
+    let mut left: Vec<&str> = app
+        .unresolved_instances
+        .iter()
+        .map(|p| p.instance.as_str())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["First", "Last"]);
+    // Each one left promotes in turn, with nothing else.
+    ingest(&mut app, &srv("Last", "last.local", 120));
+    ingest(&mut app, &srv("First", "first.local", 120));
+    assert!(app.unresolved_instances.is_empty());
+    assert_eq!(app.services.len(), 3);
+    assert!(service_of(&app, "Last").subtypes.is_empty());
+}
+
+#[test]
+fn an_nsec_before_the_srv_notes_its_unresolved_instance() {
+    let mut app = ptr_only_app();
+    let seen = |app: &App, name: &str| {
+        app.unresolved_instances
+            .iter()
+            .find(|p| p.instance == name)
+            .map(|p| p.last_seen)
+            .unwrap()
+    };
+    let (first, middle) = (seen(&app, "First"), seen(&app, "Middle"));
+    std::thread::sleep(Duration::from_millis(2));
+    let nsec = raw_record(
+        "middle._http._TCP.local.",
+        rtype::NSEC,
+        "NSEC",
+        "Middle._http._tcp.local. SRV TXT",
+        120,
+    );
+    ingest(&mut app, &nsec);
+    assert!(seen(&app, "Middle") > middle);
+    assert_eq!(seen(&app, "First"), first);
+}

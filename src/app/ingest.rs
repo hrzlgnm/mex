@@ -602,38 +602,27 @@ impl App {
         // moves no records).
         let svc_idx = idx;
         let mut promoted: Vec<(String, String)> = Vec::new();
-        let mut i = 0;
-        while i < self.unresolved_instances.len() {
-            if self.unresolved_instances[i]
-                .instance
-                .eq_ignore_ascii_case(&instance)
-                && self.unresolved_instances[i]
-                    .service_type
-                    .eq_ignore_ascii_case(&service_type)
-            {
-                let p = self.unresolved_instances.swap_remove(i);
-                for sub in p.subtypes {
-                    if !self.services[svc_idx]
-                        .subtypes
-                        .iter()
-                        .any(|s| s.as_slice().eq_ignore_ascii_case(&sub))
-                    {
-                        self.services[svc_idx].subtypes.push(sub);
-                    }
+        // One entry per key: the index finds it (#656).
+        if let Some(i) = self.unresolved_instances.position(&instance, &service_type) {
+            let p = self.unresolved_instances.swap_remove(i);
+            for sub in p.subtypes {
+                if !self.services[svc_idx]
+                    .subtypes
+                    .iter()
+                    .any(|s| s.as_slice().eq_ignore_ascii_case(&sub))
+                {
+                    self.services[svc_idx].subtypes.push(sub);
                 }
-                for q in p.questions {
-                    let svc = &mut self.services[svc_idx];
-                    Self::file_question_counted(&mut svc.questions, &mut svc.questions_dropped, q);
-                }
-                // Evicted pending rows never reappear: carry the count so
-                // the dump still marks the promoted list as truncated.
-                self.services[svc_idx].questions_dropped += p.questions_dropped;
-                self.services[svc_idx].last_seen =
-                    self.services[svc_idx].last_seen.max(p.last_seen);
-                promoted.push((p.instance.clone(), p.service_type.clone()));
-            } else {
-                i += 1;
             }
+            for q in p.questions {
+                let svc = &mut self.services[svc_idx];
+                Self::file_question_counted(&mut svc.questions, &mut svc.questions_dropped, q);
+            }
+            // Evicted pending rows never reappear: carry the count so
+            // the dump still marks the promoted list as truncated.
+            self.services[svc_idx].questions_dropped += p.questions_dropped;
+            self.services[svc_idx].last_seen = self.services[svc_idx].last_seen.max(p.last_seen);
+            promoted.push((p.instance.clone(), p.service_type.clone()));
         }
         for (p_instance, p_type) in &promoted {
             // Collected: `note_filed_record` needs `&mut self`, the
@@ -781,13 +770,8 @@ impl App {
             // per-instance already (#462); the unresolved instance only
             // notes the packet.
             if rec.rtype == rtype::NSEC {
-                for p in &mut self.unresolved_instances {
-                    let full = crate::browse::instance_name(&p.instance, &p.service_type)
-                        .to_ascii_lowercase();
-                    if full != name {
-                        continue;
-                    }
-                    p.last_seen = Instant::now();
+                if let Some(i) = self.unresolved_instances.by_key(&name) {
+                    self.unresolved_instances[i].last_seen = Instant::now();
                 }
             }
             return;
@@ -814,15 +798,10 @@ impl App {
     }
 
     pub(super) fn ensure_unresolved(&mut self, instance: &str, service_type: &str) -> usize {
-        for (i, p) in self.unresolved_instances.iter().enumerate() {
-            if p.instance.eq_ignore_ascii_case(instance)
-                && p.service_type.eq_ignore_ascii_case(service_type)
-            {
-                self.unresolved_instances[i].last_seen = Instant::now();
-                return i;
-            }
+        if let Some(i) = self.unresolved_instances.position(instance, service_type) {
+            self.unresolved_instances[i].last_seen = Instant::now();
+            return i;
         }
-        let i = self.unresolved_instances.len();
         self.unresolved_instances.push(UnresolvedInstance {
             instance: instance.to_string(),
             service_type: service_type.to_string(),
@@ -830,8 +809,7 @@ impl App {
             questions: Vec::new(),
             questions_dropped: 0,
             last_seen: Instant::now(),
-        });
-        i
+        })
     }
 
     pub(super) fn ensure_svc(&mut self, instance: &str, service_type: &str) -> usize {

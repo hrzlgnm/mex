@@ -159,10 +159,10 @@ sighting no longer creates it.
   deleted (#531): every row stays for the session as its owner's
   last-known observation, shown expired or goodbye. Ingest costs the
   same per record whatever the cache holds (#656): a PTR finds the row
-  it replaces through the per-instance index, a record its service
-  through `app::Services` (the list plus an index by full instance
-  name key; services are only appended), never by a scan of every
-  service. A service whose PTRs
+  it replaces through the per-instance index, a record its service or
+  unresolved instance through `app::InstanceList` (the list plus an
+  index by full instance name key, kept by `push` and `swap_remove`),
+  never by a scan of either list. A service whose PTRs
   all lapsed or said goodbye is gone (`ServiceEntry::gone_since`), an
   unresolved instance once its last row lapsed
   (`RecordCache::instance_gone_since`), a host once no live SRV names
