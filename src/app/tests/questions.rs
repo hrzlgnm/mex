@@ -525,3 +525,178 @@ fn querier_misplacing_a_known_answer_gets_a_finding_on_its_row() {
          of 1 query; responders suppress only on the Answer section"
     );
 }
+
+// #650: where a tick's own sends file, pinned before filing reads a
+// per-pass map of who claims each name. Every record is 100 s into a
+// 120 s TTL (the PTRs 3700 s into 4500 s), inside the 80% window, so
+// the first tick sends cache maintenance for each of them.
+
+fn aged_by(mut rec: browse::RawRecord, secs: u64) -> browse::RawRecord {
+    rec.received_at = Instant::now() - Duration::from_secs(secs);
+    rec
+}
+
+fn routing_app() -> App {
+    let mut app = App::new().unwrap();
+    let services = [
+        ("A", "_http._tcp.local.", "host1.local."),
+        ("B", "_http._tcp.local.", "HOST1.local."),
+        ("C", "_http._tcp.local.", "host2.local."),
+        ("D", "_ipp._tcp.local.", "host1.local."),
+        ("E", "_http._tcp.local.", "host1.local."),
+    ];
+    for (inst, ty, host) in services {
+        let full = format!("{inst}.{ty}");
+        ingest(
+            &mut app,
+            &aged_by(raw_record(ty, rtype::PTR, "PTR", &full, 4500), 3700),
+        );
+        let mut srv = raw_record(&full, rtype::SRV, "SRV", &format!("0 0 80 {host}"), 120);
+        srv.flush_bit = true;
+        // E's SRV has lapsed: E no longer lives on host1 (#453).
+        let age = if inst == "E" { 200 } else { 100 };
+        ingest(&mut app, &aged_by(srv, age));
+        let mut txt = raw_record(&full, rtype::TXT, "TXT", "path=/", 120);
+        txt.flush_bit = true;
+        ingest(&mut app, &aged_by(txt, 100));
+    }
+    // U is unresolved: a PTR and no SRV.
+    ingest(
+        &mut app,
+        &aged_by(
+            raw_record(
+                "_http._tcp.local.",
+                rtype::PTR,
+                "PTR",
+                "U._http._tcp.local.",
+                4500,
+            ),
+            3700,
+        ),
+    );
+    for (host, addr) in [
+        ("Host1.Local.", "192.168.1.1"),
+        ("host2.local.", "192.168.1.2"),
+    ] {
+        let mut a = raw_record(host, rtype::A, "A", addr, 120);
+        a.flush_bit = true;
+        ingest(&mut app, &aged_by(a, 100));
+    }
+    app
+}
+
+fn own_asked(rows: &[QuestionRow]) -> Vec<(String, String)> {
+    let mut asked: Vec<(String, String)> = rows
+        .iter()
+        .filter(|q| q.source == SELF_SOURCE)
+        .map(|q| (anomalies::name_key(&q.name), q.rtype_str.clone()))
+        .collect();
+    asked.sort();
+    asked
+}
+
+fn asked_by(app: &App, instance: &str) -> Vec<(String, String)> {
+    own_asked(&service_of(app, instance).questions)
+}
+
+fn q(name: &str, rtype: &str) -> (String, String) {
+    (name.to_string(), rtype.to_string())
+}
+
+#[test]
+fn a_ticks_own_sends_file_on_every_service_that_claims_them() {
+    let mut app = routing_app();
+    let rx = capture(&mut app);
+    app.send_queries();
+    assert!(rx.try_iter().count() > 0, "the tick sent its maintenance");
+
+    // A: its own SRV and TXT, its type, and its host's address (the
+    // address row's case differs from the SRV target's: ASCII folds).
+    assert_eq!(
+        asked_by(&app, "A"),
+        vec![
+            q("_http._tcp.local", "PTR"),
+            q("a._http._tcp.local", "SRV"),
+            q("a._http._tcp.local", "TXT"),
+            q("host1.local", "A"),
+        ]
+    );
+    // B lives on host1 too; none of A's own questions.
+    assert_eq!(
+        asked_by(&app, "B"),
+        vec![
+            q("_http._tcp.local", "PTR"),
+            q("b._http._tcp.local", "SRV"),
+            q("b._http._tcp.local", "TXT"),
+            q("host1.local", "A"),
+        ]
+    );
+    // C is on host2.
+    assert_eq!(
+        asked_by(&app, "C"),
+        vec![
+            q("_http._tcp.local", "PTR"),
+            q("c._http._tcp.local", "SRV"),
+            q("c._http._tcp.local", "TXT"),
+            q("host2.local", "A"),
+        ]
+    );
+    // D is another type on host1: its own type's PTR, not _http's.
+    assert_eq!(
+        asked_by(&app, "D"),
+        vec![
+            q("_ipp._tcp.local", "PTR"),
+            q("d._ipp._tcp.local", "SRV"),
+            q("d._ipp._tcp.local", "TXT"),
+            q("host1.local", "A"),
+        ]
+    );
+    // E's SRV lapsed: no SRV question, and host1 is no longer its host.
+    assert_eq!(
+        asked_by(&app, "E"),
+        vec![q("_http._tcp.local", "PTR"), q("e._http._tcp.local", "TXT")]
+    );
+    // The unresolved instance shows its type's PTR.
+    let u = app
+        .unresolved_instances
+        .iter()
+        .find(|p| p.instance == "U")
+        .expect("U is unresolved");
+    assert_eq!(own_asked(&u.questions), vec![q("_http._tcp.local", "PTR")]);
+}
+
+#[test]
+fn a_service_learned_between_ticks_gets_the_next_ticks_sends() {
+    let mut app = routing_app();
+    let rx = capture(&mut app);
+    app.send_queries();
+    // F arrives on host1 after the first tick.
+    ingest(
+        &mut app,
+        &raw_record(
+            "_http._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "F._http._tcp.local.",
+            4500,
+        ),
+    );
+    let mut srv = raw_record(
+        "F._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 80 host1.local.",
+        120,
+    );
+    srv.flush_bit = true;
+    ingest(&mut app, &srv);
+    assert!(asked_by(&app, "F").is_empty());
+    make_maintenance_due(&mut app, "Host1.Local", rtype::A);
+    app.send_queries();
+    assert!(rx.try_iter().count() > 0);
+    assert!(
+        asked_by(&app, "F").contains(&q("host1.local", "A")),
+        "{:?}",
+        asked_by(&app, "F")
+    );
+}
