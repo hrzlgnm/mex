@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.7.0](https://github.com/hrzlgnm/mex/compare/v3.6.0...v3.7.0) (2026-12-07)
+
+
+### Features
+
+* match hosts rows by their findings in the quick filter ([#670](https://github.com/hrzlgnm/mex/issues/670)) ([6e30989](https://github.com/hrzlgnm/mex/commit/6e30989679dd60b439aa1ed62f6614777107c671))
+
 ## [3.6.0](https://github.com/hrzlgnm/mex/compare/v3.5.3...v3.6.0) (2026-12-07)
 
 
