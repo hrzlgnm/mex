@@ -23,14 +23,15 @@ fn declared_index(kind: AnomalyKind) -> usize {
         AnomalyKind::NoFlush => 11,
         AnomalyKind::TxtOversize => 12,
         AnomalyKind::SrvTarget => 13,
-        AnomalyKind::TypeFormat => 14,
-        AnomalyKind::EnumSubtype => 15,
-        AnomalyKind::ConflictingAnswers => 16,
-        AnomalyKind::QueryRateLimit => 17,
-        AnomalyKind::MulticastStorm => 18,
-        AnomalyKind::QueryAaBit => 19,
-        AnomalyKind::MisplacedKnownAnswer => 20,
-        AnomalyKind::KnownAnswerIgnored => 21,
+        AnomalyKind::SrvPriorityWeight => 14,
+        AnomalyKind::TypeFormat => 15,
+        AnomalyKind::EnumSubtype => 16,
+        AnomalyKind::ConflictingAnswers => 17,
+        AnomalyKind::QueryRateLimit => 18,
+        AnomalyKind::MulticastStorm => 19,
+        AnomalyKind::QueryAaBit => 20,
+        AnomalyKind::MisplacedKnownAnswer => 21,
+        AnomalyKind::KnownAnswerIgnored => 22,
     }
 }
 

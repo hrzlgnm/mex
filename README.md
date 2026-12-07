@@ -388,6 +388,7 @@ state dump lists every finding.
 | `ttl-mismatch` | info | service PTR at 120 s or less instead of 4500 s ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
 | `ttl-unstable` | warning | same name and type announced with different original TTLs ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10)) |
 | `srv-target` | warning when malformed, else info | SRV target malformed, outside mDNS, or `.` (service not available) ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)) |
+| `srv-priority-weight` | info | a service's only SRV with non-zero priority or weight ([RFC 6763 §5](https://www.rfc-editor.org/rfc/rfc6763#section-5), SHOULD) |
 | `txt-oversize` | warning | TXT record over 1300 bytes ([RFC 6763 §6.2](https://www.rfc-editor.org/rfc/rfc6763#section-6.2), SHOULD NOT) |
 
 ### Out-of-scope types
