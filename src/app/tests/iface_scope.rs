@@ -264,7 +264,9 @@ fn a_promoted_instance_keeps_its_ptrs_iface_and_adds_its_srvs() {
     let (mut app, rx) = app_on(&["eth0", "wlan0", "usb0"]);
     ingest(&mut app, &ptr_to("Test._http._tcp.local.", "eth0", 2));
     app.send_queries();
-    send_due(&mut app, &rx);
+    // Unresolved, placed by its PTR alone.
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(ifaces(&sent, INSTANCE, rtype::TXT), eth0());
     ingest(&mut app, &on_iface(srv_record(120), "wlan0", 3));
     app.send_queries();
     let sent = send_due(&mut app, &rx);

@@ -526,12 +526,12 @@ pub(super) struct CandidateIndex<'a> {
     ptrs: HashMap<String, Vec<IndexedPtr<'a>>>,
 }
 
-/// One PTR or subtype PTR row in a `CandidateIndex`: the instance its
-/// target names, and its PTR store owner (`None` for a subtype PTR).
+/// One PTR or subtype PTR row in a `CandidateIndex`: the (instance,
+/// service type) its target names, and its PTR store owner (`None` for a
+/// subtype PTR), as `cache::ptr_names` reads them.
 struct IndexedPtr<'a> {
     owner: Option<&'a str>,
-    instance: String,
-    service_type: String,
+    named: (String, String),
     row: &'a browse::RawRecord,
 }
 
@@ -2314,14 +2314,8 @@ impl App {
                 .into_iter()
                 .flatten()
                 .flat_map(move |(inst, ty)| {
-                    let type_key = anomalies::name_key(ty);
                     ptrs.iter()
-                        .filter(move |p| {
-                            p.instance.eq_ignore_ascii_case(inst)
-                                && p.service_type.eq_ignore_ascii_case(ty)
-                                && p.owner
-                                    .is_none_or(|o| cache::ptr_owner_covers(o, &type_key))
-                        })
+                        .filter(move |p| cache::ptr_names(p.owner, &p.named, inst, ty))
                         .map(|p| p.row)
                 });
         rows.extend(named);
@@ -2387,17 +2381,14 @@ impl App {
                 .push((inst, ty));
         }
         let mut ptrs: HashMap<String, Vec<IndexedPtr<'_>>> = HashMap::new();
-        for (owner, (instance, service_type), row) in self.records.ptr_rows_by_instance() {
-            let key = anomalies::name_key(&browse::instance_name(&instance, &service_type));
+        for (owner, named, row) in self.records.ptr_rows_with_instance() {
+            let key = anomalies::name_key(&browse::instance_name(&named.0, &named.1));
             // A PTR whose instance no service or unresolved instance
             // holds places nothing (none asks its SRV/TXT).
             if entries.contains_key(&key) {
-                ptrs.entry(key).or_default().push(IndexedPtr {
-                    owner,
-                    instance,
-                    service_type,
-                    row,
-                });
+                ptrs.entry(key)
+                    .or_default()
+                    .push(IndexedPtr { owner, named, row });
             }
         }
         CandidateIndex { entries, ptrs }
