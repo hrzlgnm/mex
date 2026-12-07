@@ -141,17 +141,29 @@ impl Scheduler {
         usable: &BTreeSet<String>,
         candidates: &BTreeSet<String>,
     ) -> Option<Vec<String>> {
+        let startup_ifaces = self
+            .interface_startups
+            .keys()
+            .filter(|(k, _)| k == key)
+            .map(|(_, iface)| iface);
+        self.continuous_ifaces_with(key, usable, candidates, startup_ifaces)
+    }
+
+    /// `continuous_ifaces` with `key`'s interface-startup interfaces
+    /// given, for a caller that grouped the startups once (#654).
+    fn continuous_ifaces_with<'s>(
+        &'s self,
+        key: &(String, u16),
+        usable: &BTreeSet<String>,
+        candidates: &BTreeSet<String>,
+        startup_ifaces: impl Iterator<Item = &'s String>,
+    ) -> Option<Vec<String>> {
         let excluded: BTreeSet<&String> = self
             .answered_ifaces
             .get(key)
             .into_iter()
             .flatten()
-            .chain(
-                self.interface_startups
-                    .keys()
-                    .filter(|(k, _)| k == key)
-                    .map(|(_, iface)| iface),
-            )
+            .chain(startup_ifaces)
             .collect();
         if excluded.is_empty() && usable.is_subset(candidates) {
             return Some(Vec::new());
@@ -572,32 +584,36 @@ pub(super) struct InterestIndex<'a> {
     /// Canonical names with a live answer row (`has_live_answer` in one
     /// pass): matches by name alone, as that walk always has.
     live_answers: HashSet<String>,
+    /// Interface startups grouped by their question's continuous key
+    /// (#654): a view reads its own, not a scan of every startup.
+    startups: HashMap<&'a (String, u16), Vec<(&'a String, &'a InterfaceStartup)>>,
 }
 
-/// A service's hosts and cache key, precomputed once per pass (#548):
-/// the host rows' claimed/shown filters read them instead of
-/// re-deriving each service's hosts from the cache per row.
-struct ServiceHosts {
-    hosts: HashSet<String>,
-    key: String,
-}
+/// Which services claim each host, precomputed once per pass (#548):
+/// the host rows' claimed/shown filters read it instead of re-deriving
+/// each service's hosts from the cache per row. Keyed by host so a row
+/// costs one lookup, not a scan of every service (#654).
+#[derive(Default)]
+struct HostClaims(HashMap<String, Vec<String>>);
 
-/// `App::host_claimed` over a pass's precomputed service host sets.
-fn host_claimed_among(hosts: &[ServiceHosts], host: &str) -> bool {
-    hosts.iter().any(|s| s.hosts.contains(host))
-}
+impl HostClaims {
+    /// `App::host_claimed`: some service lives on `host`.
+    fn claimed(&self, host: &str) -> bool {
+        self.0.contains_key(host)
+    }
 
-/// `App::host_family_shown` over a pass's precomputed service host
-/// sets.
-fn host_family_shown_among(
-    denials: &super::denials::AddressDenials,
-    hosts: &[ServiceHosts],
-    host: &str,
-    rtype: u16,
-) -> bool {
-    hosts
-        .iter()
-        .any(|s| s.hosts.contains(host) && !denials.covers(&s.key, rtype, host))
+    /// `App::host_family_shown`: some service on `host` shows its
+    /// `rtype` rows, no NSEC denial keeping the family off it.
+    fn family_shown(
+        &self,
+        denials: &super::denials::AddressDenials,
+        host: &str,
+        rtype: u16,
+    ) -> bool {
+        self.0
+            .get(host)
+            .is_some_and(|keys| keys.iter().any(|key| !denials.covers(key, rtype, host)))
+    }
 }
 
 /// Sort key for the overlay's rows (#548 review): the exact deadlines,
@@ -1416,7 +1432,7 @@ impl App {
     /// Boxed: the walk is built once per pass, not per row.
     fn live_answer_rows<'a>(
         &'a self,
-        hosts: &'a [ServiceHosts],
+        claims: &'a HostClaims,
     ) -> Box<dyn Iterator<Item = &'a browse::RawRecord> + 'a> {
         Box::new(
             self.services
@@ -1442,8 +1458,8 @@ impl App {
                 )
                 .chain(self.records.host_records().filter(|rec| {
                     let id = anomalies::host_id(&rec.name);
-                    !host_claimed_among(hosts, &id)
-                        || host_family_shown_among(&self.address_denials, hosts, &id, rec.rtype)
+                    !claims.claimed(&id)
+                        || claims.family_shown(&self.address_denials, &id, rec.rtype)
                 })),
         )
     }
@@ -1455,8 +1471,8 @@ impl App {
     /// index answers batch callers.
     #[cfg(test)]
     pub(super) fn has_live_answer(&self, key: &(String, u16)) -> bool {
-        let hosts = self.service_hosts_index();
-        let found = self.live_answer_rows(&hosts).any(|rec| {
+        let claims = self.host_claims();
+        let found = self.live_answer_rows(&claims).any(|rec| {
             rec.ttl > 0
                 && rec.remaining_ttl() > 0
                 && Scheduler::provenance_key(&rec.name, rec.rtype).0 == key.0
@@ -1469,8 +1485,8 @@ impl App {
     /// `has_live_answer` always has (the rows' own types scope it): a
     /// live row of the interest's name answers it.
     fn live_answer_names(&self) -> HashSet<String> {
-        let hosts = self.service_hosts_index();
-        self.live_answer_rows(&hosts)
+        let claims = self.host_claims();
+        self.live_answer_rows(&claims)
             .filter(|rec| rec.ttl > 0 && rec.remaining_ttl() > 0)
             .map(|rec| Scheduler::provenance_key(&rec.name, rec.rtype).0)
             .collect()
@@ -1520,16 +1536,17 @@ impl App {
         index.projected.get(key).map(|d| (*d).max(Instant::now()))
     }
 
-    /// The pass's per-service host sets and cache keys (#548): one walk
-    /// per pass, read by every host-row filter.
-    fn service_hosts_index(&self) -> Vec<ServiceHosts> {
-        self.services
-            .iter()
-            .map(|svc| ServiceHosts {
-                hosts: self.service_hosts(svc).into_iter().collect(),
-                key: service_key(&svc.instance, &svc.service_type),
-            })
-            .collect()
+    /// The pass's host claims (#548): one walk of the services, read by
+    /// every host-row filter.
+    fn host_claims(&self) -> HostClaims {
+        let mut claims = HostClaims::default();
+        for svc in &self.services {
+            let key = service_key(&svc.instance, &svc.service_type);
+            for host in self.service_hosts(svc) {
+                claims.0.entry(host).or_default().push(key.clone());
+            }
+        }
+        claims
     }
 
     /// One pass over the scheduler's maps and the cache (#548), so a
@@ -1577,11 +1594,16 @@ impl App {
             self.projected_maintenance()
         };
         let live_answers = self.live_answer_names();
+        let mut startups: HashMap<_, Vec<_>> = HashMap::new();
+        for ((key, iface), startup) in &self.scheduler.interface_startups {
+            startups.entry(key).or_default().push((iface, startup));
+        }
         InterestIndex {
             maintenance,
             continuous,
             projected,
             live_answers,
+            startups,
         }
     }
 
@@ -1725,18 +1747,22 @@ impl App {
                 // question's next tick asks QU.
                 let base_qu = !self.scheduler.startup_qu_sent
                     && *k == Scheduler::continuous_key(ENUM_SERVICE, rtype::PTR);
+                let startups = index.startups.get(k).map_or(&[][..], Vec::as_slice);
                 let stream = self
                     .scheduler
-                    .continuous_ifaces(k, &usable, &candidates)
+                    .continuous_ifaces_with(
+                        k,
+                        &usable,
+                        &candidates,
+                        startups.iter().map(|(iface, _)| *iface),
+                    )
                     .map(move |ifaces| (e.next_due, ifaces, base_qu));
                 let ticks: Vec<(Instant, Vec<String>, bool)> = stream
                     .into_iter()
                     .chain(
-                        self.scheduler
-                            .interface_startups
+                        startups
                             .iter()
-                            .filter(|((lk, _), _)| lk == k)
-                            .map(|((_, iface), ls)| (ls.next_due, vec![iface.clone()], ls.qu)),
+                            .map(|(iface, ls)| (ls.next_due, vec![(*iface).clone()], ls.qu)),
                     )
                     .collect();
                 let due = ticks.iter().map(|(at, _, _)| *at).min()?;
