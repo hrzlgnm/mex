@@ -280,11 +280,19 @@ fn expired_srv_neither_flagged_nor_counted() {
 
 #[test]
 fn malformed_srv_left_to_srv_target() {
-    let found = analyze_service(
-        "My",
-        "_http._tcp.local",
-        "myhost.local.",
-        &[srv("10 0 myhost.local.")],
-    );
-    assert!(priority_weight(&found).is_empty(), "{found:?}");
+    for rdata in [
+        "",
+        "10 0 80",
+        "x 0 80 myhost.local.",
+        "10 x 80 myhost.local.",
+        "10 0 x myhost.local.",
+        "10 0 myhost.local.",
+    ] {
+        let found = analyze_service("My", "_http._tcp.local", "myhost.local.", &[srv(rdata)]);
+        assert!(priority_weight(&found).is_empty(), "{rdata:?}: {found:?}");
+        assert!(
+            found.iter().any(|a| a.kind == AnomalyKind::SrvTarget),
+            "{rdata:?}: {found:?}"
+        );
+    }
 }

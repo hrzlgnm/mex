@@ -511,19 +511,18 @@ struct SrvFields {
 
 /// `None` for rdata `srv-target` calls malformed.
 fn srv_fields(rdata: &str) -> Option<SrvFields> {
-    let mut parts = rdata.split_whitespace();
-    let priority = parts.next()?.parse().ok()?;
-    let weight = parts.next()?.parse().ok()?;
-    let port = parts.next()?.parse().ok()?;
-    let target = parts.collect::<Vec<_>>().join(" ");
+    let parts: Vec<&str> = rdata.split_whitespace().collect();
+    let [priority, weight, port, target @ ..] = parts.as_slice() else {
+        return None;
+    };
     if target.is_empty() {
         return None;
     }
     Some(SrvFields {
-        priority,
-        weight,
-        port,
-        target: target.trim_end_matches('.').to_ascii_lowercase(),
+        priority: priority.parse().ok()?,
+        weight: weight.parse().ok()?,
+        port: port.parse().ok()?,
+        target: target.join(" ").trim_end_matches('.').to_ascii_lowercase(),
     })
 }
 
