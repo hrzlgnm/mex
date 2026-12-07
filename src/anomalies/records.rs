@@ -444,7 +444,9 @@ pub(super) fn check_srv_target(service_id: &str, rec: &RawRecord, out: &mut Vec<
 /// with a non-zero priority or weight, one finding per row. RFC 6763 §5
 /// asks a lone SRV for zero in both; several distinct SRVs are the case
 /// the fields exist for, so they stay quiet. Malformed rows are
-/// `srv-target`'s.
+/// `srv-target`'s. Common stacks (mDNSResponder, Avahi, ...) always send
+/// zero and no resolver acts on either field, so a non-zero value is
+/// harmless and mostly marks a device running a stack of its own.
 pub(super) fn check_srv_priority_weight(
     service_id: &str,
     rows: &[&RawRecord],
