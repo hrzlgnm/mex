@@ -1547,6 +1547,12 @@ fn prepare_draw_keeps_the_cursor_on_its_row() {
         selected(&app),
         Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
     ));
+    // The frame drawn from that same analysis highlights the right
+    // row: the Hosts title names its host and the detail panes its
+    // service.
+    let text = screen(&app, 120, 30).join("\n");
+    assert!(text.contains("Hosts: zzz"), "{text}");
+    assert!(text.contains("Later @ zzz.local:80"), "{text}");
     // A second frame with nothing changed keeps it where it is.
     app.prepare_draw();
     assert!(matches!(
