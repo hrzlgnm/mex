@@ -404,3 +404,18 @@ fn a_goodbye_naming_several_services_sends_only_the_first_gone() {
         [("_http._tcp.local", false), ("_ipp._tcp.local", true)]
     );
 }
+
+#[test]
+fn a_goodbye_for_the_root_name_marks_services_that_name_no_host() {
+    // An SRV whose target is the root (RFC 6763 §6.1's "service not
+    // available") names no host: a goodbye whose name or PTR target is
+    // the root reaches that service, and no service on a real host.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &srv("Down", "", 120));
+    ingest(&mut app, &srv("Up", "up.local", 120));
+    assert_eq!(service_of(&app, "Down").hostname, ".");
+    let rooted = goodbye(raw_record(".", rtype::A, "A", "192.168.1.40", 120));
+    assert_eq!(marked_by(&mut app, rooted), ["Down"]);
+    let ptr = goodbye(raw_record("_http._tcp.local.", rtype::PTR, "PTR", ".", 120));
+    assert_eq!(marked_by(&mut app, ptr), ["Down"]);
+}
