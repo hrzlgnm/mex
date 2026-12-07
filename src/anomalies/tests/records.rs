@@ -200,3 +200,99 @@ fn txt_wire(owner: &str, strings: &[&[u8]]) -> Vec<u8> {
     wire.extend_from_slice(&rdata);
     wire
 }
+
+fn priority_weight(found: &[Anomaly]) -> Vec<&Anomaly> {
+    found
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::SrvPriorityWeight)
+        .collect()
+}
+
+fn srv(rdata: &str) -> RawRecord {
+    rec("My._http._tcp.local.", rtype::SRV, "SRV", rdata, 120, true)
+}
+
+#[test]
+fn lone_srv_with_priority_or_weight_is_info() {
+    for (rdata, message) in [
+        (
+            "10 0 80 myhost.local.",
+            "priority 10 on the only SRV; want 0",
+        ),
+        ("0 5 80 myhost.local.", "weight 5 on the only SRV; want 0"),
+        (
+            "10 5 80 myhost.local.",
+            "priority 10, weight 5 on the only SRV; want 0",
+        ),
+    ] {
+        let found = analyze_service("My", "_http._tcp.local", "myhost.local.", &[srv(rdata)]);
+        let items = priority_weight(&found);
+        assert_eq!(items.len(), 1, "{rdata}: {found:?}");
+        assert_eq!(items[0].severity, Severity::Info);
+        assert_eq!(items[0].message, message);
+        assert_eq!(items[0].rfc, "RFC 6763 §5");
+        assert_eq!(items[0].requirement, "SHOULD");
+    }
+}
+
+#[test]
+fn lone_srv_with_zero_priority_and_weight_is_quiet() {
+    let found = analyze_service(
+        "My",
+        "_http._tcp.local",
+        "myhost.local.",
+        &[srv("0 0 80 myhost.local.")],
+    );
+    assert!(priority_weight(&found).is_empty(), "{found:?}");
+}
+
+#[test]
+fn one_srv_heard_from_two_sources_counts_once() {
+    let mut v6 = srv("10 0 80 MyHost.local");
+    v6.source = "[fe80::1]:5353".parse().unwrap();
+    let answers = vec![srv("10 0 80 myhost.local."), v6];
+    let found = analyze_service("My", "_http._tcp.local", "myhost.local.", &answers);
+    assert_eq!(priority_weight(&found).len(), 2, "one per row: {found:?}");
+}
+
+#[test]
+fn several_distinct_srvs_are_quiet() {
+    let answers = vec![srv("10 0 80 myhost.local."), srv("20 0 80 other.local.")];
+    let found = analyze_service("My", "_http._tcp.local", "myhost.local.", &answers);
+    assert!(priority_weight(&found).is_empty(), "{found:?}");
+}
+
+#[test]
+fn expired_srv_neither_flagged_nor_counted() {
+    let expired = aged(srv("20 0 80 other.local."), 200);
+    let found = analyze_service(
+        "My",
+        "_http._tcp.local",
+        "myhost.local.",
+        std::slice::from_ref(&expired),
+    );
+    assert!(priority_weight(&found).is_empty(), "{found:?}");
+
+    let answers = vec![srv("10 0 80 myhost.local."), expired];
+    let found = analyze_service("My", "_http._tcp.local", "myhost.local.", &answers);
+    assert_eq!(priority_weight(&found).len(), 1, "{found:?}");
+}
+
+#[test]
+fn malformed_srv_left_to_srv_target() {
+    for rdata in [
+        "",
+        "10 0 80",
+        "x 0 80 myhost.local.",
+        "10 x 80 myhost.local.",
+        "10 0 x myhost.local.",
+        "10 0 myhost.local.",
+    ] {
+        let found = analyze_service("My", "_http._tcp.local", "myhost.local.", &[srv(rdata)]);
+        assert!(priority_weight(&found).is_empty(), "{rdata:?}: {found:?}");
+        assert!(
+            found.iter().any(|a| a.kind == AnomalyKind::SrvTarget),
+            "{rdata:?}: {found:?}"
+        );
+    }
+}

@@ -378,6 +378,9 @@ warning: same name and type announced with different original TTLs (RFC 6762 §1
 .B srv\-target
 warning when malformed, else info: SRV target malformed, outside mDNS, or . (service not available) (RFC 2782)
 .TP
+.B srv\-priority\-weight
+info: a service's only SRV with non\-zero priority or weight (RFC 6763 §5, SHOULD). Common mDNS implementations always send zero and ignore both fields when receiving, so a non\-zero value is harmless and usually means the device runs its own implementation
+.TP
 .B txt\-oversize
 warning: TXT record over 1300 bytes (RFC 6763 §6.2, SHOULD NOT)
 

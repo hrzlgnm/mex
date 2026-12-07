@@ -7,7 +7,7 @@ skipped 0
 complete true
 truncated false
 
-findings 113
+findings 115
 conflicting-answers | info | RFC 6762 §9 | - | host-15.box | host-15.box | host-15.box | AAAA/28 | - | - | 2 responders disagree on host-15.box AAAA on capture: 192.0.2.13:5353@capture, [fe80::1d]:5353%capture → 2001:db8::1e, 2001:db8::1f; 192.0.2.2:5353@capture, [fe80::3]:5353%capture (host-1) → 2001:db8::2, 2001:db8::4 | - | [{"addresses":["2001:db8::1e","2001:db8::1f"],"name":null,"sources":["192.0.2.13:5353@capture","[fe80::1d]:5353%capture"]},{"addresses":["2001:db8::2","2001:db8::4"],"name":"host-1","sources":["192.0.2.2:5353@capture","[fe80::3]:5353%capture"]}]
 enum-subtype | warning | RFC 6763 §9 | - | enumeration | - | _services._dns-sd._udp.local. | PTR/12 | _sub2xx._sub._matterd._udp.local. | 192.0.2.7:5353@capture | _sub2xx._sub._matterd._udp.local is a subtype; want base type | - | -
 enum-subtype | warning | RFC 6763 §9 | - | enumeration | - | _services._dns-sd._udp.local. | PTR/12 | _sub2xx._sub._matterd._udp.local. | [fe80::13]:5353%capture | _sub2xx._sub._matterd._udp.local is a subtype; want base type | - | -
@@ -50,6 +50,8 @@ nsec-inverted-bitmap | info | RFC 6762 §6.1 | - | Device 16._dacp._tcp.local | 
 nsec-inverted-bitmap | info | RFC 6762 §6.1 | - | Device 16._dacp._tcp.local | - | Device 16._dacp._tcp.local. | NSEC/47 | Device 16._dacp._tcp.local. AAAA | [2001:db8::a]:5353@capture | instance NSEC lists only missing address types (inverted bitmap) | - | -
 query-rate-limit | warning | RFC 6762 §5.2 | MUST | enumeration | - | _services._dns-sd._udp.local. | PTR/12 | - | 192.0.2.1:5353 | asked 3 times in 60.797 s, as little as 102 ms apart (at least 1 s, then doubling) | - | -
 query-rate-limit | warning | RFC 6762 §5.2 | MUST | enumeration | - | _services._dns-sd._udp.local. | PTR/12 | - | [fe80::1]:5353 | asked 3 times in 60.798 s, as little as 103 ms apart (at least 1 s, then doubling) | - | -
+srv-priority-weight | info | RFC 6763 §5 | SHOULD | Device 27._googlezone._tcp.local | - | Device 27._googlezone._tcp.local. | SRV/33 | 610 47 10001 host-2.local. | 192.0.2.8:5353@capture | priority 610, weight 47 on the only SRV; want 0 | - | -
+srv-priority-weight | info | RFC 6763 §5 | SHOULD | Device 27._googlezone._tcp.local | - | Device 27._googlezone._tcp.local. | SRV/33 | 610 47 10001 host-2.local. | [fe80::10]:5353%capture | priority 610, weight 47 on the only SRV; want 0 | - | -
 srv-target | info | RFC 2782 | - | Device 4._avmnexus._tcp.local | - | Device 4._avmnexus._tcp.local. | SRV/33 | 0 0 49000 host-15.box. | 192.0.2.13:5353@capture | target needs unicast DNS | - | -
 srv-target | info | RFC 2782 | - | Device 4._avmnexus._tcp.local | - | Device 4._avmnexus._tcp.local. | SRV/33 | 0 0 49000 host-15.box. | [fe80::1d]:5353%capture | target needs unicast DNS | - | -
 srv-target | info | RFC 2782 | - | Device 4._fbox._tcp.local | - | Device 4._fbox._tcp.local. | SRV/33 | 0 0 49000 host-15.box. | 192.0.2.13:5353@capture | target needs unicast DNS | - | -

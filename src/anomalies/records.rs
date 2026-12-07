@@ -439,6 +439,93 @@ pub(super) fn check_srv_target(service_id: &str, rec: &RawRecord, out: &mut Vec<
     }
 }
 
+/// `srv-priority-weight`: an instance whose live SRV rows carry one
+/// distinct SRV (copies heard on several interfaces or families count once)
+/// with a non-zero priority or weight, one finding per row. RFC 6763 §5
+/// asks a lone SRV for zero in both; several distinct SRVs are the case
+/// the fields exist for, so they stay quiet. Malformed rows are
+/// `srv-target`'s. Common stacks (mDNSResponder, Avahi, ...) always send
+/// zero and no resolver acts on either field, so a non-zero value is
+/// harmless and mostly marks a device running a stack of its own.
+pub(super) fn check_srv_priority_weight(
+    service_id: &str,
+    rows: &[&RawRecord],
+    now: Instant,
+    out: &mut Vec<Anomaly>,
+) {
+    let srvs: Vec<(&RawRecord, SrvFields)> = rows
+        .iter()
+        .copied()
+        .filter(|r| r.rtype == rtype::SRV && is_live(r, now))
+        .filter_map(|r| srv_fields(&r.rdata).map(|f| (r, f)))
+        .collect();
+    let Some((_, first)) = srvs.first() else {
+        return;
+    };
+    if srvs.iter().any(|(_, f)| f != first) {
+        return;
+    }
+    let SrvFields {
+        priority, weight, ..
+    } = *first;
+    let mut nonzero = Vec::new();
+    if priority != 0 {
+        nonzero.push(format!("priority {priority}"));
+    }
+    if weight != 0 {
+        nonzero.push(format!("weight {weight}"));
+    }
+    if nonzero.is_empty() {
+        return;
+    }
+    let message = format!("{} on the only SRV; want 0", nonzero.join(", "));
+    for (rec, _) in &srvs {
+        out.push(Anomaly {
+            host: None,
+            kind: AnomalyKind::SrvPriorityWeight,
+            severity: Severity::Info,
+            service: service_id.to_string(),
+            record_name: Some(rec.name.clone()),
+            rtype: Some(rec.rtype),
+            rtype_str: Some(rec.rtype_str.clone()),
+            rdata: Some(rec.rdata.clone()),
+            source: Some(rec.source_label()),
+            message: message.clone(),
+            rfc: "RFC 6763 §5",
+            requirement: "SHOULD",
+            response: None,
+            responders: Vec::new(),
+        });
+    }
+}
+
+/// An SRV's data, its target folded for comparison (ASCII only,
+/// RFC 6762 §16).
+#[derive(PartialEq)]
+struct SrvFields {
+    priority: u16,
+    weight: u16,
+    port: u16,
+    target: String,
+}
+
+/// `None` for rdata `srv-target` calls malformed.
+fn srv_fields(rdata: &str) -> Option<SrvFields> {
+    let parts: Vec<&str> = rdata.split_whitespace().collect();
+    let [priority, weight, port, target @ ..] = parts.as_slice() else {
+        return None;
+    };
+    if target.is_empty() {
+        return None;
+    }
+    Some(SrvFields {
+        priority: priority.parse().ok()?,
+        weight: weight.parse().ok()?,
+        port: port.parse().ok()?,
+        target: target.join(" ").trim_end_matches('.').to_ascii_lowercase(),
+    })
+}
+
 pub(super) fn srv_anomaly_info(service_id: &str, rec: &RawRecord, message: &str) -> Anomaly {
     Anomaly {
         host: None,

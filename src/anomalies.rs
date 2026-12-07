@@ -141,6 +141,7 @@ pub enum AnomalyKind {
     NoFlush,
     TxtOversize,
     SrvTarget,
+    SrvPriorityWeight,
     TypeFormat,
     EnumSubtype,
     ConflictingAnswers,
@@ -154,7 +155,7 @@ pub enum AnomalyKind {
 impl AnomalyKind {
     /// Every kind, in declaration order: the `--no-<kind>` flags are
     /// generated from it (#506).
-    pub const ALL: [AnomalyKind; 22] = [
+    pub const ALL: [AnomalyKind; 23] = [
         AnomalyKind::UnresolvedSrvTarget,
         AnomalyKind::UnicastStyleResponse,
         AnomalyKind::UnsupportedType,
@@ -169,6 +170,7 @@ impl AnomalyKind {
         AnomalyKind::NoFlush,
         AnomalyKind::TxtOversize,
         AnomalyKind::SrvTarget,
+        AnomalyKind::SrvPriorityWeight,
         AnomalyKind::TypeFormat,
         AnomalyKind::EnumSubtype,
         AnomalyKind::ConflictingAnswers,
@@ -195,6 +197,7 @@ impl AnomalyKind {
             AnomalyKind::NoFlush => "no-flush",
             AnomalyKind::TxtOversize => "txt-oversize",
             AnomalyKind::SrvTarget => "srv-target",
+            AnomalyKind::SrvPriorityWeight => "srv-priority-weight",
             AnomalyKind::TypeFormat => "type-format",
             AnomalyKind::EnumSubtype => "enum-subtype",
             AnomalyKind::ConflictingAnswers => "conflicting-answers",
@@ -674,6 +677,7 @@ pub fn analyze_observations(
             }
         }
         check_ttl_stable(&own_rows, &service_id, now, &mut out);
+        check_srv_priority_weight(&service_id, &own_rows, now, &mut out);
     }
 
     for (service, rec) in &snap.sightings {
