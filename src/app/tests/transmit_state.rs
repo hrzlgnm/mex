@@ -159,7 +159,11 @@ fn hold_drops_expired_maintenance_summaries_and_keeps_live_attempts() {
         "no cache maintenance shown for it"
     );
     assert!(app.scheduler.maintenance_rows().is_empty());
-    assert_eq!(app.maintenance_overdue(), 0);
+    assert_eq!(
+        app.schedule_tally(&app.build_interest_index())
+            .refresh_overdue,
+        0
+    );
 }
 
 #[test]

@@ -521,6 +521,25 @@ impl Scheduler {
     }
 }
 
+/// The scheduler overlay's sections counted (`App::schedule_tally`,
+/// #652): one count per timer word, with what the diagnostics overlay
+/// shows beside each.
+#[derive(Default)]
+pub(super) struct ScheduleTally {
+    pub(super) continuous: usize,
+    /// The soonest due among the continuous rows.
+    pub(super) continuous_next_due: Option<Instant>,
+    /// Each continuous row's continuous-query interval: the base
+    /// query's backoff, also for a row an interface startup puts here.
+    pub(super) continuous_intervals: Vec<Duration>,
+    pub(super) paused: usize,
+    pub(super) refresh: usize,
+    /// Cache-refresh rows due now or earlier.
+    pub(super) refresh_overdue: usize,
+    /// Cache-refresh rows by attempts spent: one, two, three, four.
+    pub(super) refresh_misses: [usize; 4],
+}
+
 /// A continuous query as the pass index holds it (#548): the map's own
 /// key (the places that key by it: candidates, interface startups) and
 /// the entry.
@@ -686,34 +705,10 @@ impl App {
             .iter()
             .map(|(k, e)| (Scheduler::provenance_key(&k.0, k.1), e.qname.as_str()))
             .collect();
-        let mut keys: HashSet<(String, u16)> =
-            self.scheduler.query_history.keys().cloned().collect();
-        for (name, rtype) in self.scheduler.maintenance.keys() {
-            keys.insert(Scheduler::provenance_key(name, *rtype));
-        }
-        for (name, rtype) in self.scheduler.continuous.keys() {
-            keys.insert(Scheduler::provenance_key(name, *rtype));
-        }
-        // Projected cache refreshes close the gap #550 opened: held
-        // rows refresh at 80% of TTL while none of the maps above
-        // knows them yet.
-        for key in index.projected.keys() {
-            keys.insert(key.clone());
-        }
-        let mut rows: Vec<(RowKey, SchedulerRow)> = keys
+        let mut rows: Vec<(RowKey, SchedulerRow)> = self
+            .listed_interests(&index)
             .into_iter()
-            .filter_map(|key| {
-                let view = self.interest_view_indexed(&key, &index);
-                // DUE's rule (#509): "expired" is only for a lapsed local
-                // demand; an interest mex never scheduled has nothing to
-                // say about the plan and is left out entirely.
-                let had_local_demand = view
-                    .state
-                    .as_ref()
-                    .is_some_and(|s| s.transmitted.is_some() || s.suppressed.is_some());
-                if view.timer == TimerKind::Expired && !had_local_demand {
-                    return None;
-                }
+            .map(|(key, view)| {
                 let name = wire_names
                     .get(&key)
                     .copied()
@@ -738,8 +733,8 @@ impl App {
                     // right behind what discovery asks now.
                     "paused" => 1,
                     "cache refresh" => 2,
-                    // Never-scheduled interests are filtered out above;
-                    // the arm only keeps the match total.
+                    // Never-scheduled interests are left out of the
+                    // listing; the arm only keeps the match total.
                     _ => 3,
                 };
                 let row = SchedulerRow {
@@ -751,7 +746,7 @@ impl App {
                     ifaces: view.continuous_ifaces.clone(),
                     qu_ifaces: view.startup_qu_ifaces.clone(),
                 };
-                Some((
+                (
                     RowKey {
                         section,
                         due: view.next_due,
@@ -760,7 +755,7 @@ impl App {
                         rtype: key.1,
                     },
                     row,
-                ))
+                )
             })
             .collect();
         // Sections in plan order (#548): what discovery asks, what the
@@ -771,6 +766,78 @@ impl App {
         // deterministic when everything else ties.
         rows.sort_by(|a, b| cmp_row_key(&a.0, &b.0));
         rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// Every interest the scheduler overlay lists, with its view: the
+    /// query provenance, the maintenance summary, the continuous schedule
+    /// and every projected cache refresh, less the interests mex never
+    /// scheduled. The overlay's rows and the schedule tally both read it,
+    /// so diagnostics and the dump count what the sections list (#652).
+    fn listed_interests(&self, index: &InterestIndex<'_>) -> Vec<((String, u16), InterestView)> {
+        let mut keys: HashSet<(String, u16)> =
+            self.scheduler.query_history.keys().cloned().collect();
+        for (name, rtype) in self.scheduler.maintenance.keys() {
+            keys.insert(Scheduler::provenance_key(name, *rtype));
+        }
+        for (name, rtype) in self.scheduler.continuous.keys() {
+            keys.insert(Scheduler::provenance_key(name, *rtype));
+        }
+        // Projected cache refreshes close the gap #550 opened: held
+        // rows refresh at 80% of TTL while none of the maps above
+        // knows them yet.
+        for key in index.projected.keys() {
+            keys.insert(key.clone());
+        }
+        keys.into_iter()
+            .filter_map(|key| {
+                let view = self.interest_view_indexed(&key, index);
+                // DUE's rule (#509): "expired" is only for a lapsed local
+                // demand; an interest mex never scheduled has nothing to
+                // say about the plan and is left out entirely.
+                let had_local_demand = view
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| s.transmitted.is_some() || s.suppressed.is_some());
+                (view.timer != TimerKind::Expired || had_local_demand).then_some((key, view))
+            })
+            .collect()
+    }
+
+    /// The scheduler overlay's sections counted (#652), before its quick
+    /// filter: what the diagnostics overlay and the state dump report,
+    /// over the pass index the caller built.
+    pub(super) fn schedule_tally(&self, index: &InterestIndex<'_>) -> ScheduleTally {
+        let listed = self.listed_interests(index);
+        // Read after the views: a projected refresh past its point is
+        // clamped to the instant its view was taken, and is overdue.
+        let now = Instant::now();
+        let mut tally = ScheduleTally::default();
+        for (key, view) in listed {
+            match view.timer {
+                TimerKind::Continuous => {
+                    tally.continuous += 1;
+                    if let Some(due) = view.next_due {
+                        tally.continuous_next_due =
+                            Some(tally.continuous_next_due.map_or(due, |d| d.min(due)));
+                    }
+                    if let Some(c) = index.continuous.get(&key) {
+                        tally.continuous_intervals.push(c.entry.interval);
+                    }
+                }
+                TimerKind::Paused => tally.paused += 1,
+                TimerKind::Maintenance => {
+                    tally.refresh += 1;
+                    if view.next_due.is_some_and(|due| now >= due) {
+                        tally.refresh_overdue += 1;
+                    }
+                    if view.attempt > 0 {
+                        tally.refresh_misses[usize::from(view.attempt.min(4) - 1)] += 1;
+                    }
+                }
+                TimerKind::Expired => {}
+            }
+        }
+        tally
     }
 
     /// Live scheduler summary for the overlay's title (#548): whether
