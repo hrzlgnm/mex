@@ -780,14 +780,7 @@ impl App {
     /// records, per interface, as when each held its copies.
     pub(super) fn known_ptrs(&self, owner: &str) -> Vec<browse::KnownAnswer> {
         let rows = self
-            .services
-            .iter()
-            .map(|s| (&s.instance, &s.service_type))
-            .chain(
-                self.unresolved_instances
-                    .iter()
-                    .map(|p| (&p.instance, &p.service_type)),
-            )
+            .listed_instances()
             .filter(|(_, service_type)| service_type.eq_ignore_ascii_case(owner))
             .flat_map(|(instance, service_type)| {
                 self.records.instance_ptrs(instance, service_type)
@@ -2332,17 +2325,7 @@ impl App {
         let named = |inst: &str, ty: &str| {
             anomalies::name_key(&browse::instance_name(inst, ty)) == instance
         };
-        for (inst, ty) in self
-            .services
-            .iter()
-            .map(|s| (&s.instance, &s.service_type))
-            .chain(
-                self.unresolved_instances
-                    .iter()
-                    .map(|p| (&p.instance, &p.service_type)),
-            )
-            .filter(|(inst, ty)| named(inst, ty))
-        {
+        for (inst, ty) in self.listed_instances().filter(|(inst, ty)| named(inst, ty)) {
             rows.extend(self.records.instance_ptrs(inst, ty));
         }
         rows
@@ -2365,16 +2348,7 @@ impl App {
     /// a tick quadratic in the services.
     pub(super) fn build_candidate_index(&self) -> CandidateIndex<'_> {
         let mut entries: HashMap<String, Vec<(&str, &str)>> = HashMap::new();
-        for (inst, ty) in self
-            .services
-            .iter()
-            .map(|s| (s.instance.as_str(), s.service_type.as_str()))
-            .chain(
-                self.unresolved_instances
-                    .iter()
-                    .map(|p| (p.instance.as_str(), p.service_type.as_str())),
-            )
-        {
+        for (inst, ty) in self.listed_instances() {
             entries
                 .entry(anomalies::name_key(&browse::instance_name(inst, ty)))
                 .or_default()
@@ -2552,39 +2526,15 @@ impl App {
     }
 
     /// The live unique answers for `key` still before their 80%-TTL
-    /// maintenance window. The instance's SRV/TXT rows count as the views
-    /// show them (#461), the service's PTR rows and the hosts' rows as
-    /// the views show them (#460, #462): one denied everywhere never
-    /// did, one parked with no service to claim it waits for its SRV.
+    /// maintenance window, out of the rows filed under the question's
+    /// name (#648). Only rows a view shows count (`shows_row`): a row
+    /// denied everywhere never did (#460, #461, #462), and one parked with
+    /// no service to claim it waits for its SRV.
     fn fresh_unique_answers<'s>(
         &'s self,
         key: &'s (String, u16),
     ) -> impl Iterator<Item = &'s browse::RawRecord> + 's {
-        // Unresolved instances count too: they already drive SRV/TXT
-        // interest (`desired_continuous`) before their SRV arrives.
-        let mut own: Vec<&'s browse::RawRecord> = self
-            .services
-            .iter()
-            .flat_map(|s| {
-                let mut rows: Vec<&'s browse::RawRecord> =
-                    self.records.instance_ptrs(&s.instance, &s.service_type);
-                rows.extend(
-                    self.records
-                        .instance_rows(&service_key(&s.instance, &s.service_type)),
-                );
-                rows
-            })
-            .collect();
-        own.extend(
-            self.unresolved_instances
-                .iter()
-                .flat_map(|p| self.unresolved_answers(p)),
-        );
-        let hosts = self
-            .records
-            .host_records()
-            .filter(|r| self.host_family_shown(&anomalies::host_id(&r.name), r.rtype));
-        let fresh = |r: &&browse::RawRecord| {
+        let fresh = |r: &browse::RawRecord| {
             if !is_unique_answer(r)
                 || r.ttl == 0
                 || r.rtype != key.1
@@ -2595,7 +2545,52 @@ impl App {
             let elapsed = r.ttl_elapsed_secs();
             !in_maintenance_window(elapsed, r.ttl)
         };
-        own.into_iter().chain(hosts).filter(fresh)
+        // Freshness first: the view check walks the listed instances.
+        self.records
+            .rows_named(&key.0)
+            .into_iter()
+            .filter(move |(_, r)| fresh(r))
+            .filter(|(store, r)| self.shows_row(*store, r))
+            .map(|(_, r)| r)
+    }
+
+    /// Every service's and unresolved instance's (instance, service type).
+    fn listed_instances(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.services
+            .iter()
+            .map(|s| (s.instance.as_str(), s.service_type.as_str()))
+            .chain(
+                self.unresolved_instances
+                    .iter()
+                    .map(|p| (p.instance.as_str(), p.service_type.as_str())),
+            )
+    }
+
+    /// Whether a view shows `rec`, filed in `store`: a PTR or subtype PTR
+    /// naming a service's or unresolved instance's instance, that
+    /// instance's own rows (unresolved instances already drive SRV/TXT
+    /// interest, `desired_continuous`), or a host row whose family a
+    /// service shows.
+    fn shows_row(&self, store: cache::Store, rec: &browse::RawRecord) -> bool {
+        match store {
+            cache::Store::Ptr | cache::Store::Subtypes => {
+                let owner = (store == cache::Store::Ptr).then(|| anomalies::name_key(&rec.name));
+                let named = cache::ptr_row_instance(rec);
+                self.listed_instances()
+                    .any(|(i, t)| cache::ptr_names(owner.as_deref(), &named, i, t))
+            }
+            cache::Store::Instances => {
+                let name = rec.name.trim_end_matches('.');
+                self.listed_instances().any(|(i, t)| {
+                    browse::instance_name(i, t)
+                        .trim_end_matches('.')
+                        .eq_ignore_ascii_case(name)
+                })
+            }
+            cache::Store::Hosts => {
+                self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype)
+            }
+        }
     }
 }
 
