@@ -34,10 +34,10 @@ pub(super) fn draw_diagnostics_overlay(
         .min(key_cap) as u16;
 
     // Horizontal pan: the key column stays frozen while values shift left
-    // by `hscroll` grapheme clusters. Clamp to the widest value's pan
-    // limit so panning stops at the end of the text. The value column is
-    // what the two borders, the key column and the table's one-cell
-    // column spacing leave.
+    // by `hscroll` grapheme clusters, each stopping at its own end. The
+    // offset is clamped to the widest value's pan limit, so it stops at
+    // that value's end. The value column is what the two borders, the key
+    // column and the table's one-cell column spacing leave.
     let value_w = area.width.saturating_sub(key_w + 3);
     let max_pan = rows
         .iter()
@@ -62,7 +62,7 @@ pub(super) fn draw_diagnostics_overlay(
             } else {
                 Row::new(vec![
                     Cell::from(format!(" {k}")).style(key_style),
-                    Cell::from(shift_str(&v, hscroll)).style(val_style),
+                    Cell::from(pan_cell(&v, hscroll, value_w)).style(val_style),
                 ])
             }
         })

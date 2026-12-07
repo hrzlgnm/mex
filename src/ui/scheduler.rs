@@ -122,11 +122,10 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App, body: Rect) {
                     .style(section_style),
             );
         }
-        let ifaces = Cell::from(shift_str(
+        let ifaces = Cell::from(pan_cell(
             ifaces_text,
-            hscroll
-                .saturating_sub(name_pan)
-                .min(pan_of(ifaces_text, ifaces_w)),
+            hscroll.saturating_sub(name_pan),
+            ifaces_w,
         ))
         .style(Style::default().fg(Color::Gray));
         // Green marks a deadline. A row without one (paused, lapsed, or
@@ -141,7 +140,7 @@ pub(super) fn draw_scheduler_overlay(frame: &mut Frame, app: &App, body: Rect) {
                 Cell::from(r.rtype_str.clone()),
                 // The first column to pan; the IFACES list follows once
                 // the names reach their end.
-                Cell::from(shift_str(&r.name, hscroll.min(pan_of(&r.name, name_w)))),
+                Cell::from(pan_cell(&r.name, hscroll, name_w)),
                 due,
                 Cell::from(r.attempt.clone()),
                 ifaces,

@@ -389,6 +389,14 @@ fn shift_str(s: &str, skip: usize) -> String {
     }
 }
 
+/// A panned overlay cell: `text` shifted by the overlay's `hscroll`
+/// grapheme clusters, but no further than its own pan limit at `width`
+/// display cells, so a short cell stops with its end in view while longer
+/// ones pan on. Every overlay that pans draws its cells through this.
+fn pan_cell(text: &str, hscroll: usize, width: u16) -> String {
+    shift_str(text, hscroll.min(pan_of(text, width)))
+}
+
 /// Severity color shared by markers, badges and finding rows.
 fn severity_color(s: crate::anomalies::Severity) -> Color {
     match s {
@@ -1227,6 +1235,28 @@ mod tests {
         let coder = "ab\u{1f469}\u{200d}\u{1f4bb}";
         assert_eq!(pan_of(coder, 1), 2);
         assert_eq!(shift_str(coder, 2), "\u{1f469}\u{200d}\u{1f4bb}");
+    }
+
+    #[test]
+    fn a_panned_cell_stops_at_its_own_end() {
+        // Fits: never moves, at any offset.
+        assert_eq!(pan_cell("abc", 0, 5), "abc");
+        assert_eq!(pan_cell("abc", 7, 5), "abc");
+        // Longer: pans by the offset up to its own limit, then holds there.
+        assert_eq!(pan_cell("abcdefgh", 0, 5), "abcdefgh");
+        assert_eq!(pan_cell("abcdefgh", 2, 5), "cdefgh");
+        assert_eq!(pan_cell("abcdefgh", 3, 5), "defgh");
+        assert_eq!(pan_cell("abcdefgh", 4, 5), "defgh");
+        assert_eq!(pan_cell("abcdefgh", 1000, 5), "defgh");
+        // Whole clusters: the limit keeps the two-cell 👩‍💻 whole in view.
+        let coder = "ab\u{1f469}\u{200d}\u{1f4bb}";
+        assert_eq!(pan_cell(coder, 1, 2), "b\u{1f469}\u{200d}\u{1f4bb}");
+        assert_eq!(pan_cell(coder, 9, 2), "\u{1f469}\u{200d}\u{1f4bb}");
+        assert_eq!(pan_cell(coder, 9, 1), "\u{1f469}\u{200d}\u{1f4bb}");
+        // No room: the last cluster; no text: nothing.
+        assert_eq!(pan_cell("hello", 9, 0), "o");
+        assert_eq!(pan_cell("", 0, 0), "");
+        assert_eq!(pan_cell("", 9, 5), "");
     }
 
     #[test]

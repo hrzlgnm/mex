@@ -77,31 +77,24 @@ pub(super) fn draw_address_book_overlay(frame: &mut Frame, app: &App, body: Rect
     let mut body: Vec<Row> = Vec::with_capacity(total);
     for (entry, text) in entries.iter().zip(&entry_texts) {
         body.push(
-            Row::new(vec![Cell::from(shift_str(
-                text,
-                hscroll.min(pan_of(text, inner)),
-            ))
-            .column_span(3)])
+            Row::new(vec![
+                Cell::from(pan_cell(text, hscroll, inner)).column_span(3)
+            ])
             .style(section_style),
         );
         for owner in &entry.owners {
             let source = entry.source_text(owner);
             body.push(
                 Row::new(vec![
-                    Cell::from(shift_str(
-                        &owner.name,
-                        hscroll.min(pan_of(&owner.name, name_w)),
-                    ))
-                    .style(if owner.own {
+                    Cell::from(pan_cell(&owner.name, hscroll, name_w)).style(if owner.own {
                         Style::default().fg(Color::White)
                     } else {
                         Style::default().fg(Color::Gray)
                     }),
-                    Cell::from(shift_str(
+                    Cell::from(pan_cell(
                         &source,
-                        hscroll
-                            .saturating_sub(name_pan)
-                            .min(pan_of(&source, source_w)),
+                        hscroll.saturating_sub(name_pan),
+                        source_w,
                     ))
                     .style(Style::default().fg(Color::Gray)),
                     Cell::from(owner.basis()).style(Style::default().fg(Color::Gray)),
