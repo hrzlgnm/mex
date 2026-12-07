@@ -274,3 +274,148 @@ fn a_record_on_a_name_both_instance_and_host_reaches_its_service() {
     );
     assert_eq!(marked_by(&mut app, hinfo), ["Main"]);
 }
+
+/// A goodbye (TTL 0) copy of `rec`.
+fn goodbye(mut rec: browse::RawRecord) -> browse::RawRecord {
+    rec.ttl = 0;
+    rec
+}
+
+#[test]
+fn a_goodbye_marks_the_services_its_names_reach() {
+    // #661: by the record's own name and a PTR's target, each matched as
+    // a full instance name, a host (last-known or live alternate SRV
+    // target) or a bare instance label.
+    let mut app = hosts_app();
+    let a = goodbye(raw_record("TEST.local.", rtype::A, "A", "192.168.1.9", 120));
+    assert_eq!(marked_by(&mut app, a), ["Alt", "Lapsed", "Main"]);
+    let txt = goodbye(raw_record(
+        "Other._HTTP._tcp.local.",
+        rtype::TXT,
+        "TXT",
+        "a=b",
+        120,
+    ));
+    assert_eq!(marked_by(&mut app, txt), ["Other"]);
+    let ptr = goodbye(ptr("MOVED"));
+    assert_eq!(marked_by(&mut app, ptr), ["Moved"]);
+    let bare = goodbye(raw_record("main.", rtype::A, "A", "192.168.1.30", 120));
+    assert_eq!(marked_by(&mut app, bare), ["Main"]);
+    let stranger = goodbye(raw_record(
+        "nobody.local.",
+        rtype::A,
+        "A",
+        "192.168.1.31",
+        120,
+    ));
+    assert!(marked_by(&mut app, stranger).is_empty());
+}
+
+#[test]
+fn a_goodbye_naming_a_lapsed_service_sends_it_gone() {
+    // A service never enumerated, its only SRV lapsed: the next goodbye
+    // naming it, by full instance name or bare label, sends it gone; one
+    // naming another service leaves it.
+    for name in ["Solo._http._tcp.local.", "SOLO."] {
+        let mut app = App::new().unwrap();
+        let mut srv = srv("Solo", "solo.local", 120);
+        srv.received_at = Instant::now() - Duration::from_secs(200);
+        ingest(&mut app, &srv);
+        assert!(service_of(&app, "Solo").is_active);
+        ingest(
+            &mut app,
+            &goodbye(raw_record(
+                "Else._http._tcp.local.",
+                rtype::TXT,
+                "TXT",
+                "",
+                120,
+            )),
+        );
+        assert!(service_of(&app, "Solo").is_active, "{name}: not named");
+        ingest(
+            &mut app,
+            &goodbye(raw_record(name, rtype::TXT, "TXT", "", 120)),
+        );
+        assert!(!service_of(&app, "Solo").is_active, "{name}");
+    }
+}
+
+#[test]
+fn the_instance_list_keeps_its_indexes_through_a_removal() {
+    // Taking an entry out moves the last one into its slot: both the
+    // name and the label index follow it, the label's list in list order.
+    let mut list = Services::default();
+    for (instance, ty) in [
+        ("Main", "_http._tcp.local"),
+        ("main", "_ipp._tcp.local"),
+        ("Other", "_http._tcp.local"),
+        ("MAIN", "_ssh._tcp.local"),
+    ] {
+        list.push(bare_service_of(instance, ty));
+    }
+    assert_eq!(list.by_label("main"), [0, 1, 3]);
+    let gone = list.swap_remove(0);
+    assert_eq!(gone.service_type, "_http._tcp.local");
+    assert_eq!(list.by_label("main"), [0, 1], "MAIN moved into slot 0");
+    assert_eq!(list[0].service_type, "_ssh._tcp.local");
+    assert_eq!(list.by_key("main._ssh._tcp.local"), Some(0));
+    assert_eq!(list.by_key("main._http._tcp.local"), None);
+    assert_eq!(list.by_label("other"), [2]);
+    let gone = list.swap_remove(2);
+    assert_eq!(gone.instance, "Other");
+    assert!(list.by_label("other").is_empty());
+    assert_eq!(list.by_label("main"), [0, 1]);
+}
+
+fn bare_service_of(instance: &str, service_type: &str) -> ServiceEntry {
+    let mut svc = super::view::bare_service(instance, "", 0);
+    svc.service_type = service_type.to_string();
+    svc
+}
+
+#[test]
+fn a_goodbye_naming_several_services_sends_only_the_first_gone() {
+    // A bare label two lapsed services share: as before #661, the
+    // first in list order goes gone, the other stays until eviction.
+    let mut app = App::new().unwrap();
+    for ty in ["_http._tcp.local", "_ipp._tcp.local"] {
+        let mut srv = raw_record(
+            &format!("Solo.{ty}."),
+            rtype::SRV,
+            "SRV",
+            "0 0 80 solo.local.",
+            120,
+        );
+        srv.received_at = Instant::now() - Duration::from_secs(200);
+        ingest(&mut app, &srv);
+    }
+    ingest(
+        &mut app,
+        &goodbye(raw_record("solo.", rtype::TXT, "TXT", "", 120)),
+    );
+    let active: Vec<(&str, bool)> = app
+        .services
+        .iter()
+        .map(|s| (s.service_type.as_str(), s.is_active))
+        .collect();
+    assert_eq!(
+        active,
+        [("_http._tcp.local", false), ("_ipp._tcp.local", true)]
+    );
+}
+
+#[test]
+fn a_goodbye_for_the_root_name_marks_services_that_name_no_host() {
+    // An SRV whose target is the root (RFC 6763 §6.1's "service not
+    // available") names no host: a goodbye whose name or PTR target is
+    // the root reaches that service, and no service on a real host.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &srv("Down", "", 120));
+    ingest(&mut app, &srv("Up", "up.local", 120));
+    assert_eq!(service_of(&app, "Down").hostname, ".");
+    let rooted = goodbye(raw_record(".", rtype::A, "A", "192.168.1.40", 120));
+    assert_eq!(marked_by(&mut app, rooted), ["Down"]);
+    let ptr = goodbye(raw_record("_http._tcp.local.", rtype::PTR, "PTR", ".", 120));
+    assert_eq!(marked_by(&mut app, ptr), ["Down"]);
+}

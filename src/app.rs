@@ -1141,6 +1141,10 @@ impl InstanceEntry for UnresolvedInstance {
 pub(super) struct InstanceList<T> {
     list: Vec<T>,
     by_key: HashMap<String, usize>,
+    /// The entries by bare instance label (`escape_label`, ASCII case
+    /// folded), each label's in list order: several types can share one
+    /// (#661).
+    by_label: HashMap<String, Vec<usize>>,
 }
 
 /// The services (#656).
@@ -1154,6 +1158,7 @@ impl<T> Default for InstanceList<T> {
         Self {
             list: Vec::new(),
             by_key: HashMap::new(),
+            by_label: HashMap::new(),
         }
     }
 }
@@ -1169,22 +1174,47 @@ impl<T: InstanceEntry> InstanceList<T> {
         Self::key(entry.instance(), entry.service_type())
     }
 
+    /// The label index key: the bare instance label in presentation
+    /// form, ASCII case folded.
+    fn label_of(entry: &T) -> String {
+        crate::browse::escape_label(entry.instance()).to_ascii_lowercase()
+    }
+
     /// Append `entry`, returning its index.
     pub(super) fn push(&mut self, entry: T) -> usize {
         let i = self.list.len();
         let previous = self.by_key.insert(Self::key_of(&entry), i);
         // Callers push only after `position` missed this key.
         debug_assert!(previous.is_none(), "two entries share one key");
+        self.by_label
+            .entry(Self::label_of(&entry))
+            .or_default()
+            .push(i);
         self.list.push(entry);
         i
     }
 
     /// Take entry `i` out; the last entry moves into its place.
     pub(super) fn swap_remove(&mut self, i: usize) -> T {
+        let last = self.list.len() - 1;
         let entry = self.list.swap_remove(i);
         self.by_key.remove(&Self::key_of(&entry));
+        let label = Self::label_of(&entry);
+        if let Some(at) = self.by_label.get_mut(&label) {
+            at.retain(|&j| j != i);
+            if at.is_empty() {
+                self.by_label.remove(&label);
+            }
+        }
         if let Some(moved) = self.list.get(i) {
             self.by_key.insert(Self::key_of(moved), i);
+            // The last entry took slot `i`: its label's list keeps list
+            // order, so the moved index goes into its sorted place.
+            if let Some(at) = self.by_label.get_mut(&Self::label_of(moved)) {
+                at.retain(|&j| j != last);
+                let pos = at.partition_point(|&j| j < i);
+                at.insert(pos, i);
+            }
         }
         entry
     }
@@ -1197,6 +1227,12 @@ impl<T: InstanceEntry> InstanceList<T> {
     /// The entry whose full instance name has the name key `key`.
     pub(super) fn by_key(&self, key: &str) -> Option<usize> {
         self.by_key.get(key).copied()
+    }
+
+    /// The entries whose bare instance label (`escape_label`, ASCII case
+    /// folded) is `label`, in list order.
+    pub(super) fn by_label(&self, label: &str) -> &[usize] {
+        self.by_label.get(label).map_or(&[], Vec::as_slice)
     }
 
     /// Whether some entry has the key `key`.
@@ -1215,6 +1251,10 @@ impl<T: InstanceEntry> InstanceList<T> {
             .enumerate()
             .map(|(i, e)| (Self::key_of(e), i))
             .collect();
+        self.by_label.clear();
+        for (i, e) in self.list.iter().enumerate() {
+            self.by_label.entry(Self::label_of(e)).or_default().push(i);
+        }
     }
 }
 

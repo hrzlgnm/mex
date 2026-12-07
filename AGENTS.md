@@ -157,14 +157,14 @@ sighting no longer creates it.
   (`RecordCache::insert` returns the replaced observation, so the SRV
   host-stability rule reads the pre-filing view); nothing seen is
   deleted (#531): every row stays for the session as its owner's
-  last-known observation, shown expired or goodbye. A live record
-  costs the same to ingest whatever the cache holds (#656): a PTR finds
+  last-known observation, shown expired or goodbye. A record costs the
+  same to ingest whatever the cache holds (#656, #661): a PTR finds
   the row it replaces through the per-instance index, a record its
   service or unresolved instance through `app::InstanceList` (the list
-  plus an index by full instance name key, kept by `push` and
-  `swap_remove`). A goodbye (TTL 0) still scans the services
-  (`goodbye_hits`, `mark_goodbye`): it also matches a bare instance
-  label, which that index doesn't key. A service whose PTRs
+  plus indexes by full instance name key and by bare instance label,
+  kept by `push` and `swap_remove`), a goodbye the services it names
+  through those and `App::services_on_host`; only a goodbye for the
+  root name still scans the services. A service whose PTRs
   all lapsed or said goodbye is gone (`ServiceEntry::gone_since`), an
   unresolved instance once its last row lapsed
   (`RecordCache::instance_gone_since`), a host once no live SRV names
