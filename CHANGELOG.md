@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.5.2](https://github.com/hrzlgnm/mex/compare/v3.5.1...v3.5.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* cut displayed text by grapheme cluster, not char ([#638](https://github.com/hrzlgnm/mex/issues/638)) ([cc4a0d3](https://github.com/hrzlgnm/mex/commit/cc4a0d32ea68044ad12a3f8c98b515ba54f77df9))
+* stop each overlay cell's pan at its own end, diagnostics included ([#642](https://github.com/hrzlgnm/mex/issues/642)) ([91181a6](https://github.com/hrzlgnm/mex/commit/91181a6794c43cfabfe271952292f5e29da763a5))
+
+
+### Performance Improvements
+
+* file our own questions through one per-tick map of who claims each name ([#651](https://github.com/hrzlgnm/mex/issues/651)) ([abdc482](https://github.com/hrzlgnm/mex/commit/abdc48216be272a8a6dcad8d047c1ee1aa31fd12))
+* find a question's fresh unique answers by its name ([#649](https://github.com/hrzlgnm/mex/issues/649)) ([3bf219f](https://github.com/hrzlgnm/mex/commit/3bf219fc627137bc3f108d7d3d51e55dc0eabc08))
+* find every question's candidate interfaces in one pass per tick ([#644](https://github.com/hrzlgnm/mex/issues/644)) ([ca9efd3](https://github.com/hrzlgnm/mex/commit/ca9efd3c5a1c0efd5ab7b3030b178f4d865b683f))
+* index each instance's PTR rows in the record cache ([#647](https://github.com/hrzlgnm/mex/issues/647)) ([043c403](https://github.com/hrzlgnm/mex/commit/043c403d58a9f9d0079dfe39647b81ce20ab97eb))
+
+
+### Dependencies
+
+* lock file maintenance ([#645](https://github.com/hrzlgnm/mex/issues/645)) ([71ae511](https://github.com/hrzlgnm/mex/commit/71ae51146f0c85f83bf809a3835dbd8b9a190063))
+* update rust crate serde_json to v1.0.157 ([#640](https://github.com/hrzlgnm/mex/issues/640)) ([5c844d3](https://github.com/hrzlgnm/mex/commit/5c844d3ebcca3347c34da6638682167e45378752))
+
 ## [3.5.1](https://github.com/hrzlgnm/mex/compare/v3.5.0...v3.5.1) (2026-12-06)
 
 
