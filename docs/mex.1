@@ -87,6 +87,12 @@ mDNS/DNS-SD browser. No badges, no finding rows, no (unattributed) entry;
 browsing, querying, the cache and the Hex pane are unchanged.
 \fBF\fR in the TUI turns findings back on.
 .TP
+.B \-\-min\-severity \fISEVERITY\fR
+Hide findings below \fISEVERITY\fR (info, warning or error; default
+info), judged per finding: warning shows warnings and errors, error only
+clear RFC violations. Hidden findings are left out as with
+\fB\-\-no\-\fIKIND\fR, and the two combine.
+.TP
 .B \-\-no\-\fIKIND\fR
 Don't report findings of \fIKIND\fR, the finding kind's identifier (for
 example \-\-no\-multicast\-storm, \-\-no\-ttl\-low); one flag per finding
@@ -316,7 +322,7 @@ carries them, on every service of that host. Findings with no owner go
 under an (unattributed) Hosts entry. A finding row names its kind, the
 message and the cited RFC. The diagnostics overlay (\fBd\fR) shows the
 session's totals. \fB\-\-no\-\fIKIND\fR, \fB\-\-no\-findings\fR and
-\fBF\fR turn findings off. The kinds, with their severity and trigger:
+\fBF\fR turn findings off; \fB\-\-min\-severity\fR hides the lower severities. The kinds, with their severity and trigger:
 .TP
 .B non\-utf8\-name
 warning: a record's name, or a name in its data such as an SRV target, with bytes that aren't valid UTF\-8 (RFC 6762 §16, MUST NOT)

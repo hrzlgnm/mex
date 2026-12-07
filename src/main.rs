@@ -132,10 +132,13 @@ struct FindingFlags {
     disabled: HashSet<anomalies::AnomalyKind>,
     /// `--no-findings` (#537): every finding off, the analyzer skipped.
     none: bool,
+    /// `--min-severity` (#666): findings below it are hidden.
+    min_severity: anomalies::Severity,
 }
 
 impl FindingFlags {
     const NO_FINDINGS: &'static str = "no-findings";
+    const MIN_SEVERITY: &'static str = "min-severity";
 
     fn flag_id(kind: anomalies::AnomalyKind) -> String {
         format!("no-{kind}")
@@ -151,6 +154,9 @@ impl clap::FromArgMatches for FindingFlags {
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
         self.none = matches.get_flag(Self::NO_FINDINGS);
+        if let Some(value) = matches.get_one::<String>(Self::MIN_SEVERITY) {
+            self.min_severity = parse_severity(value);
+        }
         for kind in anomalies::AnomalyKind::ALL {
             if matches.get_flag(&Self::flag_id(kind)) {
                 self.disabled.insert(kind);
@@ -176,6 +182,21 @@ impl clap::Args for FindingFlags {
                          In the TUI, F turns findings back on (and off again).",
                     ),
             )
+            .arg(
+                clap::Arg::new(Self::MIN_SEVERITY)
+                    .long(Self::MIN_SEVERITY)
+                    .value_name("SEVERITY")
+                    .value_parser(SEVERITIES)
+                    .ignore_case(true)
+                    .default_value("info")
+                    .help("Hide findings below this severity")
+                    .long_help(
+                        "Hide findings below this severity, judged per finding: warning shows \
+                         warnings and errors, error only clear RFC violations. Hidden findings \
+                         are left out of every pane, badge, the diagnostics overlay and state \
+                         dumps, as with --no-<kind>; the two combine.",
+                    ),
+            )
             .args(anomalies::AnomalyKind::ALL.map(|kind| {
                 clap::Arg::new(Self::flag_id(kind))
                     .long(Self::flag_id(kind))
@@ -186,6 +207,21 @@ impl clap::Args for FindingFlags {
 
     fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
         Self::augment_args(cmd)
+    }
+}
+
+/// `--min-severity` values, lowest first.
+const SEVERITIES: [&str; 3] = ["info", "warning", "error"];
+
+/// A `--min-severity` value clap already matched against `SEVERITIES`,
+/// ignoring case.
+fn parse_severity(value: &str) -> anomalies::Severity {
+    if value.eq_ignore_ascii_case("error") {
+        anomalies::Severity::Error
+    } else if value.eq_ignore_ascii_case("warning") {
+        anomalies::Severity::Warning
+    } else {
+        anomalies::Severity::Info
     }
 }
 
@@ -202,6 +238,14 @@ fn apply_finding_flags(app: &mut app::App, args: &Args) {
         log::info!("mex: findings disabled: {}", names.join(", "));
     }
     app.set_disabled_findings(disabled.clone());
+    let min = args.findings.min_severity;
+    if min != anomalies::Severity::Info {
+        log::info!(
+            "mex: findings below {} hidden (--min-severity)",
+            min.as_str()
+        );
+    }
+    app.set_min_severity(min);
 }
 
 fn parse_replay_speed(value: &str) -> Result<f64, String> {
@@ -391,6 +435,43 @@ mod tests {
     fn findings_are_on_by_default_and_no_findings_turns_them_all_off() {
         assert!(findings_on(&["mex"]));
         assert!(!findings_on(&["mex", "--no-findings"]));
+    }
+
+    fn min_severity(argv: &[&str]) -> anomalies::Severity {
+        let mut app = app::App::new().unwrap();
+        apply_finding_flags(&mut app, &Args::try_parse_from(argv).unwrap());
+        app.min_severity()
+    }
+
+    #[test]
+    fn min_severity_defaults_to_info() {
+        assert_eq!(min_severity(&["mex"]), anomalies::Severity::Info);
+    }
+
+    #[test]
+    fn min_severity_takes_each_severity_in_any_case() {
+        for (value, want) in [
+            ("info", anomalies::Severity::Info),
+            ("warning", anomalies::Severity::Warning),
+            ("Warning", anomalies::Severity::Warning),
+            ("ERROR", anomalies::Severity::Error),
+        ] {
+            assert_eq!(
+                min_severity(&["mex", "--min-severity", value]),
+                want,
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_min_severity_is_refused_listing_the_values() {
+        let err = Args::try_parse_from(["mex", "--min-severity", "loud"])
+            .unwrap_err()
+            .to_string();
+        for value in ["info", "warning", "error"] {
+            assert!(err.contains(value), "{err}");
+        }
     }
 
     #[test]

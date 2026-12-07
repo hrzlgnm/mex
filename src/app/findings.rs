@@ -272,8 +272,12 @@ impl App {
             &self.own_sends,
             &address_queries,
         );
-        // Kinds turned off with `--no-<kind>` (#506).
-        found.retain(|a| !self.disabled_findings.contains(&a.kind));
+        // Kinds turned off with `--no-<kind>` (#506), and findings below
+        // `--min-severity` (#666).
+        found.retain(|a| {
+            !self.disabled_findings.contains(&a.kind)
+                && a.severity.rank() >= self.min_severity.rank()
+        });
         // Every finding a claimed host owns moves to that host's header and
         // keeps the host it is about (#489): an alternate SRV target has no
         // header of its own. A service id that happens to equal a host id

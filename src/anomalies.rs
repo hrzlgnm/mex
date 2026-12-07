@@ -102,8 +102,9 @@ pub(crate) use rate::MIN_GAP;
 
 /// Severity of an anomaly: errors are clear RFC violations, warnings are
 /// likely misconfigurations, informational notes are observations.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Severity {
+    #[default]
     Info,
     Warning,
     Error,
