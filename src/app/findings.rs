@@ -4,6 +4,15 @@
 use super::*;
 use crate::browse::rtype;
 
+/// One owner's findings from the last analysis, as the Hosts quick
+/// filter searches them (#669): their text (kind, severity, scope,
+/// message, RFC, requirement, record, rdata, source) and their sources
+/// as the `(unattributed)` row names them by device (its only reader).
+pub(super) struct OwnerFindings {
+    pub(super) text: Vec<String>,
+    pub(super) sources: Vec<String>,
+}
+
 impl App {
     /// Nerd Font level icon for an anomaly severity, shown in place of the
     /// severity word in diagnostics keys. FontAwesome subset (single cell in
@@ -57,8 +66,7 @@ impl App {
         // plain browser costs no analysis per frame.
         if !self.findings_enabled {
             self.unattributed_findings.set(false);
-            self.unattributed_text.borrow_mut().clear();
-            self.unattributed_sources.borrow_mut().clear();
+            self.finding_text.borrow_mut().clear();
             return Vec::new();
         }
         // Service views over the cache (#460, #461): each service's
@@ -311,35 +319,40 @@ impl App {
                 .iter()
                 .any(|a| a.service == anomalies::UNATTRIBUTED_SERVICE),
         );
-        *self.unattributed_sources.borrow_mut() = found
-            .iter()
-            .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)
-            .filter_map(|a| a.source.clone())
-            .collect();
-        // Each finding's scope as its row shows it (`TXT name`, `QRY …`,
-        // `= rdata` where identities repeat), counted over the same
-        // findings the `(unattributed)` pane lists.
-        let counts = anomalies::identity_counts(
-            found
-                .iter()
-                .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE),
-        );
-        *self.unattributed_text.borrow_mut() = found
-            .iter()
-            .filter(|a| a.service == anomalies::UNATTRIBUTED_SERVICE)
-            .flat_map(|a| {
-                [
-                    Some(a.kind.as_str().to_string()),
-                    Some(anomalies::visible_scope(a, &counts)),
-                    Some(a.message.clone()),
-                    Some(a.rfc.to_string()),
-                    Some(a.requirement.to_string()),
-                    a.record_name.clone(),
-                    a.rdata.clone(),
-                    a.source.clone(),
-                ]
+        // What the Hosts quick filter searches of them (#618, #669),
+        // per owner: the key the badge counts by, a service id or the
+        // host header a finding was moved onto. A finding's scope as its
+        // row shows it (`TXT name`, `QRY …`, `= rdata` where identities
+        // repeat), counted over its owner's findings.
+        let mut by_owner: HashMap<&str, Vec<&anomalies::Anomaly>> = HashMap::new();
+        for a in &found {
+            by_owner.entry(&a.service).or_default().push(a);
+        }
+        *self.finding_text.borrow_mut() = by_owner
+            .into_iter()
+            .map(|(owner, findings)| {
+                let counts = anomalies::identity_counts(findings.iter().copied());
+                let text = findings
+                    .iter()
+                    .flat_map(|a| {
+                        [
+                            Some(a.kind.as_str().to_string()),
+                            Some(a.severity.as_str().to_string()),
+                            Some(anomalies::visible_scope(a, &counts)),
+                            Some(a.message.clone()),
+                            Some(a.rfc.to_string()),
+                            Some(a.requirement.to_string()),
+                            a.record_name.clone(),
+                            a.rdata.clone(),
+                            a.source.clone(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                    })
+                    .collect();
+                let sources = findings.iter().filter_map(|a| a.source.clone()).collect();
+                (owner.to_string(), OwnerFindings { text, sources })
             })
-            .flatten()
             .collect();
         found
     }

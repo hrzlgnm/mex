@@ -279,6 +279,45 @@ fn a_last_known_host_keeps_its_finding_on_its_header() {
 }
 
 #[test]
+fn a_last_known_host_still_matches_its_kept_finding_in_the_quick_filter() {
+    // The same capture: the SRV naming the host expired long before the
+    // capture ends, so it is its service's last-known host only, and
+    // its storm stays on its header (#669).
+    let mut packets = vec![(
+        0,
+        HOST,
+        response(vec![
+            ptr("A._http._tcp.local"),
+            srv("A._http._tcp.local", 1),
+            a("host.local", HOST, 120),
+        ]),
+    )];
+    packets.extend((1..42).map(|i| (i * 250, HOST, response(vec![a("host.local", HOST, 120)]))));
+    packets.push((11000, QUERIER, query("other.local", TYPE::A)));
+    let mut app = replay(&packets, true);
+    app.anomalies();
+    press(&mut app, '/');
+    press(&mut app, 's');
+    press(&mut app, 't');
+    press(&mut app, 'o');
+    press(&mut app, 'r');
+    press(&mut app, 'm');
+    let headers: Vec<_> = app
+        .display_items()
+        .iter()
+        .filter_map(|it| match it {
+            DisplayItem::Host { label } => Some(label.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(headers, ["host.local"]);
+}
+
+fn press(app: &mut App, key: char) {
+    app.handle_key(&KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+}
+
+#[test]
 fn answering_another_devices_probe_is_not_flagged() {
     let app = replay(
         &[

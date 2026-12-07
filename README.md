@@ -328,9 +328,11 @@ the start), and `Tab`/`Enter` do nothing.
 
 `/` narrows the Hosts pane as you type. Every space-separated term must
 match some field of a row: instance, type, subtype, host, port, TXT or
-address. The `[enum]` row matches its name and the types it lists,
-`(unattributed)` its findings' text. ASCII case is ignored. A term of up
-to three characters matches as written, a longer one matches its
+address. Every row also matches the findings its badge counts by kind,
+severity (`error`, `warning`, `info`), message, RFC and record. The
+`[enum]` row matches its name and the types it lists, `(unattributed)` its
+findings' text and the devices behind them. ASCII case is ignored. A term
+of up to three characters matches as written, a longer one matches its
 characters in order with gaps allowed. A matching host header keeps its
 whole group. The filter only changes what's shown, never what mex sends
 or reports.

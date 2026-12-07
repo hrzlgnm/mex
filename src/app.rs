@@ -7,6 +7,7 @@ use denials::AddressDenials;
 use filter::FilterQuery;
 pub use filter::Filters;
 use filter::HostFields;
+use findings::OwnerFindings;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -1037,13 +1038,13 @@ pub struct App {
     /// that heads no host (#442). Set by `anomalies()`, which every draw
     /// runs.
     unattributed_findings: Cell<bool>,
-    /// The searchable text of those findings (kind, message, RFC,
-    /// requirement, record, rdata, source), for the Hosts quick filter
-    /// (#618). Set beside `unattributed_findings`.
-    unattributed_text: RefCell<Vec<String>>,
-    /// Their sources, which the `(unattributed)` pane names with the
-    /// device behind them (#246): the filter matches that name too.
-    unattributed_sources: RefCell<Vec<String>>,
+    /// The last analysis's findings as the Hosts quick filter searches
+    /// them (#618, #669), per owner: the key the badge counts by, a
+    /// service id or the host header a finding was moved onto. Set by
+    /// `anomalies()` beside `unattributed_findings`, after the kinds and
+    /// minimum severity the user set, so the filter matches the findings
+    /// the badges show.
+    finding_text: RefCell<HashMap<String, OwnerFindings>>,
     /// Query scheduling state (RFC 6762 §5.2/§5.4/§7.1/§7.3); see
     /// [`Scheduler`].
     scheduler: Scheduler,
@@ -1570,8 +1571,7 @@ impl App {
             // The last analysis may have filed a finding under
             // `(unattributed)`; none stands once findings are off.
             self.unattributed_findings.set(false);
-            self.unattributed_text.borrow_mut().clear();
-            self.unattributed_sources.borrow_mut().clear();
+            self.finding_text.borrow_mut().clear();
         }
         self.touch();
     }
@@ -1675,8 +1675,7 @@ impl App {
             outbox: Vec::new(),
             own_question_claims: None,
             unattributed_findings: Cell::new(false),
-            unattributed_text: RefCell::new(Vec::new()),
-            unattributed_sources: RefCell::new(Vec::new()),
+            finding_text: RefCell::new(HashMap::new()),
             last_ip_refresh: Instant::now(),
             collapsed_hosts: HashSet::new(),
             expanded_txt: HashSet::new(),
