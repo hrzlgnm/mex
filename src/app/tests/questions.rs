@@ -749,3 +749,55 @@ fn a_service_learned_between_ticks_gets_the_next_ticks_sends() {
         asked_by(&app, "F")
     );
 }
+
+#[test]
+fn a_service_claiming_a_name_twice_files_it_once() {
+    // The SRV names the instance itself as its host: the service claims
+    // that name as its instance and as its host.
+    let full = "Box._x._tcp.local.";
+    let records = |app: &mut App| {
+        ingest(
+            app,
+            &aged_by(
+                raw_record("_x._tcp.local.", rtype::PTR, "PTR", full, 4500),
+                3700,
+            ),
+        );
+        let mut srv = raw_record(full, rtype::SRV, "SRV", &format!("0 0 80 {full}"), 120);
+        srv.flush_bit = true;
+        ingest(app, &aged_by(srv, 100));
+        let mut a = raw_record(full, rtype::A, "A", "192.168.1.5", 120);
+        a.flush_bit = true;
+        ingest(app, &aged_by(a, 100));
+    };
+    let mut app = App::new().unwrap();
+    records(&mut app);
+    let rx = capture(&mut app);
+    app.send_queries();
+    let sent: Vec<(String, u16, bool)> = rx
+        .try_iter()
+        .flatten()
+        .map(|r| (r.name, u16::from(r.record_type), r.qu))
+        .collect();
+    assert_eq!(
+        asked_by(&app, "Box"),
+        vec![
+            q("_x._tcp.local", "PTR"),
+            q("box._x._tcp.local", "A"),
+            q("box._x._tcp.local", "SRV"),
+        ]
+    );
+    let rows = service_of(&app, "Box")
+        .questions
+        .iter()
+        .filter(|r| r.source == SELF_SOURCE)
+        .count();
+    assert_eq!(rows, 3, "one row per question");
+
+    let mut one_by_one = App::new().unwrap();
+    records(&mut one_by_one);
+    for (name, rtype, qu) in &sent {
+        one_by_one.route_own_question(name, *rtype, *qu);
+    }
+    assert_eq!(every_pane(&app), every_pane(&one_by_one));
+}
