@@ -275,8 +275,7 @@ impl App {
         // Kinds turned off with `--no-<kind>` (#506), and findings below
         // `--min-severity` (#666).
         found.retain(|a| {
-            !self.disabled_findings.contains(&a.kind)
-                && a.severity.rank() >= self.min_severity.rank()
+            !self.disabled_findings.contains(&a.kind) && a.severity >= self.min_severity
         });
         // Every finding a claimed host owns moves to that host's header and
         // keeps the host it is about (#489): an alternate SRV target has no

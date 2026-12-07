@@ -7,29 +7,24 @@
 use super::*;
 use anomalies::{AnomalyKind, Severity};
 
-/// Two services whose SRVs raise `srv-target` at two severities: a
+const SVC: &str = "Box._http._tcp.local.";
+
+/// One service whose two SRVs raise `srv-target` at two severities: a
 /// target outside `.local` (info) and a non-numeric port (warning).
 fn app_with_srv_target_info_and_warning() -> App {
     let mut app = App::new().unwrap();
-    ingest(
-        &mut app,
-        &raw_record(
-            "Far._http._tcp.local.",
-            rtype::SRV,
-            "SRV",
-            "0 0 80 far.example.com.",
-            120,
-        ),
-    );
-    ingest(
-        &mut app,
-        &raw_record(
-            "Bad._http._tcp.local.",
-            rtype::SRV,
-            "SRV",
-            "0 0 x bad.local.",
-            120,
-        ),
+    for rdata in ["0 0 80 far.example.com.", "0 0 x box.local."] {
+        ingest(&mut app, &raw_record(SVC, rtype::SRV, "SRV", rdata, 120));
+    }
+    assert_eq!(
+        app.anomalies()
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::SrvTarget)
+            .map(|a| a.service.as_str())
+            .collect::<HashSet<_>>()
+            .len(),
+        1,
+        "both findings belong to one service"
     );
     app
 }
@@ -198,4 +193,36 @@ fn a_replay_at_warning_keeps_every_warning_and_error_and_no_info() {
     let expected: Vec<Key> = all.into_iter().filter(|k| k.5 != info).collect();
     assert!(!expected.is_empty(), "and warnings or errors");
     assert_eq!(replay(Severity::Warning), expected);
+}
+
+/// The service's badge: how many findings and the worst severity.
+fn badge(app: &App) -> (usize, Severity) {
+    let found: Vec<_> = app
+        .anomalies()
+        .into_iter()
+        .filter(|a| a.kind == AnomalyKind::SrvTarget)
+        .collect();
+    let counts = App::anomaly_counts_in(&found);
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    counts.into_values().next().unwrap()
+}
+
+#[test]
+fn the_badge_counts_and_colours_only_the_findings_shown() {
+    let mut app = app_with_srv_target_info_and_warning();
+    assert_eq!(badge(&app), (2, Severity::Warning));
+    app.set_min_severity(Severity::Warning);
+    assert_eq!(badge(&app), (1, Severity::Warning));
+}
+
+#[test]
+fn the_diagnostics_summary_leaves_hidden_findings_out() {
+    let mut app = app_with_srv_target_info_and_warning();
+    assert!(!summary(&app).ends_with(" 0 info"), "{}", summary(&app));
+    app.set_min_severity(Severity::Warning);
+    let warnings = app.anomalies().len();
+    assert_eq!(
+        summary(&app),
+        format!("0 error · {warnings} warning · 0 info")
+    );
 }

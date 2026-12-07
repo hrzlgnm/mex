@@ -102,7 +102,9 @@ pub(crate) use rate::MIN_GAP;
 
 /// Severity of an anomaly: errors are clear RFC violations, warnings are
 /// likely misconfigurations, informational notes are observations.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+/// Ordered lowest first. The default is the lowest, `Info`: as a
+/// `--min-severity` it hides nothing.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub enum Severity {
     #[default]
     Info,
@@ -114,6 +116,16 @@ impl Severity {
     /// Order for picking the worst of several findings (error highest).
     pub fn rank(self) -> u8 {
         severity_rank(self)
+    }
+
+    /// Every severity, lowest first.
+    pub const ALL: [Severity; 3] = [Severity::Info, Severity::Warning, Severity::Error];
+
+    /// The severity named by `name` (`as_str`), ignoring ASCII case.
+    pub fn from_name(name: &str) -> Option<Severity> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.as_str().eq_ignore_ascii_case(name))
     }
 
     pub fn as_str(&self) -> &'static str {

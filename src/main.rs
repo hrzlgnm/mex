@@ -119,14 +119,17 @@ struct Args {
     )]
     log_level: Option<log::LevelFilter>,
 
-    /// `--no-<kind>` per finding kind. Last, so its help heading
-    /// covers only its own flags.
+    /// The Findings group: `--no-findings`, `--min-severity` and one
+    /// `--no-<kind>` per finding kind. Last, so its help heading covers
+    /// only its own flags.
     #[command(flatten)]
     findings: FindingFlags,
 }
 
-/// One `--no-<kind>` flag per finding kind (#506), generated from
-/// `AnomalyKind::ALL`, so a new kind gets its flag with no edit here.
+/// The flags that choose which findings are reported: `--no-findings`
+/// (#537), `--min-severity` (#666), and one `--no-<kind>` flag per
+/// finding kind (#506), generated from `AnomalyKind::ALL`, so a new kind
+/// gets its flag with no edit here.
 #[derive(Debug, Default)]
 struct FindingFlags {
     disabled: HashSet<anomalies::AnomalyKind>,
@@ -154,8 +157,8 @@ impl clap::FromArgMatches for FindingFlags {
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
         self.none = matches.get_flag(Self::NO_FINDINGS);
-        if let Some(value) = matches.get_one::<String>(Self::MIN_SEVERITY) {
-            self.min_severity = parse_severity(value);
+        if let Some(&min) = matches.get_one::<anomalies::Severity>(Self::MIN_SEVERITY) {
+            self.min_severity = min;
         }
         for kind in anomalies::AnomalyKind::ALL {
             if matches.get_flag(&Self::flag_id(kind)) {
@@ -186,10 +189,9 @@ impl clap::Args for FindingFlags {
                 clap::Arg::new(Self::MIN_SEVERITY)
                     .long(Self::MIN_SEVERITY)
                     .value_name("SEVERITY")
-                    .value_parser(SEVERITIES)
-                    .ignore_case(true)
+                    .value_parser(parse_severity)
                     .default_value("info")
-                    .help("Hide findings below this severity")
+                    .help("Hide findings below this severity (info, warning, error)")
                     .long_help(
                         "Hide findings below this severity, judged per finding: warning shows \
                          warnings and errors, error only clear RFC violations. Hidden findings \
@@ -210,19 +212,12 @@ impl clap::Args for FindingFlags {
     }
 }
 
-/// `--min-severity` values, lowest first.
-const SEVERITIES: [&str; 3] = ["info", "warning", "error"];
-
-/// A `--min-severity` value clap already matched against `SEVERITIES`,
-/// ignoring case.
-fn parse_severity(value: &str) -> anomalies::Severity {
-    if value.eq_ignore_ascii_case("error") {
-        anomalies::Severity::Error
-    } else if value.eq_ignore_ascii_case("warning") {
-        anomalies::Severity::Warning
-    } else {
-        anomalies::Severity::Info
-    }
+/// A `--min-severity` value: a severity name, any ASCII case.
+fn parse_severity(value: &str) -> Result<anomalies::Severity, String> {
+    anomalies::Severity::from_name(value).ok_or_else(|| {
+        let names: Vec<&str> = anomalies::Severity::ALL.map(|s| s.as_str()).to_vec();
+        format!("invalid severity: {value} (one of {})", names.join(", "))
+    })
 }
 
 /// Apply the flags that choose which findings are reported.
