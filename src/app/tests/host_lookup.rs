@@ -134,3 +134,29 @@ fn a_repeated_ptr_replaces_its_row() {
         "another responder's copy is a row of its own"
     );
 }
+
+#[test]
+fn a_dotted_instance_without_wire_labels_still_gets_its_hosts_records() {
+    // No wire labels (a hand-built record): the owner splits from its
+    // presentation form, the escaped dot inside the instance label
+    // (#386). The service it names and the cache's owner key must agree,
+    // so the host's records reach it. (An unescaped `Fire.TV` before a
+    // known type is no instance of it, so it never splits as one label.)
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr("Main"));
+    let mut srv = raw_record(
+        "Fire\\.TV._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 80 fire.local.",
+        120,
+    );
+    srv.owner_labels.clear();
+    ingest(&mut app, &srv);
+    assert!(
+        app.services.iter().any(|s| s.instance == "Fire.TV"),
+        "split as one label"
+    );
+    let a = raw_record("fire.local.", rtype::A, "A", "192.168.1.20", 120);
+    assert_eq!(marked_by(&mut app, a), ["Fire.TV"]);
+}

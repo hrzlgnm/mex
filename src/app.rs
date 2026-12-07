@@ -1111,7 +1111,7 @@ pub struct App {
 /// name key (#656): ingest finds a record's service by one lookup
 /// instead of a scan of every service. Services are only ever appended
 /// and never renamed, so `push` keeps the index right on its own; it
-/// reads as a slice everywhere else.
+/// reads as a slice, and is written only entry by entry.
 #[derive(Default)]
 pub(super) struct Services {
     list: Vec<ServiceEntry>,
@@ -1122,8 +1122,11 @@ impl Services {
     /// Append `entry`, returning its index.
     fn push(&mut self, entry: ServiceEntry) -> usize {
         let i = self.list.len();
-        self.by_key
+        let previous = self
+            .by_key
             .insert(Self::key(&entry.instance, &entry.service_type), i);
+        // `ensure_svc` pushes only after `position` missed this key.
+        debug_assert!(previous.is_none(), "two services share one key");
         self.list.push(entry);
         i
     }
@@ -1178,9 +1181,29 @@ impl<'a> IntoIterator for &'a Services {
     }
 }
 
-impl std::ops::DerefMut for Services {
-    fn deref_mut(&mut self) -> &mut [ServiceEntry] {
-        &mut self.list
+/// Mutable access by position only: no slice, so nothing can sort,
+/// swap or drop an entry behind the index's back (#656). A service's
+/// `instance` and `service_type` are its identity: never write them.
+impl std::ops::Index<usize> for Services {
+    type Output = ServiceEntry;
+    fn index(&self, i: usize) -> &ServiceEntry {
+        &self.list[i]
+    }
+}
+
+impl std::ops::IndexMut<usize> for Services {
+    fn index_mut(&mut self, i: usize) -> &mut ServiceEntry {
+        &mut self.list[i]
+    }
+}
+
+impl Services {
+    pub(super) fn get_mut(&mut self, i: usize) -> Option<&mut ServiceEntry> {
+        self.list.get_mut(i)
+    }
+
+    pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, ServiceEntry> {
+        self.list.iter_mut()
     }
 }
 
@@ -1949,7 +1972,7 @@ impl App {
     /// enumerated (no PTR rows yet) fall back to any-record liveness,
     /// their instance rows in the cache included (#461). Re-announced
     /// PTRs reactivate via `note_filed_record`.
-    fn expire_stale_services(services: &mut [ServiceEntry], records: &cache::RecordCache) -> u64 {
+    fn expire_stale_services(services: &mut Services, records: &cache::RecordCache) -> u64 {
         let mut went = 0;
         for svc in services.iter_mut().filter(|s| s.is_active) {
             // Live, so going gone is always a transition here.
