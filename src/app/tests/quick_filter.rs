@@ -1020,6 +1020,45 @@ fn a_very_narrow_header_shortens_the_label_to_keep_the_query() {
 }
 
 #[test]
+fn a_halfwidth_sound_mark_still_leaves_room_for_the_cursor() {
+    // ｶﾞ: ratatui draws U+FF9E in a cell of its own, though
+    // `unicode-width` gives it none; the cut must count it as drawn.
+    let mut app = two_hosts();
+    filter(
+        &mut app,
+        "xxxxxxxx\u{ff76}\u{ff9e}\u{1f469}\u{200d}\u{1f4bb}",
+    );
+    for width in 14..40 {
+        let row = screen(&app, width, 20)[1].clone();
+        assert!(row.contains('▏'), "cursor clipped at width {width}: {row}");
+    }
+}
+
+#[test]
+fn a_cut_query_shows_its_zwj_emoji_whole_or_not_at_all() {
+    // 👩‍💻 is 👩, ZWJ, 💻: one symbol the header must never halve. As
+    // the header narrows, the cut walks across it.
+    let coder = "\u{1f469}\u{200d}\u{1f4bb}";
+    let mut app = two_hosts();
+    filter(&mut app, &format!("a long query {coder} for my nas"));
+    let (mut whole, mut gone) = (false, false);
+    for width in 20..60 {
+        let row = screen(&app, width, 20)[1].clone();
+        let rest = row.replace(coder, "");
+        assert!(
+            !rest.contains('\u{1f4bb}') && !rest.contains('\u{1f469}'),
+            "half an emoji at width {width}: {row}"
+        );
+        whole |= row.contains(&format!("…{coder}"));
+        gone |= row.contains("… for my nas▏");
+    }
+    assert!(
+        whole && gone,
+        "never kept whole: {whole}, never dropped: {gone}"
+    );
+}
+
+#[test]
 fn the_unattributed_row_matches_the_device_its_pane_names() {
     let mut app = App::new().unwrap();
     // A finding from 192.168.1.2, which `router.local.` announces: the

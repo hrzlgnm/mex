@@ -651,6 +651,45 @@ fn diagnostics_overlay_scrolls_to_the_ends_and_by_pages() {
 }
 
 #[test]
+fn diagnostics_overlay_pans_to_the_last_cell_of_the_value_column() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let mut app = two_group_app();
+    press(&mut app, KeyCode::Char('d'));
+    // Far past any value's end (the host's interface list can run to
+    // hundreds of characters): the draw clamps to the pan limit.
+    for _ in 0..1000 {
+        press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
+    }
+    // Tall enough to show every row, so the widest value is on screen.
+    let lines: Vec<Vec<char>> = screen(&app, 40, 200)
+        .iter()
+        .map(|l| l.chars().collect())
+        .collect();
+    let top = lines
+        .iter()
+        .position(|l| l.iter().collect::<String>().contains("Diagnostics"))
+        .expect("overlay drawn");
+    let right = lines[top]
+        .iter()
+        .position(|&c| c == '┐')
+        .expect("top-right corner");
+    // Fully panned, the widest value ends in the column's last cell, just
+    // inside the border: no cells left over.
+    assert!(
+        lines[top + 2..]
+            .iter()
+            .take_while(|l| l.get(right) == Some(&'│'))
+            .any(|l| l[right - 1] != ' '),
+        "no value reaches the border:\n{}",
+        lines[top..]
+            .iter()
+            .map(|l| l.iter().collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
 fn diagnostics_overlay_pans_long_values_and_resets() {
     use crossterm::event::{KeyCode, KeyModifiers};
     // 40 columns leave values only a few cells; the key column stays put.

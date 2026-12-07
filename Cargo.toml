@@ -75,6 +75,11 @@ crossterm = "0.29"
 # compiled into the tree through ratatui, promoted for the scheduler
 # overlay (#548 review: wide UTF-8 must stay pannable to its end).
 unicode-width = "0.2"
+# Grapheme-cluster boundaries (UAX #29, not in std) for cutting text on
+# screen: the header's filter tail and the overlays' pan never split an
+# emoji, a flag or a combining sequence (#624). Already compiled into the
+# tree through ratatui, pinned to the version it pulls in.
+unicode-segmentation = "1.13"
 # DNS wire codec only (mex owns sockets/scheduling/suppression): mDNS is
 # first-class here — native cache-flush (§10.2) + unicast-response QU
 # (§5.4) fields, both pinned by browse tests

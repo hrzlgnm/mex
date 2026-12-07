@@ -34,19 +34,17 @@ pub(super) fn draw_diagnostics_overlay(
         .min(key_cap) as u16;
 
     // Horizontal pan: the key column stays frozen while values shift left
-    // by `hscroll` chars. Clamp against the longest value minus the
-    // visible value width so panning stops at the end of the text.
-    let value_w = (area.width as usize).saturating_sub(key_w as usize + 5);
-    let longest = rows
+    // by `hscroll` grapheme clusters. Clamp to the widest value's pan
+    // limit so panning stops at the end of the text. The value column is
+    // what the two borders, the key column and the table's one-cell
+    // column spacing leave.
+    let value_w = area.width.saturating_sub(key_w + 3);
+    let max_pan = rows
         .iter()
-        .map(|(_, v)| v.chars().count())
+        .map(|(_, v)| pan_of(v, value_w))
         .max()
         .unwrap_or(0);
-    let hscroll = app
-        .layout()
-        .diagnostics_hscroll
-        .get()
-        .min(longest.saturating_sub(value_w.max(1)));
+    let hscroll = app.layout().diagnostics_hscroll.get().min(max_pan);
     app.layout().diagnostics_hscroll.set(hscroll);
 
     let section_style = Style::default()
@@ -96,13 +94,4 @@ pub(super) fn draw_diagnostics_overlay(
     *state.offset_mut() = offset;
     frame.render_stateful_widget(table, area, &mut state);
     app.layout().diagnostics_scroll.set(state.offset());
-}
-
-/// Skip `skip` chars of `s` for horizontal panning. Char-boundary safe;
-/// the table truncates the tail to the visible width itself.
-pub(super) fn shift_str(s: &str, skip: usize) -> String {
-    if skip == 0 {
-        return s.to_string();
-    }
-    s.chars().skip(skip).collect()
 }
