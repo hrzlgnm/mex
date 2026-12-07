@@ -115,7 +115,7 @@ impl RecordCache {
             // The type's own PTRs, and a shorter type's: a multi-label
             // target under the shorter owner names an instance of the
             // deeper type, so its rows can belong to this service.
-            if owner_key != &type_key && !type_key.ends_with(&format!(".{owner_key}")) {
+            if !ptr_owner_covers(owner_key, &type_key) {
                 continue;
             }
             out.extend(
@@ -130,6 +130,25 @@ impl RecordCache {
             );
         }
         out
+    }
+
+    /// Every PTR and subtype PTR observation in one walk, each with the
+    /// (instance, service type) its target names (`ptr_row_instance`)
+    /// and the PTR store's owner key (`None` for a subtype PTR, which
+    /// `instance_ptrs` matches under any owner): what the per-pass
+    /// candidate index groups (#643) instead of asking `instance_ptrs`
+    /// once per question.
+    pub(super) fn ptr_rows_by_instance(
+        &self,
+    ) -> impl Iterator<Item = (Option<&str>, (String, String), &browse::RawRecord)> {
+        let typed = self
+            .ptr
+            .iter()
+            .flat_map(|(owner, rows)| rows.iter().map(move |r| (Some(owner.as_str()), r)));
+        let subtypes = self.subtypes.values().flatten().map(|r| (None, r));
+        typed
+            .chain(subtypes)
+            .map(|(owner, r)| (owner, ptr_row_instance(r), r))
     }
 
     /// The SRV, TXT and instance-NSEC observations of one instance (its
@@ -358,21 +377,6 @@ impl RecordCache {
 
     /// The instance's live SRVs, oldest first, as the host rule reads
     /// them (#453).
-    /// The live SRV observations naming `host` (a name key) as their
-    /// target, of every instance: where a host's address interest was
-    /// seen (#511).
-    pub(super) fn live_srvs_naming(&self, host: &str) -> Vec<&browse::RawRecord> {
-        self.instances
-            .values()
-            .flatten()
-            .filter(|r| {
-                r.rtype == rtype::SRV
-                    && r.is_live()
-                    && srv_target(&r.rdata).is_some_and(|t| anomalies::host_id(t) == host)
-            })
-            .collect()
-    }
-
     fn live_srvs_of(&self, instance: &str) -> impl Iterator<Item = &browse::RawRecord> {
         self.instances
             .get(&anomalies::name_key(instance))
@@ -422,14 +426,27 @@ pub(super) fn same_observation(a: &browse::RawRecord, b: &browse::RawRecord) -> 
 /// instance: the target splits into exactly this instance label and
 /// type (`App::ptr_instance`). ASCII case folds (RFC 6762 §16).
 fn ptr_names_instance(rec: &browse::RawRecord, instance: &str, service_type: &str) -> bool {
+    let (inst, ty) = ptr_row_instance(rec);
+    inst.eq_ignore_ascii_case(instance) && ty.eq_ignore_ascii_case(service_type)
+}
+
+/// The (instance, service type) a PTR or subtype PTR row's target names,
+/// as `handle_ptr` files it: a subtype owner routes like a PTR of its
+/// service part.
+fn ptr_row_instance(rec: &browse::RawRecord) -> (String, String) {
     let target = rec.rdata.trim_end_matches('.');
     let owner_type = match subtype_owner_parts(rec) {
-        // A subtype owner routes like a PTR of its service part.
         Some((_, svc_type)) => svc_type,
         None => rec.name.trim_end_matches('.').to_string(),
     };
-    let (inst, ty) = App::ptr_instance(rec, target, &owner_type);
-    inst.eq_ignore_ascii_case(instance) && ty.eq_ignore_ascii_case(service_type)
+    App::ptr_instance(rec, target, &owner_type)
+}
+
+/// Whether PTRs filed under `owner_key` can name instances of the type
+/// `type_key` (both name keys): its own PTRs, and a shorter type's,
+/// whose multi-label target names an instance of the deeper type.
+pub(super) fn ptr_owner_covers(owner_key: &str, type_key: &str) -> bool {
+    owner_key == type_key || type_key.ends_with(&format!(".{owner_key}"))
 }
 
 /// When a set of rows went gone (#531): the latest lapse among them

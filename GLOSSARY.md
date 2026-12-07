@@ -159,9 +159,10 @@ change notifications as they arrive instead of re-reading on a timer.
 
 **Candidate interface** (_mex_):
 A usable interface a question may be asked on. For a shared record's
-question, every usable interface; for a unique record's, the interfaces
-its interest was seen on (where the instance's PTR, SRV or TXT, or an
-SRV naming the host or its own address, arrived).
+question, every usable interface; for an instance's SRV or TXT, the
+interfaces its interest was seen on (where the instance's PTR, subtype
+PTR, SRV or TXT arrived). Addresses have no continuous query, so no
+candidates.
 _Avoid_: candidate link
 
 **Answered interface** (_mex_):
