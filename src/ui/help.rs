@@ -47,13 +47,10 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App, body: Rect) {
         body.push(Row::new(vec![Cell::from(section.title).column_span(2)]).style(section_style));
         for row in section.rows {
             body.push(Row::new(vec![
-                Cell::from(shift_str(row.keys, hscroll.min(pan_of(row.keys, keys_w))))
+                Cell::from(pan_cell(row.keys, hscroll, keys_w))
                     .style(Style::default().fg(Color::White)),
-                Cell::from(shift_str(
-                    row.action,
-                    hscroll.min(pan_of(row.action, action_w)),
-                ))
-                .style(Style::default().fg(Color::Gray)),
+                Cell::from(pan_cell(row.action, hscroll, action_w))
+                    .style(Style::default().fg(Color::Gray)),
             ]));
         }
     }

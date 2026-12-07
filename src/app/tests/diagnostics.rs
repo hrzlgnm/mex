@@ -690,13 +690,35 @@ fn diagnostics_overlay_pans_to_the_last_cell_of_the_value_column() {
 }
 
 #[test]
+fn fully_panned_a_short_diagnostics_value_stays_at_its_end() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let mut app = two_group_app();
+    press(&mut app, KeyCode::Char('d'));
+    // No packet seen: a one-cell value that never changes under the test.
+    let last = diagnostics_value(&app, "last packet");
+    assert_eq!(last, "—");
+    // Past every value's end: the widest pans on, a short one stops whole.
+    for _ in 0..1000 {
+        press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
+    }
+    let lines = screen(&app, 40, 200);
+    assert!(
+        shows_row(&lines, "last packet", &last),
+        "last packet gone:\n{}",
+        lines.join("\n")
+    );
+}
+
+#[test]
 fn diagnostics_overlay_pans_long_values_and_resets() {
     use crossterm::event::{KeyCode, KeyModifiers};
     // 40 columns leave values only a few cells; the key column stays put.
     let mut app = two_group_app();
     press(&mut app, KeyCode::Char('d'));
-    let value = diagnostics_value(&app, "bytes");
-    assert!(value.chars().count() > 12, "long enough to pan: {value}");
+    // Each value stops at its own end (#641): watch one long enough for
+    // every step below to move it.
+    let value = diagnostics_value(&app, "answers ever");
+    assert!(value.chars().count() > 30, "long enough to pan: {value}");
     // `shows_row` skips the gap after the key, so match from the first
     // visible non-blank character.
     let shown_from = |skip: usize| {
@@ -707,36 +729,40 @@ fn diagnostics_overlay_pans_long_values_and_resets() {
     assert_ne!(shown_from(0), shown_from(4));
     assert_ne!(shown_from(4), shown_from(5));
     assert_ne!(shown_from(4), shown_from(14));
-    assert!(shows_row(&screen(&app, 40, 40), "bytes", &shown_from(0)));
+    assert!(shows_row(
+        &screen(&app, 40, 40),
+        "answers ever",
+        &shown_from(0)
+    ));
 
     for _ in 0..4 {
         press(&mut app, KeyCode::Char('l'));
     }
     press(&mut app, KeyCode::Right);
     assert!(
-        shows_row(&screen(&app, 40, 40), "bytes", &shown_from(5)),
+        shows_row(&screen(&app, 40, 40), "answers ever", &shown_from(5)),
         "five steps right"
     );
     press(&mut app, KeyCode::Char('h'));
     assert!(
-        shows_row(&screen(&app, 40, 40), "bytes", &shown_from(4)),
+        shows_row(&screen(&app, 40, 40), "answers ever", &shown_from(4)),
         "one step back"
     );
 
     press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
     assert!(
-        shows_row(&screen(&app, 40, 40), "bytes", &shown_from(14)),
+        shows_row(&screen(&app, 40, 40), "answers ever", &shown_from(14)),
         "Ctrl pans ten right"
     );
     press_with(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
     assert!(
-        shows_row(&screen(&app, 40, 40), "bytes", &shown_from(4)),
+        shows_row(&screen(&app, 40, 40), "answers ever", &shown_from(4)),
         "Ctrl pans ten and back"
     );
 
     press(&mut app, KeyCode::Char('0'));
     assert!(
-        shows_row(&screen(&app, 40, 40), "bytes", &shown_from(0)),
+        shows_row(&screen(&app, 40, 40), "answers ever", &shown_from(0)),
         "0 resets the pan"
     );
 }
