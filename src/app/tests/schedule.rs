@@ -1591,3 +1591,43 @@ fn an_answer_on_an_unknown_interface_counts_everywhere() {
         (true, vec![])
     );
 }
+
+#[test]
+fn a_host_row_counts_only_where_a_service_shows_its_family() {
+    let mut app = App::new().unwrap();
+    // No SRV names orphan.local: no view shows its address.
+    ingest(
+        &mut app,
+        &on(
+            unique(raw_record(
+                "orphan.local.",
+                rtype::A,
+                "A",
+                "192.168.1.9",
+                120,
+            )),
+            "eth0",
+            0,
+        ),
+    );
+    assert_eq!(answered_on(&app, "orphan.local", rtype::A), (false, vec![]));
+
+    // knulp's one service denies AAAA (legacy instance NSEC): its A
+    // counts, its AAAA doesn't.
+    ingest(
+        &mut app,
+        &raw_record("_dacp._tcp.local.", rtype::PTR, "PTR", DACP, 4500),
+    );
+    ingest(&mut app, &srv_on_knulp(DACP));
+    ingest(&mut app, &on(unique(a_knulp()), "eth0", 0));
+    ingest(&mut app, &on(unique(aaaa_knulp()), "eth0", 0));
+    ingest(&mut app, &legacy_aaaa_denial());
+    assert_eq!(
+        answered_on(&app, "knulp.local", rtype::A),
+        (false, vec!["eth0".to_string()])
+    );
+    assert_eq!(
+        answered_on(&app, "knulp.local", rtype::AAAA),
+        (false, vec![])
+    );
+}
