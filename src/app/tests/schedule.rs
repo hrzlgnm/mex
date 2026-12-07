@@ -1437,3 +1437,157 @@ fn an_enumeration_goodbye_drops_the_known_answer_then_the_type_at_eviction() {
         "nothing vouches for the type any more"
     );
 }
+
+// #648: which cached answers count as fresh unique answers to a question,
+// and on which interfaces, pinned before the lookup reads by name.
+
+fn on(mut rec: browse::RawRecord, iface: &str, age_secs: u64) -> browse::RawRecord {
+    rec.iface = iface.to_string();
+    rec.received_at = Instant::now() - Duration::from_secs(age_secs);
+    rec
+}
+
+fn unique(mut rec: browse::RawRecord) -> browse::RawRecord {
+    rec.flush_bit = true;
+    rec
+}
+
+fn http_ptr(instance: &str) -> browse::RawRecord {
+    raw_record(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        &format!("{instance}._http._tcp.local."),
+        4500,
+    )
+}
+
+fn instance_srv(instance: &str) -> browse::RawRecord {
+    unique(raw_record(
+        &format!("{instance}._http._tcp.local."),
+        rtype::SRV,
+        "SRV",
+        "0 0 80 host.local.",
+        120,
+    ))
+}
+
+fn instance_txt(instance: &str, ttl: u32) -> browse::RawRecord {
+    unique(raw_record(
+        &format!("{instance}._http._tcp.local."),
+        rtype::TXT,
+        "TXT",
+        "path=/",
+        ttl,
+    ))
+}
+
+fn answered_on(app: &App, name: &str, rtype: u16) -> (bool, Vec<String>) {
+    let (unknown, ifaces) = app.fresh_unique_ifaces(&Scheduler::continuous_key(name, rtype));
+    (unknown, ifaces.into_iter().collect())
+}
+
+#[test]
+fn a_services_fresh_srv_and_txt_count_where_they_came_in() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &on(http_ptr("Svc"), "eth0", 0));
+    ingest(&mut app, &on(instance_srv("Svc"), "eth0", 0));
+    ingest(&mut app, &on(instance_txt("Svc", 4500), "wlan0", 0));
+    assert_eq!(
+        answered_on(&app, "SVC._http._tcp.local", rtype::SRV),
+        (false, vec!["eth0".to_string()]),
+        "ASCII case folds (RFC 6762 §16)"
+    );
+    assert_eq!(
+        answered_on(&app, "Svc._http._tcp.local", rtype::TXT),
+        (false, vec!["wlan0".to_string()])
+    );
+}
+
+#[test]
+fn rows_in_maintenance_goodbyes_and_expired_rows_are_not_fresh() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &on(http_ptr("Svc"), "eth0", 0));
+    // 100 s into 120 s: inside the 80% maintenance window.
+    ingest(&mut app, &on(instance_srv("Svc"), "eth0", 100));
+    ingest(&mut app, &on(instance_txt("Svc", 0), "eth0", 0));
+    ingest(&mut app, &on(http_ptr("Old"), "eth0", 0));
+    ingest(&mut app, &on(instance_srv("Old"), "eth0", 200));
+    for (name, rtype) in [
+        ("Svc._http._tcp.local", rtype::SRV),
+        ("Svc._http._tcp.local", rtype::TXT),
+        ("Old._http._tcp.local", rtype::SRV),
+    ] {
+        assert_eq!(answered_on(&app, name, rtype), (false, vec![]), "{name}");
+    }
+}
+
+#[test]
+fn another_instances_fresh_rows_answer_nothing() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &on(http_ptr("A"), "eth0", 0));
+    ingest(&mut app, &on(instance_srv("A"), "eth0", 0));
+    ingest(&mut app, &on(http_ptr("B"), "wlan0", 0));
+    ingest(&mut app, &on(instance_srv("B"), "wlan0", 0));
+    assert_eq!(
+        answered_on(&app, "A._http._tcp.local", rtype::SRV),
+        (false, vec!["eth0".to_string()])
+    );
+    assert_eq!(
+        answered_on(&app, "C._http._tcp.local", rtype::SRV),
+        (false, vec![])
+    );
+}
+
+#[test]
+fn a_flush_bit_ptr_counts_for_its_type_only_when_it_names_an_instance() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &on(unique(http_ptr("Svc")), "eth0", 0));
+    assert_eq!(
+        answered_on(&app, "_http._tcp.local", rtype::PTR),
+        (false, vec!["eth0".to_string()])
+    );
+    // An enumeration answer names a type, no instance: never a row a
+    // view shows, so never fresh.
+    ingest(
+        &mut app,
+        &on(
+            unique(raw_record(
+                "_services._dns-sd._udp.local.",
+                rtype::PTR,
+                "PTR",
+                "_http._tcp.local.",
+                4500,
+            )),
+            "eth0",
+            0,
+        ),
+    );
+    assert_eq!(
+        answered_on(&app, "_services._dns-sd._udp.local", rtype::PTR),
+        (false, vec![])
+    );
+}
+
+#[test]
+fn an_unresolved_instances_fresh_txt_counts() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &on(http_ptr("Wait"), "eth0", 0));
+    ingest(&mut app, &on(instance_txt("Wait", 4500), "wlan0", 0));
+    assert!(app.services.is_empty(), "no SRV yet: unresolved");
+    assert_eq!(
+        answered_on(&app, "Wait._http._tcp.local", rtype::TXT),
+        (false, vec!["wlan0".to_string()])
+    );
+}
+
+#[test]
+fn an_answer_on_an_unknown_interface_counts_everywhere() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &on(http_ptr("Svc"), "eth0", 0));
+    ingest(&mut app, &on(instance_srv("Svc"), "", 0));
+    assert_eq!(
+        answered_on(&app, "Svc._http._tcp.local", rtype::SRV),
+        (true, vec![])
+    );
+}
