@@ -128,7 +128,9 @@ sighting no longer creates it.
   A service lives on a host only while a live SRV of its names it
   (the live-SRV rule, #453, answered by the cache:
   `RecordCache::live_hosts_of`/`live_host_names_of` behind
-  `App::service_live_hosts`/`service_live_host_names`) for question
+  `App::service_live_hosts`/`service_live_host_names`; the reverse,
+  a host's services, is `App::services_on_host` over the cache's
+  SRV-target index, #656) for question
   routing, sightings and its A/AAAA cache maintenance — the only
   asker of addresses since #550 made them never continuous questions
   (harvested from §6.2 additionals, §8.3 announcements and overheard
@@ -155,7 +157,12 @@ sighting no longer creates it.
   (`RecordCache::insert` returns the replaced observation, so the SRV
   host-stability rule reads the pre-filing view); nothing seen is
   deleted (#531): every row stays for the session as its owner's
-  last-known observation, shown expired or goodbye. A service whose PTRs
+  last-known observation, shown expired or goodbye. Ingest costs the
+  same per record whatever the cache holds (#656): a PTR finds the row
+  it replaces through the per-instance index, a record its service
+  through `app::Services` (the list plus an index by full instance
+  name key; services are only appended), never by a scan of every
+  service. A service whose PTRs
   all lapsed or said goodbye is gone (`ServiceEntry::gone_since`), an
   unresolved instance once its last row lapsed
   (`RecordCache::instance_gone_since`), a host once no live SRV names

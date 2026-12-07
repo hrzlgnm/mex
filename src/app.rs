@@ -964,7 +964,7 @@ struct Transport {
 }
 
 pub struct App {
-    services: Vec<ServiceEntry>,
+    services: Services,
     packet_count: u64,
     start_time: Instant,
     running: bool,
@@ -1105,6 +1105,83 @@ pub struct App {
     layout: Layout,
     /// Focus, selection, pane splits and overlays; see [`ViewState`].
     view_state: ViewState,
+}
+
+/// The services, in first-seen order, with an index by full instance
+/// name key (#656): ingest finds a record's service by one lookup
+/// instead of a scan of every service. Services are only ever appended
+/// and never renamed, so `push` keeps the index right on its own; it
+/// reads as a slice everywhere else.
+#[derive(Default)]
+pub(super) struct Services {
+    list: Vec<ServiceEntry>,
+    by_key: HashMap<String, usize>,
+}
+
+impl Services {
+    /// Append `entry`, returning its index.
+    fn push(&mut self, entry: ServiceEntry) -> usize {
+        let i = self.list.len();
+        self.by_key
+            .insert(Self::key(&entry.instance, &entry.service_type), i);
+        self.list.push(entry);
+        i
+    }
+
+    /// The index key: the full instance name as a name key, as the
+    /// cache keys an instance's rows.
+    fn key(instance: &str, service_type: &str) -> String {
+        anomalies::name_key(&crate::browse::instance_name(instance, service_type))
+    }
+
+    /// The service of (`instance`, `service_type`), ASCII case folded.
+    pub(super) fn position(&self, instance: &str, service_type: &str) -> Option<usize> {
+        self.by_key(&Self::key(instance, service_type))
+    }
+
+    /// The service whose full instance name has the name key `key`.
+    pub(super) fn by_key(&self, key: &str) -> Option<usize> {
+        self.by_key.get(key).copied()
+    }
+
+    /// Whether some service has the key `key`.
+    pub(super) fn has_key(&self, key: &str) -> bool {
+        self.by_key.contains_key(key)
+    }
+
+    /// Drop services, for tests that stage a vanished one (mex itself
+    /// keeps every service for the session, #531).
+    #[cfg(test)]
+    pub(super) fn retain(&mut self, f: impl FnMut(&ServiceEntry) -> bool) {
+        self.list.retain(f);
+        self.by_key = self
+            .list
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (Self::key(&s.instance, &s.service_type), i))
+            .collect();
+    }
+}
+
+impl std::ops::Deref for Services {
+    type Target = [ServiceEntry];
+    fn deref(&self) -> &[ServiceEntry] {
+        &self.list
+    }
+}
+
+impl<'a> IntoIterator for &'a Services {
+    type Item = &'a ServiceEntry;
+    type IntoIter = std::slice::Iter<'a, ServiceEntry>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.iter()
+    }
+}
+
+impl std::ops::DerefMut for Services {
+    fn deref_mut(&mut self) -> &mut [ServiceEntry] {
+        &mut self.list
+    }
 }
 
 pub struct ServiceEntry {
@@ -1446,7 +1523,7 @@ impl App {
             disabled_findings: HashSet::new(),
             findings_enabled: true,
             interfaces,
-            services: Vec::new(),
+            services: Services::default(),
             packet_count: 0,
             start_time: Instant::now(),
             running: true,

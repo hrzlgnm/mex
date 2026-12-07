@@ -27,6 +27,7 @@ mod gone;
 mod help_overlay;
 mod hex;
 mod host_headers;
+mod host_lookup;
 mod host_rate;
 mod host_record_checks;
 mod host_rounds;

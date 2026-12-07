@@ -1,0 +1,136 @@
+// Copyright 2026 hrzlgnm
+// SPDX-License-Identifier: MIT
+
+//! Ingest routes a host's records to the services on it, and files a
+//! repeated PTR over its row, by lookup rather than by a scan of every
+//! service (#656). These pin the routing those lookups must answer.
+
+use super::*;
+
+fn srv(instance: &str, target: &str, ttl: u32) -> browse::RawRecord {
+    raw_record(
+        &format!("{instance}._http._tcp.local."),
+        rtype::SRV,
+        "SRV",
+        &format!("0 0 80 {target}."),
+        ttl,
+    )
+}
+
+fn ptr(instance: &str) -> browse::RawRecord {
+    raw_record(
+        "_http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        &format!("{instance}._http._tcp.local."),
+        4500,
+    )
+}
+
+/// The services whose newest packet is the one carrying `rec`, by
+/// instance label, sorted.
+fn marked_by(app: &mut App, rec: browse::RawRecord) -> Vec<String> {
+    // Bytes no earlier packet carried, so only this one matches.
+    let marker = (app.packet_count as u32 + 1).to_be_bytes().to_vec();
+    let mut ev = event_for(&rec);
+    ev.raw_bytes = marker.clone();
+    ingest_packet(app, ev);
+    let mut marked: Vec<String> = app
+        .services
+        .iter()
+        .filter(|s| {
+            s.last_event
+                .as_ref()
+                .is_some_and(|ev| ev.raw_bytes == marker)
+        })
+        .map(|s| s.instance.clone())
+        .collect();
+    marked.sort();
+    marked
+}
+
+/// Five services around `test.local`: `Main` lives there, `Alt` names
+/// it as an alternate SRV target, `Lapsed` last lived there (its SRV
+/// lapsed, its hostname kept), `Moved` named it once and lives on
+/// `new.local` now, `Other` never named it.
+fn hosts_app() -> App {
+    let mut app = App::new().unwrap();
+    for name in ["Main", "Alt", "Lapsed", "Moved", "Other"] {
+        ingest(&mut app, &ptr(name));
+    }
+    ingest(&mut app, &srv("Main", "test.local", 120));
+    ingest(&mut app, &srv("Alt", "TEST.local", 120));
+    ingest(&mut app, &srv("Alt", "alt.local", 120));
+    let mut lapsed = srv("Lapsed", "test.local", 120);
+    lapsed.received_at = Instant::now() - Duration::from_secs(200);
+    ingest(&mut app, &lapsed);
+    let mut moved = srv("Moved", "test.local", 120);
+    moved.received_at = Instant::now() - Duration::from_secs(200);
+    ingest(&mut app, &moved);
+    ingest(&mut app, &srv("Moved", "new.local", 120));
+    ingest(&mut app, &srv("Other", "other.local", 120));
+    app
+}
+
+#[test]
+fn a_host_record_marks_every_service_on_that_host() {
+    let mut app = hosts_app();
+    // Only a live SRV puts `Alt` on `test.local`; only its kept
+    // hostname puts `Lapsed` there.
+    assert_eq!(
+        service_of(&app, "Alt").hostname.trim_end_matches('.'),
+        "alt.local"
+    );
+    assert_eq!(
+        service_of(&app, "Moved").hostname.trim_end_matches('.'),
+        "new.local"
+    );
+    let a = raw_record("Test.local.", rtype::A, "A", "192.168.1.9", 120);
+    assert_eq!(marked_by(&mut app, a), ["Alt", "Lapsed", "Main"]);
+    let hinfo = raw_record(
+        "test.local.",
+        rtype::HINFO,
+        "HINFO",
+        "\"x86\" \"linux\"",
+        120,
+    );
+    assert_eq!(marked_by(&mut app, hinfo), ["Alt", "Lapsed", "Main"]);
+    let moved = raw_record("new.local.", rtype::A, "A", "192.168.1.10", 120);
+    assert_eq!(marked_by(&mut app, moved), ["Moved"]);
+}
+
+#[test]
+fn an_instance_record_marks_its_own_service() {
+    let mut app = hosts_app();
+    let nsec = raw_record(
+        "main._HTTP._tcp.local.",
+        rtype::NSEC,
+        "NSEC",
+        "Main._http._tcp.local. SRV TXT",
+        120,
+    );
+    assert_eq!(marked_by(&mut app, nsec), ["Main"]);
+}
+
+#[test]
+fn a_repeated_ptr_replaces_its_row() {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr("Main"));
+    ingest(&mut app, &srv("Main", "test.local", 120));
+    let mut folded = ptr("MAIN");
+    folded.name = "_HTTP._tcp.local.".to_string();
+    for _ in 0..3 {
+        ingest(&mut app, &ptr("Main"));
+        ingest(&mut app, &folded);
+    }
+    // The type's store, as filed: the service's view would hide a
+    // duplicate row, the cache would still hold (and grow by) it.
+    let count = |app: &App| app.records.ptrs_of_type("_http._tcp.local").len();
+    assert_eq!(count(&app), 1, "same identity, ASCII case folded");
+    ingest(&mut app, &from(ptr("Main"), "192.168.1.77:5353"));
+    assert_eq!(
+        count(&app),
+        2,
+        "another responder's copy is a row of its own"
+    );
+}

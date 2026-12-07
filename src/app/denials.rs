@@ -89,13 +89,14 @@ impl AddressDenials {
     /// * a TTL-0 NSEC withdraws every denial its owner made, with or
     ///   without an SRV in the packet.
     ///
-    /// `instances` are the live service keys (`service_key`) known
-    /// before this packet.
+    /// `known` says whether a service key (`service_key`) names a
+    /// service or unresolved instance known before this packet.
     pub(super) fn ingest(
         &mut self,
         ev: &browse::Event,
-        mut instances: HashSet<String>,
+        known: impl Fn(&str) -> bool,
     ) -> DenialUpdate {
+        let mut instances: HashSet<String> = HashSet::new();
         let mut update = DenialUpdate::default();
         let srvs: Vec<(String, String)> = ev
             .answers
@@ -156,7 +157,7 @@ impl AddressDenials {
                     }
                 }
             }
-            if instances.contains(&owner) {
+            if instances.contains(&owner) || known(&owner) {
                 let inverted = !address.is_empty() && !other;
                 for rtype in [rtype::A, rtype::AAAA] {
                     let d = denial(&owner, rtype, None, DenialForm::Legacy);
@@ -298,8 +299,19 @@ impl App {
     /// is taken off any service: the rows stay in the host store and
     /// the view filter applies the denial from now on.
     pub(super) fn ingest_address_denials(&mut self, ev: &browse::Event) {
-        let instances = self.kept_service_keys();
-        let update = self.address_denials.ingest(ev, instances);
+        // Every kept service and unresolved instance, live or gone:
+        // denials are filed against these, so a gone service that
+        // returns in the same packet keeps its fresh NSEC; one that
+        // stays gone drops it at the next eviction (`live_owner_keys`).
+        let services = &self.services;
+        let unresolved = &self.unresolved_instances;
+        let known = |key: &str| {
+            services.has_key(key)
+                || unresolved
+                    .iter()
+                    .any(|p| service_key(&p.instance, &p.service_type) == key)
+        };
+        let update = self.address_denials.ingest(ev, known);
         if update.changed {
             self.touch();
         }

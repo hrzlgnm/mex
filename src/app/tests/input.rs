@@ -1120,7 +1120,7 @@ fn cursor_on_an_aged_out_question_parks_on_the_last_answer() {
     let expired = Instant::now()
         .checked_sub(QUESTION_WINDOW + Duration::from_secs(60))
         .expect("monotonic clock far enough from boot");
-    for svc in &mut app.services {
+    for svc in app.services.iter_mut() {
         for q in &mut svc.questions {
             if q.source == querier(1) {
                 q.at = expired;
