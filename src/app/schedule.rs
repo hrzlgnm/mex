@@ -141,17 +141,29 @@ impl Scheduler {
         usable: &BTreeSet<String>,
         candidates: &BTreeSet<String>,
     ) -> Option<Vec<String>> {
+        let startup_ifaces = self
+            .interface_startups
+            .keys()
+            .filter(|(k, _)| k == key)
+            .map(|(_, iface)| iface);
+        self.continuous_ifaces_with(key, usable, candidates, startup_ifaces)
+    }
+
+    /// `continuous_ifaces` with `key`'s interface-startup interfaces
+    /// given, for a caller that grouped the startups once (#654).
+    fn continuous_ifaces_with<'s>(
+        &'s self,
+        key: &(String, u16),
+        usable: &BTreeSet<String>,
+        candidates: &BTreeSet<String>,
+        startup_ifaces: impl Iterator<Item = &'s String>,
+    ) -> Option<Vec<String>> {
         let excluded: BTreeSet<&String> = self
             .answered_ifaces
             .get(key)
             .into_iter()
             .flatten()
-            .chain(
-                self.interface_startups
-                    .keys()
-                    .filter(|(k, _)| k == key)
-                    .map(|(_, iface)| iface),
-            )
+            .chain(startup_ifaces)
             .collect();
         if excluded.is_empty() && usable.is_subset(candidates) {
             return Some(Vec::new());
@@ -553,6 +565,9 @@ pub(super) struct InterestIndex<'a> {
     /// Canonical names with a live answer row (`has_live_answer` in one
     /// pass): matches by name alone, as that walk always has.
     live_answers: HashSet<String>,
+    /// Interface startups grouped by their question's continuous key
+    /// (#654): a view reads its own, not a scan of every startup.
+    startups: HashMap<&'a (String, u16), Vec<(&'a String, &'a InterfaceStartup)>>,
 }
 
 /// Which services claim each host, precomputed once per pass (#548):
@@ -1512,11 +1527,16 @@ impl App {
             self.projected_maintenance()
         };
         let live_answers = self.live_answer_names();
+        let mut startups: HashMap<_, Vec<_>> = HashMap::new();
+        for ((key, iface), startup) in &self.scheduler.interface_startups {
+            startups.entry(key).or_default().push((iface, startup));
+        }
         InterestIndex {
             maintenance,
             continuous,
             projected,
             live_answers,
+            startups,
         }
     }
 
@@ -1660,18 +1680,22 @@ impl App {
                 // question's next tick asks QU.
                 let base_qu = !self.scheduler.startup_qu_sent
                     && *k == Scheduler::continuous_key(ENUM_SERVICE, rtype::PTR);
+                let startups = index.startups.get(k).map_or(&[][..], Vec::as_slice);
                 let stream = self
                     .scheduler
-                    .continuous_ifaces(k, &usable, &candidates)
+                    .continuous_ifaces_with(
+                        k,
+                        &usable,
+                        &candidates,
+                        startups.iter().map(|(iface, _)| *iface),
+                    )
                     .map(move |ifaces| (e.next_due, ifaces, base_qu));
                 let ticks: Vec<(Instant, Vec<String>, bool)> = stream
                     .into_iter()
                     .chain(
-                        self.scheduler
-                            .interface_startups
+                        startups
                             .iter()
-                            .filter(|((lk, _), _)| lk == k)
-                            .map(|((_, iface), ls)| (ls.next_due, vec![iface.clone()], ls.qu)),
+                            .map(|(iface, ls)| (ls.next_due, vec![(*iface).clone()], ls.qu)),
                     )
                     .collect();
                 let due = ticks.iter().map(|(at, _, _)| *at).min()?;
