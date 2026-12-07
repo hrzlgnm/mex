@@ -2013,38 +2013,6 @@ impl App {
                     rec.rtype,
                 ));
             }
-            // The instance's SRV, TXT and NSEC rows are the cache's
-            // (#461): their keys count like the per-service copies' did.
-            for rec in self
-                .records
-                .instance_ptrs(&svc.instance, &svc.service_type)
-                .into_iter()
-                .chain(
-                    self.records
-                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
-                )
-            {
-                live.insert((
-                    rec.name.trim_end_matches('.').to_ascii_lowercase(),
-                    rec.rtype,
-                ));
-            }
-            // The instance's SRV, TXT and NSEC rows are the cache's
-            // (#461): their keys count like the per-service copies' did.
-            for rec in self
-                .records
-                .instance_ptrs(&svc.instance, &svc.service_type)
-                .into_iter()
-                .chain(
-                    self.records
-                        .instance_rows(&service_key(&svc.instance, &svc.service_type)),
-                )
-            {
-                live.insert((
-                    rec.name.trim_end_matches('.').to_ascii_lowercase(),
-                    rec.rtype,
-                ));
-            }
         }
         // Every host the cache keeps (#531), gone or one a service moved
         // away from, keeps its address interests' history; reverse names
