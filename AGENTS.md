@@ -218,7 +218,11 @@ sighting no longer creates it.
   the README's Keys table mirrors),
   `view` (read-only accessors for `ui`, the service views over the
   cache; `App` has no public fields), `diagnostics`, `findings`
-  (analyzer snapshot), `state_dump`, `rusage` (mex's own process cost:
+  (analyzer snapshot; also keeps the last analysis's findings as the
+  quick filter's per-owner text, `App::finding_text`, keyed as the
+  badges count, #669), `filter` (the quick filter, #618: per-surface
+  `/` queries; a Hosts row matches its names and the findings its badge
+  counts), `state_dump`, `rusage` (mex's own process cost:
   rusage plus current-memory sample, pure rows and dump entries).
   `app.rs` keeps the types, constants,
   free helpers, construction, run loops and eviction. Child-module

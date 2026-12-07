@@ -11,6 +11,11 @@
 //! folding and the detail target all see the same filtered list; each
 //! overlay's row accessor applies the overlay's, so the overlay's
 //! layout, counts and scrolling see only the rows it lists.
+//!
+//! A Hosts row also matches the findings its badge counts (#669): the
+//! last analysis's text per owner (`App::finding_text`), so a finding
+//! term finds every host, service, enumeration or `(unattributed)` entry
+//! that carries it, exactly as badged.
 
 use super::input::Overlay;
 use super::*;
@@ -314,11 +319,43 @@ impl App {
         }
     }
 
-    fn selected_identity(&self) -> Option<ItemIdentity> {
+    pub(super) fn selected_identity(&self) -> Option<ItemIdentity> {
         let items = self.display_items();
         items
             .get(self.view_state.selected_display)
             .map(|it| self.item_identity(it))
+    }
+
+    /// One frame's analysis, prepared once: the findings, with the
+    /// cursor kept on its row. The analysis republishes the finding text
+    /// the filter reads, which can reorder the filtered list under the
+    /// cursor, so the row is named before it runs and followed after.
+    /// Render the returned findings with the same state (`ui::draw_with_findings`).
+    pub fn prepare_draw(&mut self) -> Vec<anomalies::Anomaly> {
+        let anchor = self.selected_identity();
+        let found = self.anomalies();
+        self.follow_identity(anchor);
+        found
+    }
+
+    /// Keep the cursor on its row after the list was rebuilt under it:
+    /// `anchor` is the selected row's identity from before a draw ran
+    /// the analysis. A finding reorders the filtered list (a group that
+    /// gains one is inserted above), so the row's index means nothing
+    /// afterwards. When the row is gone, the cursor is clamped as after
+    /// any data change.
+    pub(super) fn follow_identity(&mut self, anchor: Option<ItemIdentity>) {
+        let Some(anchor) = anchor else { return };
+        let items = self.display_items();
+        match items.iter().position(|it| self.item_identity(it) == anchor) {
+            Some(pos) if pos != self.view_state.selected_display => {
+                self.view_state.selected_display = pos;
+                self.clamp_selection();
+                self.touch();
+            }
+            Some(_) => {}
+            None => self.clamp_selection(),
+        }
     }
 
     /// One host group's rows as the filter leaves them (#618): every
@@ -337,12 +374,47 @@ impl App {
         if query.is_empty() {
             return Some(members);
         }
-        query.filter_group(&self.header_fields(label, hosts), members, |it| {
-            self.item_fields(it, hosts)
-        })
+        // A header also matches the findings its group stands for
+        // (#669): a host's badge, the `(unattributed)` group's, or the
+        // enumeration row's, whose header alone carries the word. The
+        // early return above keeps this out of an unfiltered build.
+        let owner = match label {
+            UNATTRIBUTED_HOST => anomalies::UNATTRIBUTED_SERVICE,
+            ENUM_HOST => anomalies::ENUMERATION_SERVICE,
+            _ => label,
+        };
+        let mut header = self.header_fields(label, hosts);
+        header.extend(self.finding_fields(owner));
+        query.filter_group(&header, members, |it| self.item_fields(it, hosts))
     }
 
-    /// What a host header shows: its display name, key and addresses.
+    /// The last analysis's text of an owner's findings (`App::anomalies`,
+    /// run every draw), as `has_unattributed` reads its flag: rerunning
+    /// the analyzer for every list build would cost a full analysis per
+    /// keypress and per lookup. An owner's text is cloned per build
+    /// only while a query narrows.
+    /// The `(unattributed)` sources, the only ones kept, also as the
+    /// pane names them, `label (Device)`, and by their device alone.
+    fn finding_fields(&self, owner: &str) -> Vec<String> {
+        let text = self.finding_text.borrow();
+        let Some(findings) = text.get(owner) else {
+            return Vec::new();
+        };
+        let mut fields = findings.text.clone();
+        if owner == crate::anomalies::UNATTRIBUTED_SERVICE && !findings.sources.is_empty() {
+            let book = self.address_book();
+            for src in &findings.sources {
+                if let Some(device) = book.resolve_label(src) {
+                    fields.push(device.display());
+                    fields.push(format!("{src} ({})", device.display()));
+                }
+            }
+        }
+        fields
+    }
+
+    /// What a host header shows besides its findings: its display name,
+    /// key and addresses.
     fn header_fields(&self, label: &str, hosts: &HostFields) -> Vec<String> {
         if let Some(fields) = hosts.0.borrow().get(label) {
             return fields.clone();
@@ -357,9 +429,10 @@ impl App {
     }
 
     /// What a Hosts row stands for: an instance's names, type (full and
-    /// short), subtypes, host, port, TXT data and its hosts' addresses;
-    /// an enumeration row's name and PTR targets; the `(unattributed)`
-    /// row's findings as rendered.
+    /// short), subtypes, host, port, TXT data, its hosts' addresses and
+    /// the findings its badge counts (#669); an enumeration row's name,
+    /// PTR targets and findings; the `(unattributed)` row's findings as
+    /// rendered.
     pub(super) fn item_fields(&self, item: &DisplayItem, hosts: &HostFields) -> Vec<String> {
         match item {
             DisplayItem::Host { label } => self.header_fields(label, hosts),
@@ -394,11 +467,16 @@ impl App {
                 for key in keys {
                     fields.extend(self.header_fields(&key, hosts));
                 }
+                // The findings its badge counts (#669).
+                fields.extend(
+                    self.finding_fields(&anomalies::service_id(&s.instance, &s.service_type)),
+                );
                 fields
             }
             DisplayItem::Enum { index } => {
                 let entry = &self.enum_entries[*index];
                 let mut fields = vec![entry.name.clone()];
+                fields.extend(self.finding_fields(anomalies::ENUMERATION_SERVICE));
                 // Its PTR targets as the Answers pane shows them
                 // (`display_rdata`: escaped dots unescaped), and raw.
                 for r in self.enum_ordered_answers(entry) {
@@ -407,25 +485,7 @@ impl App {
                 }
                 fields
             }
-            // The last analysis's text (`App::anomalies`, run every
-            // draw), as `has_unattributed` reads its flag: rerunning the
-            // analyzer for every list build would cost a full analysis
-            // per keypress and per lookup. Each source also as the pane
-            // names it, `label (Device)`, and by its device alone.
-            DisplayItem::Unattributed => {
-                let mut fields = self.unattributed_text.borrow().clone();
-                let sources = self.unattributed_sources.borrow();
-                if !sources.is_empty() {
-                    let book = self.address_book();
-                    for src in sources.iter() {
-                        if let Some(device) = book.resolve_label(src) {
-                            fields.push(device.display());
-                            fields.push(format!("{src} ({})", device.display()));
-                        }
-                    }
-                }
-                fields
-            }
+            DisplayItem::Unattributed => self.finding_fields(anomalies::UNATTRIBUTED_SERVICE),
         }
     }
 }
@@ -569,7 +629,7 @@ pub(super) struct HostFields(RefCell<HashMap<String, Vec<String>>>);
 
 /// A Hosts row by name rather than position.
 #[derive(PartialEq, Eq)]
-enum ItemIdentity {
+pub(super) enum ItemIdentity {
     Host(String),
     Instance(String, String),
     Enum(String),

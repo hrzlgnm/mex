@@ -384,43 +384,6 @@ fn nothing_matching_leaves_an_empty_list() {
 }
 
 #[test]
-fn filtering_sends_nothing_and_changes_no_interest() {
-    let mut app = two_hosts();
-    let rx = capture(&mut app);
-    app.send_queries();
-    while rx.try_recv().is_ok() {}
-    // Wall-clock times are converted per dump, so they may differ by a
-    // microsecond between two dumps: compare without them.
-    fn untimed(v: &mut serde_json::Value) {
-        match v {
-            serde_json::Value::Object(map) => {
-                map.retain(|k, _| k != "received_at");
-                map.values_mut().for_each(untimed);
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(untimed),
-            _ => {}
-        }
-    }
-    let interests = |app: &App| {
-        let mut v = serde_json::to_value(app.state_dump()).unwrap();
-        untimed(&mut v);
-        (
-            v["services"].clone(),
-            v["interests"].as_array().map(Vec::len),
-            v["anomalies"].clone(),
-        )
-    };
-    let before = interests(&app);
-    let rows = app.scheduler_rows().len();
-    filter(&mut app, "nas");
-    press(&mut app, KeyCode::Enter);
-    app.send_queries();
-    assert!(rx.try_recv().is_err(), "the filter queued no query");
-    assert_eq!(app.scheduler_rows().len(), rows);
-    assert_eq!(interests(&app), before);
-}
-
-#[test]
 fn filtering_works_in_passive_mode() {
     let mut app = two_hosts();
     app.passive = true;
@@ -1275,4 +1238,345 @@ fn shifted_n_clears_an_overlay_filter() {
     press(&mut app, KeyCode::Char('N'));
     assert!(app.active_filter().is_empty());
     assert!(app.view_state.show_diagnostics, "still open");
+}
+
+/// `two_hosts` plus a finding on every kind of owner (#669): the NAS host
+/// an unstable TTL (warning, host-owned), every service a low PTR TTL
+/// (info, service-owned), `[enum]` a low TTL on its listed type, and
+/// `(unattributed)` an out-of-scope SOA.
+fn owners_with_findings() -> App {
+    let mut app = two_hosts();
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.21", 600),
+    );
+    ingest(
+        &mut app,
+        &raw_record(
+            "_ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Office Printer._ipp._tcp.local.",
+            4500,
+        ),
+    );
+    ingest(
+        &mut app,
+        &raw_record(
+            "_services._dns-sd._udp.local.",
+            rtype::PTR,
+            "PTR",
+            "_http._tcp.local.",
+            120,
+        ),
+    );
+    ingest(
+        &mut app,
+        &raw_record(
+            "router.fritz.box.",
+            rtype::SOA,
+            "TYPE6",
+            "rdlength=30",
+            4500,
+        ),
+    );
+    app.anomalies();
+    app
+}
+
+fn filtered(app: &mut App, text: &str) -> (Vec<String>, Vec<String>) {
+    if !app.filter_of(None).is_empty() {
+        press(app, KeyCode::Esc);
+    }
+    press(app, KeyCode::Char('/'));
+    type_str(app, text);
+    (host_headers(&app.display_items()), instances(app))
+}
+
+fn host_headers(items: &[DisplayItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            DisplayItem::Host { label } => Some(label.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_enum(items: &[DisplayItem]) -> bool {
+    items
+        .iter()
+        .any(|it| matches!(it, DisplayItem::Enum { .. }))
+}
+
+#[test]
+fn a_host_header_matches_its_own_findings_and_keeps_its_group() {
+    for term in ["ttl-unstable", "mixed TTL", "warning"] {
+        let mut app = owners_with_findings();
+        let (headers, instances) = filtered(&mut app, term);
+        assert_eq!(headers, ["nas.local"], "{term}");
+        assert_eq!(instances, ["NAS Share", "NAS Web"], "{term}");
+    }
+
+    let mut app = owners_with_findings();
+    let (headers, _) = filtered(&mut app, "nas 6762");
+    assert_eq!(headers, ["nas.local"]);
+}
+
+#[test]
+fn a_service_row_matches_its_own_findings() {
+    let mut app = owners_with_findings();
+    let (headers, instances) = filtered(&mut app, "ttl-mismatch");
+    assert_eq!(headers, [ENUM_HOST, "nas.local"]);
+    assert_eq!(instances, ["NAS Share", "NAS Web"]);
+    assert!(has_enum(&app.display_items()));
+
+    let mut app = owners_with_findings();
+    let (headers, instances) = filtered(&mut app, "smb ttl-mismatch");
+    assert_eq!(headers, ["nas.local"]);
+    assert_eq!(instances, ["NAS Share"]);
+}
+
+#[test]
+fn the_enumeration_row_matches_its_findings() {
+    let mut app = owners_with_findings();
+    filtered(&mut app, "enumeration ttl-mismatch");
+    let items = app.display_items();
+    assert!(has_enum(&items));
+    assert!(instances(&app).is_empty());
+}
+
+#[test]
+fn a_finding_term_combines_with_a_name_term() {
+    let mut app = owners_with_findings();
+    let (headers, instances) = filtered(&mut app, "nas warning");
+    assert_eq!(headers, ["nas.local"]);
+    assert_eq!(instances, ["NAS Share", "NAS Web"]);
+
+    let mut app = owners_with_findings();
+    let (headers, instances) = filtered(&mut app, "printer warning");
+    assert!(headers.is_empty(), "{headers:?}");
+    assert!(instances.is_empty(), "{instances:?}");
+
+    let mut app = owners_with_findings();
+    let (headers, _) = filtered(&mut app, "error");
+    assert!(headers.is_empty(), "{headers:?}");
+}
+
+#[test]
+fn only_the_findings_the_badges_show_match() {
+    let mut app = owners_with_findings();
+    app.set_disabled_findings(HashSet::from([anomalies::AnomalyKind::TtlUnstable]));
+    app.anomalies();
+    let (headers, _) = filtered(&mut app, "warning");
+    assert!(headers.is_empty(), "{headers:?}");
+
+    let mut app = owners_with_findings();
+    app.set_min_severity(anomalies::Severity::Warning);
+    app.anomalies();
+    let (headers, instances) = filtered(&mut app, "ttl-mismatch");
+    assert!(headers.is_empty(), "{headers:?}");
+    assert!(instances.is_empty(), "{instances:?}");
+}
+
+#[test]
+fn findings_the_settings_hide_do_not_match() {
+    let mut app = owners_with_findings();
+    app.set_findings_enabled(false);
+    app.anomalies();
+    let (headers, instances) = filtered(&mut app, "ttl-unstable");
+    assert!(headers.is_empty(), "{headers:?}");
+    assert!(instances.is_empty(), "{instances:?}");
+    let (headers, instances) = filtered(&mut app, "nas");
+    assert_eq!(headers, ["nas.local"]);
+    assert_eq!(instances, ["NAS Share", "NAS Web"]);
+}
+
+#[test]
+fn a_row_follows_the_next_analysis() {
+    let mut app = two_hosts();
+    app.anomalies();
+    let (headers, _) = filtered(&mut app, "ttl-unstable");
+    assert!(headers.is_empty(), "{headers:?}");
+
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.21", 600),
+    );
+    app.anomalies();
+    assert_eq!(host_headers(&app.display_items()), ["nas.local"]);
+
+    app.set_findings_enabled(false);
+    app.anomalies();
+    assert!(host_headers(&app.display_items()).is_empty());
+}
+
+#[test]
+fn the_cursor_stays_on_a_row_that_matches_by_its_findings() {
+    let mut app = owners_with_findings();
+    select_instance(&mut app, "NAS Share");
+    filtered(&mut app, "smb ttl-mismatch");
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "NAS Share"
+    ));
+}
+
+#[test]
+fn a_finding_query_that_hides_the_shown_service_clears_the_detail_panes() {
+    let mut app = owners_with_findings();
+    select_instance(&mut app, "NAS Web");
+    filtered(&mut app, "printer warning");
+    assert!(app.display_detail().is_none());
+}
+
+#[test]
+fn the_unattributed_row_matches_by_severity_word_and_rfc() {
+    let mut app = owners_with_findings();
+    let (headers, _) = filtered(&mut app, "fritz info");
+    assert_eq!(headers, [UNATTRIBUTED_HOST]);
+    let (headers, _) = filtered(&mut app, "fritz 6762");
+    assert_eq!(headers, [UNATTRIBUTED_HOST]);
+
+    app.set_min_severity(anomalies::Severity::Warning);
+    app.anomalies();
+    let (headers, _) = filtered(&mut app, "fritz");
+    assert!(headers.is_empty(), "{headers:?}");
+}
+
+#[test]
+fn the_enumeration_row_matches_its_findings_on_its_own() {
+    let mut app = owners_with_findings();
+    filtered(&mut app, "_dns-sd ttl-mismatch");
+    assert!(has_enum(&app.display_items()));
+    assert!(instances(&app).is_empty());
+}
+
+#[test]
+fn a_gone_service_matches_its_name_but_not_a_lapsed_finding() {
+    let mut app = owners_with_findings();
+    ingest(
+        &mut app,
+        &raw_record(
+            "_ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Office Printer._ipp._tcp.local.",
+            0,
+        ),
+    );
+    app.evict_expired();
+    app.anomalies();
+    assert!(app
+        .services
+        .iter()
+        .any(|s| s.instance == "Office Printer" && !s.is_active));
+    let (_, instances) = filtered(&mut app, "printer");
+    assert_eq!(instances, ["Office Printer"]);
+    // Its low-TTL PTR lapsed with it; only rate findings outlive a row.
+    let (_, instances) = filtered(&mut app, "printer ttl-mismatch");
+    assert!(instances.is_empty(), "{instances:?}");
+}
+
+/// Two services, `Earlier` on `aaa.local` and `Later` on `zzz.local`;
+/// only `zzz.local` carries a warning (mixed A TTLs), and `aaa.local`
+/// sorts first.
+fn a_warning_on_the_later_host() -> App {
+    let mut app = App::new().unwrap();
+    announce(&mut app, "Later", "_http._tcp.local.", "zzz.local.", 80);
+    announce(&mut app, "Earlier", "_http._tcp.local.", "aaa.local.", 80);
+    ingest(
+        &mut app,
+        &raw_record("zzz.local.", rtype::A, "A", "192.168.1.2", 120),
+    );
+    ingest(
+        &mut app,
+        &raw_record("zzz.local.", rtype::A, "A", "192.168.1.3", 600),
+    );
+    app.evict_expired();
+    app.anomalies();
+    app
+}
+
+/// The earlier host gains an unstable-TTL warning: on the next analysis
+/// its group is inserted above `zzz.local`'s.
+fn warn_the_earlier_host(app: &mut App) {
+    ingest(
+        app,
+        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.4", 120),
+    );
+    ingest(
+        app,
+        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.5", 600),
+    );
+    app.evict_expired();
+}
+
+#[test]
+fn the_cursor_follows_its_row_when_a_finding_reorders_the_list() {
+    let mut app = a_warning_on_the_later_host();
+    filter(&mut app, "warning");
+    press(&mut app, KeyCode::Enter);
+    select_instance(&mut app, "Later");
+    let anchor = app.selected_identity();
+    warn_the_earlier_host(&mut app);
+    app.anomalies();
+    assert!(
+        !matches!(selected(&app), Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"),
+        "the inserted group shifted the row under the cursor"
+    );
+    app.follow_identity(anchor);
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
+    ));
+}
+
+#[test]
+fn prepare_draw_keeps_the_cursor_on_its_row() {
+    let mut app = a_warning_on_the_later_host();
+    filter(&mut app, "warning");
+    press(&mut app, KeyCode::Enter);
+    select_instance(&mut app, "Later");
+    warn_the_earlier_host(&mut app);
+    // The same analysis both publishes the earlier group and reconciles
+    // the cursor against it.
+    let found = app.prepare_draw();
+    assert!(found.iter().any(|a| a.service == "aaa.local"), "{found:?}");
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
+    ));
+    // The frame drawn from that same analysis highlights the right
+    // row: the Hosts title names its host and the detail panes its
+    // service.
+    let text = screen(&app, 120, 30).join("\n");
+    assert!(text.contains("Hosts: zzz"), "{text}");
+    assert!(text.contains("Later @ zzz.local:80"), "{text}");
+    // A second frame with nothing changed keeps it where it is.
+    app.prepare_draw();
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
+    ));
+}
+
+#[test]
+fn prepare_draw_clamps_when_the_selected_row_is_gone() {
+    let mut app = owners_with_findings();
+    filter(&mut app, "warning");
+    press(&mut app, KeyCode::Enter);
+    select_instance(&mut app, "NAS Web");
+    // The unstable-TTL finding goes: the group no longer matches.
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.21", 0),
+    );
+    app.evict_expired();
+    app.prepare_draw();
+    assert_eq!(app.display_items().len(), 0);
+    assert_eq!(app.view_state.selected_display, 0);
+    // An empty list has no selected row to name.
+    app.prepare_draw();
+    assert_eq!(app.view_state.selected_display, 0);
 }

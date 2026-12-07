@@ -117,13 +117,9 @@ pub fn suspend(term: &mut Terminal) -> io::Result<bool> {
     Ok(true)
 }
 
-pub fn draw(frame: &mut Frame, app: &App) {
-    // The analyzer is the costliest derived view; run it once per frame
-    // and share the result with every pane that marks findings.
-    draw_with_findings(frame, app, &app.anomalies());
-}
-
-/// One frame from a given finding set (tests inject crafted findings).
+/// One frame from a given finding set: `App::prepare_draw` runs the
+/// analyzer once per frame and shares the result with every pane that
+/// marks findings (tests inject crafted findings).
 pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)

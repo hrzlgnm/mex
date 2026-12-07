@@ -261,7 +261,9 @@ fn seam_grab_cell(app: &App, mode: DragMode) -> (u16, u16) {
 fn render_to_buffer(app: &App, width: u16, height: u16) -> ratatui::buffer::Buffer {
     use ratatui::backend::TestBackend;
     let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| crate::ui::draw(f, app)).unwrap();
+    terminal
+        .draw(|f| crate::ui::draw_with_findings(f, app, &app.anomalies()))
+        .unwrap();
     terminal.backend().buffer().clone()
 }
 
