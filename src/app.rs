@@ -9,7 +9,7 @@ pub use filter::Filters;
 use filter::HostFields;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -1027,7 +1027,7 @@ pub struct App {
     /// only while `send_queries` runs the schedules, built by the first
     /// question filed then, so one tick's sends share one map. `None`
     /// outside that pass: filing walks the services.
-    own_question_claims: Option<std::cell::OnceCell<questions::QuestionClaims>>,
+    own_question_claims: Option<OnceCell<questions::QuestionClaims>>,
     /// Whether the last analysis filed a finding under
     /// `anomalies::UNATTRIBUTED_SERVICE`, so `has_unattributed` (cheap,
     /// no analyzer run) shows the `(unattributed)` entry for findings

@@ -2050,13 +2050,10 @@ impl App {
                     // interfaces they really went out on.
                     self.refresh_iface_snapshot();
                 }
-                // One map of who claims each name for this pass's own
-                // questions (#650): nothing below changes services,
-                // unresolved instances or the cache.
-                self.own_question_claims = Some(std::cell::OnceCell::new());
-                self.maintain_expiring();
-                self.poll_continuous();
-                self.own_question_claims = None;
+                self.with_question_claims(|app| {
+                    app.maintain_expiring();
+                    app.poll_continuous();
+                });
                 self.flush_outbox();
             }
         }
@@ -2066,6 +2063,16 @@ impl App {
         if self.last_ip_refresh.elapsed() >= LOCAL_IPS_REFRESH {
             self.refresh_iface_snapshot();
         }
+    }
+
+    /// Run `pass` with one map of who claims each name for its own
+    /// questions (#650), dropped when it returns. The pass must not
+    /// change services, unresolved instances or the cache: the schedules
+    /// only ask and file Questions rows.
+    fn with_question_claims(&mut self, pass: impl FnOnce(&mut Self)) {
+        self.own_question_claims = Some(OnceCell::new());
+        pass(self);
+        self.own_question_claims = None;
     }
 
     /// Record a duplicate QM question for duplicate question suppression

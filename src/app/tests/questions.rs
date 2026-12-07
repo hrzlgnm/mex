@@ -544,6 +544,9 @@ fn routing_app() -> App {
         ("C", "_http._tcp.local.", "host2.local."),
         ("D", "_ipp._tcp.local.", "host1.local."),
         ("E", "_http._tcp.local.", "host1.local."),
+        // RFC 6762 §16 folds A-Z only: `É` and `é` are two hosts.
+        ("G", "_http._tcp.local.", "\u{00C9}vent.local."),
+        ("H", "_http._tcp.local.", "\u{00E9}vent.local."),
     ];
     for (inst, ty, host) in services {
         let full = format!("{inst}.{ty}");
@@ -560,7 +563,7 @@ fn routing_app() -> App {
         txt.flush_bit = true;
         ingest(&mut app, &aged_by(txt, 100));
     }
-    // U is unresolved: a PTR and no SRV.
+    // U is unresolved: a PTR and a TXT, no SRV.
     ingest(
         &mut app,
         &aged_by(
@@ -574,9 +577,14 @@ fn routing_app() -> App {
             3700,
         ),
     );
+    let mut txt = raw_record("U._http._tcp.local.", rtype::TXT, "TXT", "path=/", 120);
+    txt.flush_bit = true;
+    ingest(&mut app, &aged_by(txt, 100));
     for (host, addr) in [
         ("Host1.Local.", "192.168.1.1"),
         ("host2.local.", "192.168.1.2"),
+        ("\u{00C9}vent.local.", "192.168.1.3"),
+        ("\u{00E9}vent.local.", "192.168.1.4"),
     ] {
         let mut a = raw_record(host, rtype::A, "A", addr, 120);
         a.flush_bit = true;
@@ -656,13 +664,54 @@ fn a_ticks_own_sends_file_on_every_service_that_claims_them() {
         asked_by(&app, "E"),
         vec![q("_http._tcp.local", "PTR"), q("e._http._tcp.local", "TXT")]
     );
-    // The unresolved instance shows its type's PTR.
+    // Each `vent` host's address files on its own service only.
+    assert!(asked_by(&app, "G").contains(&q("\u{00C9}vent.local", "A")));
+    assert!(!asked_by(&app, "G").contains(&q("\u{00E9}vent.local", "A")));
+    assert!(asked_by(&app, "H").contains(&q("\u{00E9}vent.local", "A")));
+    assert!(!asked_by(&app, "H").contains(&q("\u{00C9}vent.local", "A")));
+    // The unresolved instance shows its own TXT and its type's PTR.
     let u = app
         .unresolved_instances
         .iter()
         .find(|p| p.instance == "U")
         .expect("U is unresolved");
-    assert_eq!(own_asked(&u.questions), vec![q("_http._tcp.local", "PTR")]);
+    assert_eq!(
+        own_asked(&u.questions),
+        vec![q("_http._tcp.local", "PTR"), q("u._http._tcp.local", "TXT")]
+    );
+}
+
+/// Every service's and unresolved instance's own questions, by name.
+fn every_pane(app: &App) -> Vec<(String, Vec<(String, String)>)> {
+    app.services
+        .iter()
+        .map(|s| (s.instance.clone(), own_asked(&s.questions)))
+        .chain(app.unresolved_instances.iter().map(|p| {
+            (
+                format!("unresolved {}", p.instance),
+                own_asked(&p.questions),
+            )
+        }))
+        .collect()
+}
+
+#[test]
+fn a_ticks_sends_file_where_the_same_questions_filed_one_by_one_do() {
+    let mut in_pass = routing_app();
+    let rx = capture(&mut in_pass);
+    in_pass.send_queries();
+    let sent: Vec<(String, u16, bool)> = rx
+        .try_iter()
+        .flatten()
+        .map(|r| (r.name, u16::from(r.record_type), r.qu))
+        .collect();
+    assert!(sent.len() > 10, "{sent:?}");
+
+    let mut one_by_one = routing_app();
+    for (name, rtype, qu) in &sent {
+        one_by_one.route_own_question(name, *rtype, *qu);
+    }
+    assert_eq!(every_pane(&in_pass), every_pane(&one_by_one));
 }
 
 #[test]
