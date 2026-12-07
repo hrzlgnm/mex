@@ -163,7 +163,8 @@ sighting no longer creates it.
   service or unresolved instance through `app::InstanceList` (the list
   plus indexes by full instance name key and by bare instance label,
   kept by `push` and `swap_remove`), a goodbye the services it names
-  through those and `App::services_on_host`. A service whose PTRs
+  through those and `App::services_on_host`; only a goodbye for the
+  root name still scans the services. A service whose PTRs
   all lapsed or said goodbye is gone (`ServiceEntry::gone_since`), an
   unresolved instance once its last row lapsed
   (`RecordCache::instance_gone_since`), a host once no live SRV names

@@ -253,15 +253,17 @@ impl App {
     /// full instance name, instance label, selected hostname or a live
     /// SRV target (alternate hosts count, as for addresses) — the host
     /// rule, answered by the cache (#453, #461). In list order, each
-    /// once, every match a lookup (#661).
+    /// once, every match a lookup (#661) but the root name's.
     fn goodbye_hits(&self, rec: &browse::RawRecord) -> Vec<usize> {
         let mut hits = Vec::new();
         for name in goodbye_names(rec) {
             hits.extend(self.services_named(&name));
             if name.is_empty() {
-                // The root name: only a service whose SRV named no host
-                // (an empty or root target, never indexed) has it as its
-                // hostname, and nothing lives on it.
+                // The root name: the hostname of a service whose SRV
+                // named no host (a root or empty target, or rdata short
+                // of one), which the host index never holds; nothing
+                // lives on it. Only a goodbye for `.` gets here, so it
+                // alone still scans.
                 hits.extend(
                     self.services
                         .iter()
