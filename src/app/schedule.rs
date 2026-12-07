@@ -517,6 +517,24 @@ struct IndexedContinuous<'a> {
     entry: &'a ContinuousQuery,
 }
 
+/// What places each instance's SRV/TXT interest, grouped once per pass
+/// by instance name key (`App::build_candidate_index`, #643).
+pub(super) struct CandidateIndex<'a> {
+    /// The services' and unresolved instances' (instance, service type).
+    entries: HashMap<String, Vec<(&'a str, &'a str)>>,
+    /// The PTR and subtype PTR rows naming an instance an entry holds.
+    ptrs: HashMap<String, Vec<IndexedPtr<'a>>>,
+}
+
+/// One PTR or subtype PTR row in a `CandidateIndex`: the (instance,
+/// service type) its target names, and its PTR store owner (`None` for a
+/// subtype PTR), as `cache::ptr_names` reads them.
+struct IndexedPtr<'a> {
+    owner: Option<&'a str>,
+    named: (String, String),
+    row: &'a browse::RawRecord,
+}
+
 /// Batched lookups behind the per-interest view (#548): built once per
 /// snapshot pass — the scheduler overlay's rows, the state dump — so a
 /// pass over every interest costs one walk of the scheduler's maps and
@@ -1847,11 +1865,13 @@ impl App {
             .answered_ifaces
             .retain(|k, _| continuous.contains_key(k));
         let usable = self.query_ifaces();
-        // Where each question may be asked (#511): SRV/TXT/A/AAAA where
-        // their interest was seen, the rest on every usable interface.
+        // Where each question may be asked (#511): SRV/TXT where their
+        // interest was seen, the rest on every usable interface. One index
+        // per pass, not a walk per question (#643).
+        let index = self.build_candidate_index();
         let candidates: HashMap<(String, u16), BTreeSet<String>> = desired
             .keys()
-            .map(|k| (k.clone(), self.candidate_ifaces(k, &usable)))
+            .map(|k| (k.clone(), self.candidate_ifaces_in(k, &usable, &index)))
             .collect();
         // Queries first seen in this pass share one first-query delay, so
         // questions learned together (a host's addresses with its SRV/TXT)
@@ -2214,23 +2234,52 @@ impl App {
         }
     }
 
-    /// The interfaces `key`'s query may ask (#511), among `usable`. An
-    /// instance's SRV/TXT: the interfaces its PTR rows and its own SRV/TXT
-    /// rows arrived on. A host's A/AAAA: the interfaces the SRV rows naming
-    /// it and its own address rows arrived on. Only live rows place it:
-    /// a goodbye or an expired row doesn't, and a question no live row
-    /// places is asked nowhere. Every usable interface for any other
-    /// question, and when a placing row's interface is unknown (as an unknown
-    /// interface marks every interface answered, #441).
+    /// The interfaces `key`'s query may ask (#511), among `usable`: an
+    /// instance's SRV/TXT where its interest was seen, every usable
+    /// interface for any other question. One question's answer, for the
+    /// callers outside the tick (an answer at ingest, the scheduler
+    /// overlay's fallback): it walks only what can name that instance.
+    /// `poll_continuous` asks every question through one
+    /// `CandidateIndex` per pass instead (#643).
     pub(super) fn candidate_ifaces(
         &self,
         key: &(String, u16),
         usable: &BTreeSet<String>,
     ) -> BTreeSet<String> {
-        let rows: Vec<&browse::RawRecord> = match key.1 {
-            rtype::SRV | rtype::TXT => self.instance_interest_rows(&key.0),
-            rtype::A | rtype::AAAA => self.host_interest_rows(&key.0),
-            _ => return usable.clone(),
+        self.candidate_ifaces_from(key, usable, None)
+    }
+
+    /// `candidate_ifaces` read from a pass's `index`.
+    pub(super) fn candidate_ifaces_in(
+        &self,
+        key: &(String, u16),
+        usable: &BTreeSet<String>,
+        index: &CandidateIndex<'_>,
+    ) -> BTreeSet<String> {
+        self.candidate_ifaces_from(key, usable, Some(index))
+    }
+
+    /// The candidate rule, with the placing rows from a pass's `index` or,
+    /// without one, from a walk for this one question. An instance's SRV/TXT:
+    /// the interfaces its PTR and subtype PTR rows and its own SRV/TXT
+    /// rows arrived on. Only live rows place it: a goodbye or an expired
+    /// row doesn't, and a question no live row places is asked nowhere.
+    /// Every usable interface when a placing row's interface is unknown
+    /// (as an unknown interface marks every interface answered, #441),
+    /// and for any other question. A/AAAA have had no continuous query
+    /// since #550, so nothing places them.
+    fn candidate_ifaces_from(
+        &self,
+        key: &(String, u16),
+        usable: &BTreeSet<String>,
+        index: Option<&CandidateIndex<'_>>,
+    ) -> BTreeSet<String> {
+        if !matches!(key.1, rtype::SRV | rtype::TXT) {
+            return usable.clone();
+        }
+        let rows = match index {
+            Some(index) => self.instance_interest_rows(&key.0, index),
+            None => self.instance_interest_rows_walked(&key.0),
         };
         let mut ifaces = BTreeSet::new();
         let live = |r: &&browse::RawRecord| r.ttl > 0 && r.remaining_ttl() > 0;
@@ -2246,17 +2295,42 @@ impl App {
         ifaces
     }
 
-    /// The rows placing an instance's SRV/TXT interest (#511): its PTR
-    /// rows and its own SRV/TXT rows, `instance` a full name key.
-    fn instance_interest_rows(&self, instance: &str) -> Vec<&browse::RawRecord> {
-        let mut rows: Vec<&browse::RawRecord> = self
-            .records
-            .instance_rows(instance)
-            .into_iter()
-            .filter(|r| matches!(r.rtype, rtype::SRV | rtype::TXT))
-            .collect();
+    /// The rows placing an instance's SRV/TXT interest (#511): its own
+    /// SRV/TXT rows, and the PTR rows `instance_ptrs` would give each
+    /// service or unresolved instance of that name, `instance` a full
+    /// name key. Read from the pass's `index`, so finding them costs a
+    /// lookup, not a walk over every service and PTR (#643).
+    fn instance_interest_rows<'a>(
+        &'a self,
+        instance: &str,
+        index: &'a CandidateIndex<'a>,
+    ) -> Vec<&'a browse::RawRecord> {
+        let mut rows = self.own_interest_rows(instance);
+        let ptrs = index.ptrs.get(instance).map(Vec::as_slice).unwrap_or(&[]);
+        let named =
+            index
+                .entries
+                .get(instance)
+                .into_iter()
+                .flatten()
+                .flat_map(move |(inst, ty)| {
+                    ptrs.iter()
+                        .filter(move |p| cache::ptr_names(p.owner, &p.named, inst, ty))
+                        .map(|p| p.row)
+                });
+        rows.extend(named);
+        rows
+    }
+
+    /// `instance_interest_rows` for one question without a pass's index:
+    /// the services and unresolved instances of that name, each asked for
+    /// its PTRs (`instance_ptrs`, which matches by the same rules the
+    /// index groups by), so one answer at ingest costs one walk, not an
+    /// index build.
+    fn instance_interest_rows_walked(&self, instance: &str) -> Vec<&browse::RawRecord> {
+        let mut rows = self.own_interest_rows(instance);
         let named = |inst: &str, ty: &str| {
-            anomalies::name_key(&crate::browse::instance_name(inst, ty)) == instance
+            anomalies::name_key(&browse::instance_name(inst, ty)) == instance
         };
         for (inst, ty) in self
             .services
@@ -2274,17 +2348,50 @@ impl App {
         rows
     }
 
-    /// The rows placing a host's A/AAAA interest (#511): the live SRV
-    /// rows naming it and its own address rows, `host` a name key.
-    fn host_interest_rows(&self, host: &str) -> Vec<&browse::RawRecord> {
-        let mut rows: Vec<&browse::RawRecord> = self
-            .records
-            .host_rows(host)
+    /// An instance's own SRV/TXT rows, `instance` a full name key.
+    fn own_interest_rows(&self, instance: &str) -> Vec<&browse::RawRecord> {
+        self.records
+            .instance_rows(instance)
             .into_iter()
-            .filter(|r| matches!(r.rtype, rtype::A | rtype::AAAA))
-            .collect();
-        rows.extend(self.records.live_srvs_naming(host));
-        rows
+            .filter(|r| matches!(r.rtype, rtype::SRV | rtype::TXT))
+            .collect()
+    }
+
+    /// Group in one pass what places every instance's SRV/TXT interest
+    /// (#643): the services' and unresolved instances' names, and every
+    /// PTR and subtype PTR row by the instance its target names, both by
+    /// instance name key. `poll_continuous` asks each question through it
+    /// instead of walking every service and PTR per question, which made
+    /// a tick quadratic in the services.
+    pub(super) fn build_candidate_index(&self) -> CandidateIndex<'_> {
+        let mut entries: HashMap<String, Vec<(&str, &str)>> = HashMap::new();
+        for (inst, ty) in self
+            .services
+            .iter()
+            .map(|s| (s.instance.as_str(), s.service_type.as_str()))
+            .chain(
+                self.unresolved_instances
+                    .iter()
+                    .map(|p| (p.instance.as_str(), p.service_type.as_str())),
+            )
+        {
+            entries
+                .entry(anomalies::name_key(&browse::instance_name(inst, ty)))
+                .or_default()
+                .push((inst, ty));
+        }
+        let mut ptrs: HashMap<String, Vec<IndexedPtr<'_>>> = HashMap::new();
+        for (owner, named, row) in self.records.ptr_rows_with_instance() {
+            let key = anomalies::name_key(&browse::instance_name(&named.0, &named.1));
+            // A PTR whose instance no service or unresolved instance
+            // holds places nothing (none asks its SRV/TXT).
+            if entries.contains_key(&key) {
+                ptrs.entry(key)
+                    .or_default()
+                    .push(IndexedPtr { owner, named, row });
+            }
+        }
+        CandidateIndex { entries, ptrs }
     }
 
     /// Ask the questions whose interface startups are due (#441): each on its

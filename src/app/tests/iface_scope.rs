@@ -201,3 +201,124 @@ fn an_iface_seen_during_the_transmit_hold_is_asked_by_the_restarted_query() {
     let sent = send_due(&mut app, &rx);
     assert_eq!(ifaces(&sent, INSTANCE, rtype::SRV), Some(Vec::new()));
 }
+
+// #643: placement cases the candidate index must keep. Each pins today's
+// interfaces before the per-pass index replaces the per-question walk.
+
+fn ptr_to(target: &str, iface: &str, ifindex: u32) -> browse::RawRecord {
+    on_iface(
+        raw_record("_http._tcp.local.", rtype::PTR, "PTR", target, 4500),
+        iface,
+        ifindex,
+    )
+}
+
+fn sorted(found: Option<Vec<String>>) -> Option<Vec<String>> {
+    found.map(|mut v| {
+        v.sort();
+        v
+    })
+}
+
+fn names(list: &[&str]) -> Option<Vec<String>> {
+    Some(list.iter().map(|s| s.to_string()).collect())
+}
+
+#[test]
+fn a_subtype_ptr_places_the_instance_on_its_iface() {
+    let (mut app, rx) = app_on(&["eth0", "wlan0", "usb0"]);
+    ingest(&mut app, &ptr_to("Test._http._tcp.local.", "eth0", 2));
+    ingest(
+        &mut app,
+        &on_iface(
+            raw_record(
+                "_printer._sub._http._tcp.local.",
+                rtype::PTR,
+                "PTR",
+                "Test._http._tcp.local.",
+                4500,
+            ),
+            "wlan0",
+            3,
+        ),
+    );
+    app.send_queries();
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(
+        sorted(ifaces(&sent, INSTANCE, rtype::SRV)),
+        names(&["eth0", "wlan0"])
+    );
+}
+
+#[test]
+fn a_multi_label_target_places_the_deeper_types_instance() {
+    let (mut app, rx) = app_on(&["eth0", "wlan0"]);
+    ingest(&mut app, &ptr_to("a._ipp._http._tcp.local.", "eth0", 2));
+    app.send_queries();
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(ifaces(&sent, "a._ipp._http._tcp.local", rtype::SRV), eth0());
+}
+
+#[test]
+fn a_promoted_instance_keeps_its_ptrs_iface_and_adds_its_srvs() {
+    let (mut app, rx) = app_on(&["eth0", "wlan0", "usb0"]);
+    ingest(&mut app, &ptr_to("Test._http._tcp.local.", "eth0", 2));
+    app.send_queries();
+    // Unresolved, placed by its PTR alone.
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(ifaces(&sent, INSTANCE, rtype::TXT), eth0());
+    ingest(&mut app, &on_iface(srv_record(120), "wlan0", 3));
+    app.send_queries();
+    let sent = send_due(&mut app, &rx);
+    // TXT is still unanswered: asked where the PTR and the SRV came in.
+    assert_eq!(
+        sorted(ifaces(&sent, INSTANCE, rtype::TXT)),
+        names(&["eth0", "wlan0"])
+    );
+}
+
+#[test]
+fn wire_case_variants_place_one_question_set() {
+    let (mut app, rx) = app_on(&["eth0", "wlan0", "usb0"]);
+    ingest(&mut app, &ptr_to("Test._http._tcp.local.", "eth0", 2));
+    ingest(&mut app, &ptr_to("TEST._http._tcp.local.", "wlan0", 3));
+    app.send_queries();
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(
+        sorted(ifaces(&sent, INSTANCE, rtype::SRV)),
+        names(&["eth0", "wlan0"])
+    );
+    let srv_queries = app
+        .scheduler
+        .continuous()
+        .keys()
+        .filter(|k| k.1 == rtype::SRV && k.0.eq_ignore_ascii_case(INSTANCE))
+        .count();
+    assert_eq!(srv_queries, 1);
+}
+
+#[test]
+fn a_goodbye_ptr_places_nothing_next_to_a_live_one() {
+    let (mut app, rx) = app_on(&["eth0", "wlan0", "usb0"]);
+    ingest(&mut app, &ptr_to("Test._http._tcp.local.", "eth0", 2));
+    let mut bye = ptr_to("Test._http._tcp.local.", "wlan0", 3);
+    bye.ttl = 0;
+    ingest(&mut app, &bye);
+    app.send_queries();
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(ifaces(&sent, INSTANCE, rtype::SRV), eth0());
+}
+
+#[test]
+fn instances_of_one_type_are_each_asked_on_their_own_iface() {
+    let (mut app, rx) = app_on(&["eth0", "wlan0"]);
+    ingest(&mut app, &ptr_to("A._http._tcp.local.", "eth0", 2));
+    ingest(&mut app, &ptr_to("B._http._tcp.local.", "wlan0", 3));
+    app.send_queries();
+    let sent = send_due(&mut app, &rx);
+    assert_eq!(ifaces(&sent, "a._http._tcp.local", rtype::SRV), eth0());
+    assert_eq!(
+        ifaces(&sent, "b._http._tcp.local", rtype::TXT),
+        names(&["wlan0"])
+    );
+}

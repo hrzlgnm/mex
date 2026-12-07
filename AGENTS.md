@@ -187,7 +187,11 @@ sighting no longer creates it.
   it also renders the scheduler overlay's rows, `App::scheduler_rows`,
   #548, over the same per-interest snapshot the dump reads — both
   through one pass index, `App::build_interest_index`, so a snapshot
-  costs one walk of the maps and the cache, not one per interest;
+  costs one walk of the maps and the cache, not one per interest; the
+  poll finds every question's candidate interfaces through another,
+  `App::build_candidate_index` (#643: services, unresolved instances
+  and PTR rows by instance name key, matched by `cache::ptr_names`),
+  while one answer at ingest walks for its own instance alone;
   the view reads the poll's own candidates map; the row set includes
   projected cache refreshes so a held row missing from every map (an
   address, since #550) still gets one), `ingest`
@@ -416,7 +420,7 @@ terms where they exist, mex's own marked there.
 * Unique records' continuous queries ask only on their candidate
   interfaces, where their interest was seen (#511,
   `App::candidate_ifaces`): an instance's SRV/TXT on the interfaces its
-  live PTR or own SRV/TXT rows came in on; a goodbye or
+  live PTR, subtype PTR or own SRV/TXT rows came in on; a goodbye or
   an expired row places nothing (no live row: asked nowhere), an unknown
   interface makes every usable interface a candidate. PTR and
   enumeration ask on every usable interface. A candidate interface that
