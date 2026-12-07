@@ -214,6 +214,22 @@ impl RecordCache {
             .collect()
     }
 
+    /// Every observation filed under one name, in every store, with the
+    /// store it's in (#648): what a question's own name holds.
+    pub(super) fn rows_named(&self, name: &str) -> Vec<(Store, &browse::RawRecord)> {
+        let key = anomalies::name_key(name);
+        Store::ALL
+            .into_iter()
+            .flat_map(|store| {
+                self.store(store)
+                    .get(&key)
+                    .into_iter()
+                    .flatten()
+                    .map(move |r| (store, r))
+            })
+            .collect()
+    }
+
     /// Every host-owned observation, of every host: what the views,
     /// the dump's interest list and the device names read (#460).
     pub(super) fn host_records(&self) -> impl Iterator<Item = &browse::RawRecord> {
@@ -482,7 +498,7 @@ pub(super) fn ptr_names(
 /// The (instance, service type) a PTR or subtype PTR row's target names,
 /// as `handle_ptr` files it: a subtype owner routes like a PTR of its
 /// service part.
-fn ptr_row_instance(rec: &browse::RawRecord) -> (String, String) {
+pub(super) fn ptr_row_instance(rec: &browse::RawRecord) -> (String, String) {
     let target = rec.rdata.trim_end_matches('.');
     let owner_type = match subtype_owner_parts(rec) {
         Some((_, svc_type)) => svc_type,

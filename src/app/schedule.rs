@@ -2552,39 +2552,17 @@ impl App {
     }
 
     /// The live unique answers for `key` still before their 80%-TTL
-    /// maintenance window. The instance's SRV/TXT rows count as the views
-    /// show them (#461), the service's PTR rows and the hosts' rows as
-    /// the views show them (#460, #462): one denied everywhere never
-    /// did, one parked with no service to claim it waits for its SRV.
+    /// maintenance window. Only rows a view shows count (`shows_row`):
+    /// the instance's SRV/TXT rows (#461), the instance's PTR rows and
+    /// the hosts' rows as the views show them (#460, #462): one denied
+    /// everywhere never did, one parked with no service to claim it waits
+    /// for its SRV. Read from the rows filed under the question's name
+    /// (#648), not from every service and host.
     fn fresh_unique_answers<'s>(
         &'s self,
         key: &'s (String, u16),
     ) -> impl Iterator<Item = &'s browse::RawRecord> + 's {
-        // Unresolved instances count too: they already drive SRV/TXT
-        // interest (`desired_continuous`) before their SRV arrives.
-        let mut own: Vec<&'s browse::RawRecord> = self
-            .services
-            .iter()
-            .flat_map(|s| {
-                let mut rows: Vec<&'s browse::RawRecord> =
-                    self.records.instance_ptrs(&s.instance, &s.service_type);
-                rows.extend(
-                    self.records
-                        .instance_rows(&service_key(&s.instance, &s.service_type)),
-                );
-                rows
-            })
-            .collect();
-        own.extend(
-            self.unresolved_instances
-                .iter()
-                .flat_map(|p| self.unresolved_answers(p)),
-        );
-        let hosts = self
-            .records
-            .host_records()
-            .filter(|r| self.host_family_shown(&anomalies::host_id(&r.name), r.rtype));
-        let fresh = |r: &&browse::RawRecord| {
+        let fresh = |r: &browse::RawRecord| {
             if !is_unique_answer(r)
                 || r.ttl == 0
                 || r.rtype != key.1
@@ -2595,7 +2573,45 @@ impl App {
             let elapsed = r.ttl_elapsed_secs();
             !in_maintenance_window(elapsed, r.ttl)
         };
-        own.into_iter().chain(hosts).filter(fresh)
+        // Freshness first: the view check walks the listed instances.
+        self.records
+            .rows_named(&key.0)
+            .into_iter()
+            .filter(move |(_, r)| fresh(r))
+            .filter(|(store, r)| self.shows_row(*store, r))
+            .map(|(_, r)| r)
+    }
+
+    /// Whether a view shows `rec`, filed in `store`: a PTR or subtype PTR
+    /// naming a service's or unresolved instance's instance, that
+    /// instance's own rows (unresolved instances already drive SRV/TXT
+    /// interest, `desired_continuous`), or a host row whose family a
+    /// service shows.
+    fn shows_row(&self, store: cache::Store, rec: &browse::RawRecord) -> bool {
+        let listed = || {
+            self.services
+                .iter()
+                .map(|s| (s.instance.as_str(), s.service_type.as_str()))
+                .chain(
+                    self.unresolved_instances
+                        .iter()
+                        .map(|p| (p.instance.as_str(), p.service_type.as_str())),
+                )
+        };
+        match store {
+            cache::Store::Ptr | cache::Store::Subtypes => {
+                let owner = (store == cache::Store::Ptr).then(|| anomalies::name_key(&rec.name));
+                let named = cache::ptr_row_instance(rec);
+                listed().any(|(i, t)| cache::ptr_names(owner.as_deref(), &named, i, t))
+            }
+            cache::Store::Instances => {
+                let key = anomalies::name_key(&rec.name);
+                listed().any(|(i, t)| anomalies::name_key(&service_key(i, t)) == key)
+            }
+            cache::Store::Hosts => {
+                self.host_family_shown(&anomalies::host_id(&rec.name), rec.rtype)
+            }
+        }
     }
 }
 
