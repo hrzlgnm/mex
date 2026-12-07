@@ -476,7 +476,7 @@ fn instance_owned_hinfo_ns_cname_stay_with_the_instance() {
 // #646: what `instance_ptrs` returns for one instance, pinned before
 // the lookup reads a per-instance index instead of scanning the type.
 
-fn targets(rows: &[&browse::RawRecord]) -> Vec<(String, String)> {
+fn owners_and_targets(rows: &[&browse::RawRecord]) -> Vec<(String, String)> {
     rows.iter()
         .map(|r| (r.name.clone(), r.rdata.clone()))
         .collect()
@@ -502,7 +502,7 @@ fn an_instances_ptrs_are_its_own_typed_and_subtype_rows() {
     ));
     // Typed rows first, then subtype rows; another instance's left out.
     assert_eq!(
-        targets(&cache.instance_ptrs("Test", "_http._tcp.local")),
+        owners_and_targets(&cache.instance_ptrs("Test", "_http._tcp.local")),
         vec![
             (
                 "_http._tcp.local.".to_string(),
@@ -518,6 +518,36 @@ fn an_instances_ptrs_are_its_own_typed_and_subtype_rows() {
     assert!(cache
         .instance_ptrs("Missing", "_http._tcp.local")
         .is_empty());
+}
+
+#[test]
+fn a_replaced_ptr_keeps_its_first_seen_place_among_the_instances_rows() {
+    let mut cache = RecordCache::default();
+    cache.insert(&from_source(
+        ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 4500),
+        "192.168.1.2",
+    ));
+    cache.insert(&from_source(
+        ptr_for("_http._tcp.local.", "Test._http._tcp.local.", 4500),
+        "192.168.1.3",
+    ));
+    // The first source again, target case varied: replaced where it was.
+    cache.insert(&from_source(
+        ptr_for("_http._tcp.local.", "TEST._http._tcp.local.", 120),
+        "192.168.1.2",
+    ));
+    let rows = cache.instance_ptrs("Test", "_http._tcp.local");
+    let seen: Vec<(String, u32)> = rows
+        .iter()
+        .map(|r| (r.source.ip().to_string(), r.ttl))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("192.168.1.2".to_string(), 120),
+            ("192.168.1.3".to_string(), 4500)
+        ]
+    );
 }
 
 #[test]
