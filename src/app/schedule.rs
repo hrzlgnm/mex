@@ -2050,8 +2050,13 @@ impl App {
                     // interfaces they really went out on.
                     self.refresh_iface_snapshot();
                 }
+                // One map of who claims each name for this pass's own
+                // questions (#650): nothing below changes services,
+                // unresolved instances or the cache.
+                self.own_question_claims = Some(std::cell::OnceCell::new());
                 self.maintain_expiring();
                 self.poll_continuous();
+                self.own_question_claims = None;
                 self.flush_outbox();
             }
         }

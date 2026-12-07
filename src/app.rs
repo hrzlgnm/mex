@@ -1023,6 +1023,11 @@ pub struct App {
     /// The questions this tick asks (#430), sent as one batch when the
     /// tick's schedules have run (`flush_outbox`).
     outbox: browse::QueryBatch,
+    /// Who claims each name, for filing our own questions (#650): set
+    /// only while `send_queries` runs the schedules, built by the first
+    /// question filed then, so one tick's sends share one map. `None`
+    /// outside that pass: filing walks the services.
+    own_question_claims: Option<std::cell::OnceCell<questions::QuestionClaims>>,
     /// Whether the last analysis filed a finding under
     /// `anomalies::UNATTRIBUTED_SERVICE`, so `has_unattributed` (cheap,
     /// no analyzer run) shows the `(unattributed)` entry for findings
@@ -1450,6 +1455,7 @@ impl App {
             own_sends: Vec::new(),
             query_tx,
             outbox: Vec::new(),
+            own_question_claims: None,
             unattributed_findings: Cell::new(false),
             unattributed_text: RefCell::new(Vec::new()),
             unattributed_sources: RefCell::new(Vec::new()),

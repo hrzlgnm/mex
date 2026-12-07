@@ -196,7 +196,10 @@ sighting no longer creates it.
   projected cache refreshes so a held row missing from every map (an
   address, since #550) still gets one), `ingest`
   (record handlers, filing effects, goodbyes), `denials`, `sightings`,
-  `questions` (question routing), `input` (keys, mouse, selection; the
+  `questions` (question routing; while `send_queries` runs the
+  schedules, our own sends file through one map of who claims each
+  name, built by the first one, #650; outside it they walk the
+  services), `input` (keys, mouse, selection; the
   four overlays share one toggle and one scroll/pan key set through its
   `Overlay`), `help` (the help overlay's static key table, #606, which
   the README's Keys table mirrors),
