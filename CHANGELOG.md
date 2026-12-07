@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.5.3](https://github.com/hrzlgnm/mex/compare/v3.5.2...v3.5.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* count diagnostics schedules as the scheduler overlay lists them ([#653](https://github.com/hrzlgnm/mex/issues/653)) ([07d5216](https://github.com/hrzlgnm/mex/commit/07d5216af5241001b4a2a40a241e5c65b4868a15))
+
+
+### Performance Improvements
+
+* find the services a goodbye names by lookup ([#662](https://github.com/hrzlgnm/mex/issues/662)) ([4fe9369](https://github.com/hrzlgnm/mex/commit/4fe936975aa41630277cb6f85468be3f28a4dee3))
+* look up host claims by host in the interest listing ([#655](https://github.com/hrzlgnm/mex/issues/655)) ([34e5519](https://github.com/hrzlgnm/mex/commit/34e55196fbdd5048e99681a85ab9a7b645017aba))
+* make ingest cost per record independent of the cache size ([#660](https://github.com/hrzlgnm/mex/issues/660)) ([aefad0c](https://github.com/hrzlgnm/mex/commit/aefad0c4cbdb81367c2fe60d0d82d269665c3b66))
+
+
+### Dependencies
+
+* update dependency cargo-llvm-cov to v0.9.4 ([#658](https://github.com/hrzlgnm/mex/issues/658)) ([99d24aa](https://github.com/hrzlgnm/mex/commit/99d24aa077b723f2e4724935a2125548545062c1))
+* update rust crate if-addrs to 0.16 ([#663](https://github.com/hrzlgnm/mex/issues/663)) ([1a10ddc](https://github.com/hrzlgnm/mex/commit/1a10ddcb1c4faa46a13fdafff162d4a6fdc522c1))
+
 ## [3.5.2](https://github.com/hrzlgnm/mex/compare/v3.5.1...v3.5.2) (2026-12-07)
 
 
