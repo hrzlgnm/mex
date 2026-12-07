@@ -1746,11 +1746,11 @@ impl App {
 
             let sec = self.start_time.elapsed().as_secs();
             if redraw.due(sec) {
-                // The draw runs the analysis, which can reorder the
-                // filtered list: keep the cursor on its row.
-                let anchor = self.selected_identity();
-                terminal.draw(|f| ui::draw(f, self))?;
-                self.follow_identity(anchor);
+                // One analysis per frame, shared with every pane that
+                // marks findings; it can reorder the filtered list, so
+                // it also keeps the cursor on its row.
+                let found = self.prepare_draw();
+                terminal.draw(|f| ui::draw_with_findings(f, self, &found))?;
                 redraw.drawn(sec);
             }
 

@@ -326,6 +326,18 @@ impl App {
             .map(|it| self.item_identity(it))
     }
 
+    /// One frame's analysis, prepared once: the findings, with the
+    /// cursor kept on its row. The analysis republishes the finding text
+    /// the filter reads, which can reorder the filtered list under the
+    /// cursor, so the row is named before it runs and followed after.
+    /// Render the returned findings with the same state (`ui::draw_with_findings`).
+    pub fn prepare_draw(&mut self) -> Vec<anomalies::Anomaly> {
+        let anchor = self.selected_identity();
+        let found = self.anomalies();
+        self.follow_identity(anchor);
+        found
+    }
+
     /// Keep the cursor on its row after the list was rebuilt under it:
     /// `anchor` is the selected row's identity from before a draw ran
     /// the analysis. A finding reorders the filtered list (a group that
@@ -364,18 +376,15 @@ impl App {
         }
         // A header also matches the findings its group stands for
         // (#669): a host's badge, the `(unattributed)` group's, or the
-        // enumeration row's, whose header alone carries the word. Only
-        // while a query narrows: the list is built several times a
-        // frame, and an empty query keeps every group anyway.
+        // enumeration row's, whose header alone carries the word. The
+        // early return above keeps this out of an unfiltered build.
+        let owner = match label {
+            UNATTRIBUTED_HOST => anomalies::UNATTRIBUTED_SERVICE,
+            ENUM_HOST => anomalies::ENUMERATION_SERVICE,
+            _ => label,
+        };
         let mut header = self.header_fields(label, hosts);
-        if !query.is_empty() {
-            let owner = match label {
-                UNATTRIBUTED_HOST => anomalies::UNATTRIBUTED_SERVICE,
-                ENUM_HOST => anomalies::ENUMERATION_SERVICE,
-                _ => label,
-            };
-            header.extend(self.finding_fields(owner));
-        }
+        header.extend(self.finding_fields(owner));
         query.filter_group(&header, members, |it| self.item_fields(it, hosts))
     }
 

@@ -1478,8 +1478,10 @@ fn a_gone_service_matches_its_name_but_not_a_lapsed_finding() {
     assert!(instances.is_empty(), "{instances:?}");
 }
 
-#[test]
-fn the_cursor_follows_its_row_when_a_finding_reorders_the_list() {
+/// Two services, `Earlier` on `aaa.local` and `Later` on `zzz.local`;
+/// only `zzz.local` carries a warning (mixed A TTLs), and `aaa.local`
+/// sorts first.
+fn a_warning_on_the_later_host() -> App {
     let mut app = App::new().unwrap();
     announce(&mut app, "Later", "_http._tcp.local.", "zzz.local.", 80);
     announce(&mut app, "Earlier", "_http._tcp.local.", "aaa.local.", 80);
@@ -1493,21 +1495,31 @@ fn the_cursor_follows_its_row_when_a_finding_reorders_the_list() {
     );
     app.evict_expired();
     app.anomalies();
+    app
+}
+
+/// The earlier host gains an unstable-TTL warning: on the next analysis
+/// its group is inserted above `zzz.local`'s.
+fn warn_the_earlier_host(app: &mut App) {
+    ingest(
+        app,
+        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.4", 120),
+    );
+    ingest(
+        app,
+        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.5", 600),
+    );
+    app.evict_expired();
+}
+
+#[test]
+fn the_cursor_follows_its_row_when_a_finding_reorders_the_list() {
+    let mut app = a_warning_on_the_later_host();
     filter(&mut app, "warning");
     press(&mut app, KeyCode::Enter);
     select_instance(&mut app, "Later");
     let anchor = app.selected_identity();
-    // The earlier host gains an unstable-TTL warning: on the next
-    // analysis (the draw) its group is inserted above the cursor's row.
-    ingest(
-        &mut app,
-        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.4", 120),
-    );
-    ingest(
-        &mut app,
-        &raw_record("aaa.local.", rtype::A, "A", "192.168.1.5", 600),
-    );
-    app.evict_expired();
+    warn_the_earlier_host(&mut app);
     app.anomalies();
     assert!(
         !matches!(selected(&app), Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"),
@@ -1518,4 +1530,47 @@ fn the_cursor_follows_its_row_when_a_finding_reorders_the_list() {
         selected(&app),
         Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
     ));
+}
+
+#[test]
+fn prepare_draw_keeps_the_cursor_on_its_row() {
+    let mut app = a_warning_on_the_later_host();
+    filter(&mut app, "warning");
+    press(&mut app, KeyCode::Enter);
+    select_instance(&mut app, "Later");
+    warn_the_earlier_host(&mut app);
+    // The same analysis both publishes the earlier group and reconciles
+    // the cursor against it.
+    let found = app.prepare_draw();
+    assert!(found.iter().any(|a| a.service == "aaa.local"), "{found:?}");
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
+    ));
+    // A second frame with nothing changed keeps it where it is.
+    app.prepare_draw();
+    assert!(matches!(
+        selected(&app),
+        Some(DisplayItem::Instance { index }) if app.services[index].instance == "Later"
+    ));
+}
+
+#[test]
+fn prepare_draw_clamps_when_the_selected_row_is_gone() {
+    let mut app = owners_with_findings();
+    filter(&mut app, "warning");
+    press(&mut app, KeyCode::Enter);
+    select_instance(&mut app, "NAS Web");
+    // The unstable-TTL finding goes: the group no longer matches.
+    ingest(
+        &mut app,
+        &raw_record("nas.local.", rtype::A, "A", "192.168.1.21", 0),
+    );
+    app.evict_expired();
+    app.prepare_draw();
+    assert_eq!(app.display_items().len(), 0);
+    assert_eq!(app.view_state.selected_display, 0);
+    // An empty list has no selected row to name.
+    app.prepare_draw();
+    assert_eq!(app.view_state.selected_display, 0);
 }
