@@ -546,6 +546,17 @@ fn diagnostics_summarize_discovery_and_maintenance_schedules() {
     }
     let continuous = diagnostics_value(&app, "continuous interests");
     assert!(continuous.ends_with(" · 1s×1 3m×1 1h×1"), "{continuous}");
+    // Nothing due within a second: the wait reads as an age.
+    // (30 s: before any row's 80%-TTL refresh, so each stays continuous.)
+    let later = Instant::now() + Duration::from_secs(30);
+    for entry in app.scheduler.continuous_mut().values_mut() {
+        entry.next_due = later;
+    }
+    let continuous = diagnostics_value(&app, "continuous interests");
+    assert!(
+        continuous.starts_with("3 · next in 29s ·") || continuous.starts_with("3 · next in 30s ·"),
+        "{continuous}"
+    );
     // Past its 80% point: overdue, no attempt spent yet.
     age_srv_rows(&mut app, "Test._http._tcp.local", 100);
     assert_eq!(
@@ -916,4 +927,24 @@ fn passive_mode_counts_no_schedules() {
     assert!(app.scheduler_rows().is_empty());
     assert_eq!(leading_count(&app, "continuous interests"), 0);
     assert_eq!(leading_count(&app, "cache refresh"), 0);
+}
+
+#[test]
+fn a_resume_before_the_next_send_counts_continuous_and_paused_together() {
+    // The SRV's goodbye leaves its continuous query nothing to ask (its
+    // interface answered, no row to refresh). Transmission resumes, but
+    // until the next send the hold still stands for that interest
+    // alone, while the others ask again.
+    let mut app = super::scheduler_overlay::scheduler_app(&["eth0"], 120);
+    ingest(&mut app, &on_iface(srv_record(0), "eth0", 2));
+    app.query_tx.transmit().pin(false, false);
+    app.send_queries();
+    app.query_tx.transmit().pin(true, false);
+    assert_eq!(section_len(&app, "continuous"), 3);
+    assert_eq!(section_len(&app, "paused"), 1);
+    let continuous = diagnostics_value(&app, "continuous interests");
+    assert!(
+        continuous.starts_with("3 · next in ") && continuous.ends_with(" · 1s×3 · 1 paused"),
+        "{continuous}"
+    );
 }
