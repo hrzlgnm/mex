@@ -17,6 +17,7 @@ fn unusable_interfaces_are_skipped() {
             index: Some(2),
             oper_status: status,
             is_p2p: p2p,
+            mac_addr: None,
             #[cfg(windows)]
             adapter_name: String::new(),
         }
@@ -264,6 +265,7 @@ fn iface(name: &str, addr: &str, index: u32, up: bool) -> if_addrs::Interface {
             if_addrs::IfOperStatus::Down
         },
         is_p2p: false,
+        mac_addr: None,
         #[cfg(windows)]
         adapter_name: String::new(),
     }
