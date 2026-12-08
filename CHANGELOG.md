@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.9.0](https://github.com/hrzlgnm/mex/compare/v3.8.1...v3.9.0) (2026-12-08)
+
+
+### Features
+
+* tag Answers rows whose owner the pane header doesn't name ([#686](https://github.com/hrzlgnm/mex/issues/686)) ([05c3818](https://github.com/hrzlgnm/mex/commit/05c38181fd6aae6b479a140c5aaf4590cdfeee7c))
+
+
+### Bug Fixes
+
+* grey out subtype lines whose subtype PTR expired or said goodbye ([#683](https://github.com/hrzlgnm/mex/issues/683)) ([28aa765](https://github.com/hrzlgnm/mex/commit/28aa76581528662215ec9b6cb77b464201ad9d76))
+
 ## [3.8.1](https://github.com/hrzlgnm/mex/compare/v3.8.0...v3.8.1) (2026-12-08)
 
 
