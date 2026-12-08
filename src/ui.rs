@@ -199,12 +199,12 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let mut left = avail.saturating_sub(name_width(" mex "));
     // A query that fell back to gap matching (#678) says so, dimmed after
     // it; kept whole like the cursor, so only the query's start gives way.
-    // A header too narrow for it beside `/ ` and one cell of query drops
-    // it whole rather than clip it.
+    // A header too narrow for it beside `/ ` and one cell of query (the
+    // strict `>`) drops it whole rather than clip it.
     let mark = " (loose)";
     let mark = if shown
         && app.active_filter_tier() == crate::app::MatchTier::Loose
-        && left >= name_width(sep) + name_width("/ ") + name_width(cursor) + name_width(mark) + 1
+        && left > name_width(sep) + name_width("/ ") + name_width(cursor) + name_width(mark)
     {
         mark
     } else {
