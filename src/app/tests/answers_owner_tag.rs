@@ -189,6 +189,27 @@ fn long_tagged_service() -> App {
 }
 
 #[test]
+fn a_reverse_name_s_nsec_shares_its_ptr_s_address_tag() {
+    // One reverse name, one owner: its PTR and its NSEC read alike, and
+    // the NSEC's RDATA already spells the reverse name out.
+    let name = "2.1.168.192.in-addr.arpa.";
+    let ptr = raw_record(name, rtype::PTR, "PTR", "test.local.", 120);
+    let nsec = raw_record(
+        name,
+        rtype::NSEC,
+        "NSEC",
+        "2.1.168.192.in-addr.arpa. PTR",
+        120,
+    );
+    let cells = rdata_cells(&service_with(&[ptr, nsec]));
+    assert_eq!(cell(&cells, "› test.local.").0, "192.168.1.2 › test.local.");
+    assert_eq!(
+        cell(&cells, "in-addr.arpa. PTR").0,
+        "192.168.1.2 › 2.1.168.192.in-addr.arpa. PTR"
+    );
+}
+
+#[test]
 fn a_long_owner_tag_is_cut_and_keeps_rdata_in_view() {
     let cells = rdata_cells(&long_tagged_service());
     let row = cell(&cells, "b=2").0.clone();
