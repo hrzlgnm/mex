@@ -151,7 +151,7 @@ const SECTIONS: &[Section] = &[
             ),
             row(
                 "wheel",
-                "move the cursor one row / scroll one line (the open overlay)",
+                "focus the pane under the pointer and move its cursor one row / scroll one line (the open overlay)",
             ),
             row("horizontal wheel", "pan the open overlay"),
         ],

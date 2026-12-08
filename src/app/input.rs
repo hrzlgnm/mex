@@ -359,12 +359,39 @@ impl App {
                 self.view_state.drag = DragMode::None;
                 self.set_hover_from(mouse.column, mouse.row);
             }
-            MouseEventKind::ScrollDown => self.mouse_wheel(1),
-            MouseEventKind::ScrollUp => self.mouse_wheel(-1),
+            MouseEventKind::ScrollDown => self.mouse_wheel_at(mouse.column, mouse.row, 1),
+            MouseEventKind::ScrollUp => self.mouse_wheel_at(mouse.column, mouse.row, -1),
             MouseEventKind::ScrollLeft => self.mouse_hwheel(-1),
             MouseEventKind::ScrollRight => self.mouse_hwheel(1),
             _ => {}
         }
+    }
+
+    /// Wheel notch at a pointer position: the pane under the pointer takes
+    /// focus, as a click there would, then the notch acts on it. Off every
+    /// pane (header line, outside the body) the focused pane takes it. An
+    /// open overlay owns the wheel wherever the pointer is.
+    pub(super) fn mouse_wheel_at(&mut self, col: u16, row: u16, delta: isize) {
+        if !self.overlay_open() {
+            if let Some(focus) = self.pane_at(col, row) {
+                self.view_state.focus = focus;
+            }
+        }
+        self.mouse_wheel(delta);
+    }
+
+    /// The pane under a pointer position, hit-tested as a click is:
+    /// Hosts, Answers, Questions, Hex, by the rects of the last draw.
+    pub(super) fn pane_at(&self, col: u16, row: u16) -> Option<Focus> {
+        [
+            (self.layout.left_rect.get(), Focus::Services),
+            (self.layout.answers_rect.get(), Focus::Answers),
+            (self.layout.questions_rect.get(), Focus::Questions),
+            (self.layout.hex_rect.get(), Focus::Hex),
+        ]
+        .into_iter()
+        .find(|(rect, _)| Self::point_in(*rect, col, row))
+        .map(|(_, focus)| focus)
     }
 
     /// Wheel notch: exactly one j/k press in the focused pane. Cursor panes

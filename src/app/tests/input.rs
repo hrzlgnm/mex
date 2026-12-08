@@ -838,10 +838,10 @@ fn mouse_wheel_moves_question_cursor() {
         _ => panic!("expected instance selected"),
     };
     let raws = app.service_answers(&app.services[sel_idx]).len();
-    for _ in 0..2 {
+    for rtype in ["PTR", "SRV"] {
         app.services[sel_idx].questions.push(question_row(
             "_http._tcp.local".to_string(),
-            "PTR".to_string(),
+            rtype.to_string(),
             src,
             Instant::now(),
             Vec::new(),
@@ -855,6 +855,153 @@ fn mouse_wheel_moves_question_cursor() {
     assert_eq!(app.view_state.detail_selected, raws + 1);
     app.handle_mouse(&wheel(MouseEventKind::ScrollUp));
     assert_eq!(app.view_state.detail_selected, raws);
+}
+
+fn wheel_at(kind: crossterm::event::MouseEventKind, column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: crossterm::event::KeyModifiers::empty(),
+    }
+}
+
+/// An app with two questions on the selected service, so both record
+/// tables have rows; returns it and the answer count.
+fn app_with_questions() -> (App, usize) {
+    let mut app = two_group_app();
+    service_with_txt(&mut app, "a=1; b=2");
+    let src: std::net::SocketAddr = "192.168.1.9:5353".parse().unwrap();
+    let sel_idx = match app.display_items().get(app.view_state.selected_display) {
+        Some(DisplayItem::Instance { index }) => *index,
+        _ => panic!("expected instance selected"),
+    };
+    for _ in 0..2 {
+        app.services[sel_idx].questions.push(question_row(
+            "_http._tcp.local".to_string(),
+            "PTR".to_string(),
+            src,
+            Instant::now(),
+            Vec::new(),
+        ));
+    }
+    place_panes(&mut app);
+    app.view_state.focus = Focus::Services;
+    let (_, total) = app.detail_range();
+    app.view_state.focus = Focus::Answers;
+    let (_, raws) = app.detail_range();
+    assert_eq!(total, raws + 2, "two question rows");
+    (app, raws)
+}
+
+/// Park the record cursor on a row, anchored as a keyboard move leaves it.
+fn park_cursor(app: &mut App, idx: usize) {
+    app.view_state.detail_selected = idx;
+    app.detail_anchor = app
+        .display_detail()
+        .and_then(|d| app.identity_at_detail(&d, idx));
+}
+
+#[test]
+fn wheel_over_hosts_focuses_it_and_moves_the_selection() {
+    use crossterm::event::MouseEventKind;
+    let (mut app, _) = app_with_questions();
+    app.view_state.focus = Focus::Hex;
+    let before = app.view_state.selected_display;
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollUp, 5, 10));
+    assert_eq!(app.view_state.focus, Focus::Services);
+    assert_ne!(app.view_state.selected_display, before);
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollDown, 5, 10));
+    assert_eq!(app.view_state.selected_display, before);
+}
+
+#[test]
+fn wheel_over_questions_lands_the_cursor_on_a_question() {
+    use crossterm::event::MouseEventKind;
+    let (mut app, raws) = app_with_questions();
+    app.view_state.focus = Focus::Answers;
+    park_cursor(&mut app, 0);
+    // Going down from Answers: the first question row.
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollDown, 50, 15));
+    assert_eq!(app.view_state.focus, Focus::Questions);
+    assert_eq!(app.view_state.detail_selected, raws);
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollDown, 50, 15));
+    assert_eq!(app.view_state.detail_selected, raws + 1);
+    // Going up from Answers: the last question row.
+    app.view_state.focus = Focus::Answers;
+    park_cursor(&mut app, 0);
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollUp, 50, 15));
+    assert_eq!(app.view_state.focus, Focus::Questions);
+    assert_eq!(app.view_state.detail_selected, raws + 1);
+}
+
+#[test]
+fn wheel_over_answers_lands_the_cursor_on_an_answer_and_follows_it() {
+    use crossterm::event::MouseEventKind;
+    let (mut app, raws) = app_with_questions();
+    assert!(raws > 1);
+    app.view_state.focus = Focus::Questions;
+    park_cursor(&mut app, raws);
+    app.view_state.detail_free_scroll = true;
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollUp, 50, 5));
+    assert_eq!(app.view_state.focus, Focus::Answers);
+    assert_eq!(app.view_state.detail_selected, raws - 1);
+    assert!(!app.view_state.detail_free_scroll);
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollUp, 50, 5));
+    assert_eq!(app.view_state.detail_selected, raws - 2);
+}
+
+#[test]
+fn wheel_over_hex_scrolls_the_dump_and_keeps_the_record() {
+    use crossterm::event::MouseEventKind;
+    let (mut app, _) = app_with_questions();
+    app.view_state.focus = Focus::Services;
+    let selected = app.view_state.selected_display;
+    let cursor = app.view_state.detail_selected;
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollDown, 50, 25));
+    assert_eq!(app.view_state.focus, Focus::Hex);
+    assert_eq!(app.layout.hex_offset.get(), 1);
+    assert_eq!(app.view_state.selected_display, selected);
+    assert_eq!(app.view_state.detail_selected, cursor);
+}
+
+#[test]
+fn wheel_off_every_pane_acts_on_the_focused_one() {
+    use crossterm::event::MouseEventKind;
+    let (mut app, _) = app_with_questions();
+    app.view_state.focus = Focus::Hex;
+    // The header line sits above the panes.
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollDown, 50, 1));
+    assert_eq!(app.view_state.focus, Focus::Hex);
+    assert_eq!(app.layout.hex_offset.get(), 1);
+}
+
+#[test]
+fn wheel_over_a_pane_scrolls_the_open_overlay_and_leaves_the_panes() {
+    use crossterm::event::MouseEventKind;
+    let (mut app, _) = app_with_questions();
+    app.view_state.focus = Focus::Answers;
+    let selected = app.view_state.selected_display;
+    app.view_state.show_diagnostics = true;
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollDown, 5, 10));
+    assert_eq!(app.layout.diagnostics_scroll.get(), 1);
+    assert_eq!(app.view_state.focus, Focus::Answers);
+    assert_eq!(app.view_state.selected_display, selected);
+}
+
+#[test]
+fn horizontal_wheel_over_a_pane_changes_nothing() {
+    use crossterm::event::MouseEventKind;
+    let (mut app, _) = app_with_questions();
+    app.view_state.focus = Focus::Answers;
+    let selected = app.view_state.selected_display;
+    let cursor = app.view_state.detail_selected;
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollRight, 50, 25));
+    app.handle_mouse(&wheel_at(MouseEventKind::ScrollLeft, 5, 10));
+    assert_eq!(app.view_state.focus, Focus::Answers);
+    assert_eq!(app.view_state.selected_display, selected);
+    assert_eq!(app.view_state.detail_selected, cursor);
+    assert_eq!(app.layout.hex_offset.get(), 0);
 }
 
 #[test]

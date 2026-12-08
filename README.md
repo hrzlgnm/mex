@@ -315,7 +315,7 @@ text in most terminals.
 | `Ctrl+Z` (unix) | suspend to shell (`fg` resumes) |
 | mouse drag on pane borders | resize panes |
 | mouse click | focus pane + move cursor (host header folds) |
-| mouse wheel | move cursor one row / scroll one line (focused pane; overlay when open) |
+| mouse wheel | move cursor one row / scroll one line (pane under the pointer; overlay when open) |
 | horizontal mouse wheel | pan the open overlay |
 
 The header shows live status plus `[q] quit` and `[?] help`; `?` lists
