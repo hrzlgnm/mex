@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.8.1](https://github.com/hrzlgnm/mex/compare/v3.8.0...v3.8.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* quick filter matches with gaps only when nothing matches as written ([#679](https://github.com/hrzlgnm/mex/issues/679)) ([c57443a](https://github.com/hrzlgnm/mex/commit/c57443a3d51d886b8c7271d06a2ad03cf4c39915))
+
+
+### Dependencies
+
+* update googleapis/release-please-action digest to 21a2b05 ([#681](https://github.com/hrzlgnm/mex/issues/681)) ([34c6c35](https://github.com/hrzlgnm/mex/commit/34c6c35896a48505d12e564bcf3dec5bfd34302e))
+* update taiki-e/install-action action to v2.90.17 ([#682](https://github.com/hrzlgnm/mex/issues/682)) ([b579b3c](https://github.com/hrzlgnm/mex/commit/b579b3c71cfb7813525fa469a6565e0f630edf39))
+
 ## [3.8.0](https://github.com/hrzlgnm/mex/compare/v3.7.0...v3.8.0) (2026-12-08)
 
 
