@@ -1081,12 +1081,15 @@ impl App {
                     live: true,
                 });
                 // The subtype list keeps every subtype ever seen; the
-                // cache says which a live subtype PTR still names.
+                // cache says which a live subtype PTR still names. Live
+                // as the TTL cell reads it: a row at its last second
+                // already shows `exp`, so it greys the line too.
                 let ptrs = self.records.instance_ptrs(&svc.instance, &svc.service_type);
                 let mut seen = HashSet::new();
                 for sub in svc.subtypes.iter().filter(|sub| seen.insert(*sub)) {
                     let live = ptrs.iter().any(|r| {
-                        r.is_live()
+                        r.ttl > 0
+                            && r.remaining_ttl() > 0
                             && super::subtype_owner_parts(r)
                                 .is_some_and(|(s, _)| s.eq_ignore_ascii_case(sub))
                     });

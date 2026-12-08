@@ -816,3 +816,11 @@ fn a_withdrawn_subtype_ptr_greys_its_subtype_line() {
         Some(Color::DarkGray)
     );
 }
+
+#[test]
+fn a_subtype_ptr_at_its_ttl_greys_its_subtype_line_as_its_row_reads_exp() {
+    assert_eq!(
+        subtype_row_fg(&[printer_subtype_ptr(120, 120)]),
+        Some(Color::DarkGray)
+    );
+}
