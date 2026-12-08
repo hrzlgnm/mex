@@ -274,3 +274,56 @@ fn an_enumeration_row_in_another_case_is_tagged_with_its_spelling() {
         "_SERVICES._dns-sd._udp.local › _ipp._tcp.local."
     );
 }
+
+#[test]
+fn a_separator_is_drawn_only_with_rdata_after_it() {
+    // From a tiny terminal, where RDATA gets a cell or three, up: a
+    // tag's ` › ` never fills the cell alone. The tagged TXT (`b=2`) is
+    // the only row with a separator.
+    let app = long_tagged_service();
+    for width in 8..=140 {
+        // Tall enough for every row however far the findings wrap.
+        let buf = render_to_buffer(&app, width, 200);
+        let area = app.layout.answers_rect.get();
+        for line in rect_text(&buf, area).lines() {
+            let Some((_, after)) = line.rsplit_once('›') else {
+                continue;
+            };
+            assert!(
+                after.trim_start().starts_with('b'),
+                "width {width}: {line:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_owner_ending_in_an_escaped_dot_keeps_it() {
+    // An SRV target whose last label ends in a literal dot, `odd\.`
+    // plus the root dot, seen before the service moves to `test.local`:
+    // its address is tagged. Only the root dot goes, and the tag reads
+    // unescaped, as every view shows names.
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(
+        &mut app,
+        &raw_record(
+            "Test._http._tcp.local.",
+            rtype::SRV,
+            "SRV",
+            "0 0 80 odd\\..",
+            120,
+        ),
+    );
+    ingest(
+        &mut app,
+        &raw_record("odd\\..", rtype::A, "A", "192.168.1.9", 120),
+    );
+    let mut srv = srv_record(120);
+    srv.source = "192.168.1.3:5353".parse().unwrap();
+    ingest(&mut app, &srv);
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    let cells = rdata_cells(&app);
+    assert_eq!(cell(&cells, "192.168.1.9").0, "odd. › 192.168.1.9");
+}

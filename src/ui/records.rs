@@ -453,15 +453,18 @@ pub(super) fn detail_table_rows<'a>(
                 }
                 cells.push(Cell::from(record_source_label(rec, book, own)));
                 // A row whose owner the header doesn't name leads its
-                // RDATA with a dim owner tag (#684).
+                // RDATA with an owner tag and a dark grey ` › ` (#684).
                 let rdata = crate::browse::display_rdata(rec.rtype, &rec.rdata);
+                // No room for a tag (a cell of a few cells): RDATA alone,
+                // rather than a separator filling the cell.
+                let tag_w = owner_tag_width(fit.width(source_col + 1));
                 cells.push(Cell::from(match target.owner_tag(rec) {
-                    Some(tag) => Line::from(vec![
-                        Span::raw(head_fit(&tag, owner_tag_width(fit.width(source_col + 1)))),
+                    Some(tag) if tag_w > 0 => Line::from(vec![
+                        Span::raw(head_fit(&tag, tag_w)),
                         Span::styled(" › ", Style::default().fg(Color::DarkGray)),
                         Span::raw(rdata),
                     ]),
-                    None => Line::from(rdata),
+                    _ => Line::from(rdata),
                 }));
                 rows.push(Row::new(cells).style(style));
             }
