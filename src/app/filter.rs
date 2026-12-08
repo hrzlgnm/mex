@@ -446,9 +446,14 @@ impl App {
                     s.port.to_string(),
                 ];
                 // As the Answers pane shows them (`\xNN` escapes), and
-                // as text.
+                // as text; and the full browse name with its `_sub`
+                // label (RFC 6763 §7.1), so `sub` finds every service
+                // that has a subtype (#674).
+                let stype = s.service_type.trim_end_matches('.');
                 for st in &s.subtypes {
-                    fields.push(anomalies::display_subtype(st));
+                    let label = anomalies::display_subtype(st);
+                    fields.push(format!("{label}._sub.{stype}"));
+                    fields.push(label);
                     fields.push(String::from_utf8_lossy(st).into_owned());
                 }
                 fields.extend(

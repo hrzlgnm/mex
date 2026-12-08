@@ -699,6 +699,58 @@ fn a_subtype_matches_as_the_answers_pane_shows_it() {
     assert_eq!(instances(&app), ["NAS Web"]);
 }
 
+/// `two_hosts` with the printer browsable under `_universal._sub._ipp._tcp`.
+fn two_hosts_with_a_subtype() -> App {
+    let mut app = two_hosts();
+    ingest(
+        &mut app,
+        &raw_record(
+            "_universal._sub._ipp._tcp.local.",
+            rtype::PTR,
+            "PTR",
+            "Office Printer._ipp._tcp.local.",
+            120,
+        ),
+    );
+    app.evict_expired();
+    app
+}
+
+#[test]
+fn sub_lists_the_hosts_with_a_subtyped_service() {
+    let mut app = two_hosts_with_a_subtype();
+    filter(&mut app, "sub");
+    assert_eq!(instances(&app), ["Office Printer"]);
+    assert_eq!(headers(&app), ["printer.local"]);
+}
+
+#[test]
+fn a_subtype_matches_by_its_full_name_and_keyword() {
+    for query in ["_sub", "SUB", "_universal._sub._ipp._tcp", "sub ipp"] {
+        let mut app = two_hosts_with_a_subtype();
+        filter(&mut app, query);
+        assert_eq!(instances(&app), ["Office Printer"], "{query}");
+    }
+    let mut app = two_hosts_with_a_subtype();
+    filter(&mut app, "sub http");
+    assert!(instances(&app).is_empty());
+}
+
+#[test]
+fn a_subtype_full_name_matches_as_the_answers_pane_shows_it() {
+    let mut app = two_hosts();
+    let index = app
+        .services
+        .iter()
+        .position(|s| s.instance == "NAS Web")
+        .unwrap();
+    app.services[index]
+        .subtypes
+        .push(b"_pr\xffint\\er".to_vec());
+    filter(&mut app, r"_pr\xFFint\\er._sub._http._tcp.local");
+    assert_eq!(instances(&app), ["NAS Web"]);
+}
+
 #[test]
 fn a_narrow_header_drops_the_counters_for_the_query() {
     let mut app = two_hosts();
