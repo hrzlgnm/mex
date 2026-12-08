@@ -1409,6 +1409,32 @@ pub enum DetailTarget<'a> {
 }
 
 impl<'a> DetailTarget<'a> {
+    /// The owner tag a record row's RDATA leads with (#684), for a row
+    /// whose owner the pane header doesn't already name: a subtype PTR
+    /// by its subtype (as its `subt` line reads), any other row by its
+    /// owner name. `None` for the target's own type, instance and host,
+    /// or an enumeration row's own name, spelled exactly as held, so a
+    /// name in another letter case is tagged too (RFC 6762 §16).
+    pub fn owner_tag(&self, rec: &browse::RawRecord) -> Option<String> {
+        let owner = rec.name.trim_end_matches('.');
+        match self {
+            DetailTarget::Service(svc) => {
+                if rec.rtype == rtype::PTR {
+                    if let Some((sub, _)) = subtype_owner_parts(rec) {
+                        return Some(anomalies::display_subtype(&sub));
+                    }
+                }
+                let instance = browse::instance_name(&svc.instance, &svc.service_type);
+                let own = [svc.service_type.as_str(), &instance, &svc.hostname];
+                (!own.iter().any(|n| n.trim_end_matches('.') == owner)).then(|| owner.to_string())
+            }
+            DetailTarget::Enum(entry) => {
+                (entry.name.trim_end_matches('.') != owner).then(|| owner.to_string())
+            }
+            DetailTarget::Unattributed => None,
+        }
+    }
+
     pub fn ordered_questions(&self) -> Vec<&'a QuestionRow> {
         match self {
             DetailTarget::Service(s) => s.ordered_questions(),

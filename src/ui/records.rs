@@ -439,9 +439,17 @@ pub(super) fn detail_table_rows<'a>(
                     cells.push(Cell::from(rec.section.short_label()));
                 }
                 cells.push(Cell::from(record_source_label(rec, book, own)));
-                cells.push(Cell::from(crate::browse::display_rdata(
-                    rec.rtype, &rec.rdata,
-                )));
+                // A row whose owner the header doesn't name leads its
+                // RDATA with a dim owner tag (#684).
+                let rdata = crate::browse::display_rdata(rec.rtype, &rec.rdata);
+                cells.push(Cell::from(match target.owner_tag(rec) {
+                    Some(tag) => Line::from(vec![
+                        Span::raw(tag),
+                        Span::styled(" › ", Style::default().fg(Color::DarkGray)),
+                        Span::raw(rdata),
+                    ]),
+                    None => Line::from(rdata),
+                }));
                 rows.push(Row::new(cells).style(style));
             }
         }

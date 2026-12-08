@@ -1,0 +1,158 @@
+// Copyright 2026 hrzlgnm
+// SPDX-License-Identifier: MIT
+
+//! The Answers pane's owner tags (#684): a record row whose owner the
+//! pane header doesn't name leads its RDATA with that owner.
+
+use super::*;
+use ratatui::style::Color;
+
+/// The Answers pane's rows, each with its RDATA cell's text and the
+/// foreground of its first character.
+fn rdata_cells(app: &App) -> Vec<(String, Option<Color>)> {
+    let buf = render_to_buffer(app, 200, 40);
+    let area = app.layout.answers_rect.get();
+    let (left, right) = (area.x + 1, area.x + area.width - 1);
+    let text_at = |y: u16, from: u16| -> String {
+        (from..right)
+            .filter_map(|x| buf.cell((x, y)).map(|c| c.symbol().to_string()))
+            .collect()
+    };
+    let header_y = (area.y..area.y + area.height)
+        .find(|&y| text_at(y, left).starts_with("TYPE"))
+        .unwrap_or_else(|| panic!("{}", rect_text(&buf, area)));
+    let header = text_at(header_y, left);
+    let x = left + header[..header.find("RDATA").unwrap()].chars().count() as u16;
+    (header_y + 1..area.y + area.height - 1)
+        .map(|y| {
+            let fg = buf.cell((x, y)).map(|c| c.fg);
+            (text_at(y, x).trim_end().to_string(), fg)
+        })
+        .collect()
+}
+
+/// Foreground of the first `›` drawn in the Answers pane.
+fn separator_fg(app: &App) -> Option<Color> {
+    let buf = render_to_buffer(app, 200, 40);
+    let area = app.layout.answers_rect.get();
+    (area.y..area.y + area.height)
+        .flat_map(|y| (area.x..area.x + area.width).map(move |x| (x, y)))
+        .find_map(|pos| buf.cell(pos).filter(|c| c.symbol() == "›").map(|c| c.fg))
+}
+
+/// The RDATA cell that ends with `rdata`.
+fn cell<'a>(cells: &'a [(String, Option<Color>)], rdata: &str) -> &'a (String, Option<Color>) {
+    let found: Vec<_> = cells.iter().filter(|(t, _)| t.ends_with(rdata)).collect();
+    assert_eq!(found.len(), 1, "one row ends with {rdata}: {cells:#?}");
+    found[0]
+}
+
+/// The test service (type PTR, SRV on `test.local`, TXT) and its
+/// host's address, plus `extra`.
+fn service_with(extra: &[browse::RawRecord]) -> App {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(120));
+    ingest(&mut app, &txt_record("a=1"));
+    ingest(
+        &mut app,
+        &raw_record("test.local.", rtype::A, "A", "192.168.1.2", 120),
+    );
+    for rec in extra {
+        ingest(&mut app, rec);
+    }
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    app
+}
+
+#[test]
+fn rows_the_header_names_carry_no_tag() {
+    let cells = rdata_cells(&service_with(&[]));
+    // Type PTR, instance SRV and TXT, host A: RDATA alone.
+    for rdata in [
+        "Test._http._tcp.local.",
+        "0 0 80 test.local.",
+        "a=1",
+        "192.168.1.2",
+    ] {
+        assert_eq!(cell(&cells, rdata).0, rdata);
+    }
+}
+
+#[test]
+fn a_subtype_ptr_is_tagged_with_its_subtype_behind_a_dark_grey_separator() {
+    let sub = raw_record(
+        "_printer._sub._http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "Test._http._tcp.local.",
+        4500,
+    );
+    let app = service_with(&[sub]);
+    let cells = rdata_cells(&app);
+    let tagged: Vec<_> = cells
+        .iter()
+        .filter(|(t, _)| t.starts_with("_printer › "))
+        .collect();
+    assert_eq!(tagged.len(), 1, "{cells:#?}");
+    assert_eq!(tagged[0].0, "_printer › Test._http._tcp.local.");
+    // The tag reads like the row; only the separator is dimmed.
+    let plain = cells
+        .iter()
+        .find(|(t, _)| t == "Test._http._tcp.local.")
+        .map(|c| c.1);
+    assert_eq!(Some(tagged[0].1), plain);
+    assert_eq!(separator_fg(&app), Some(Color::DarkGray));
+    // The type's own PTR stays untagged.
+    assert!(cells.iter().any(|(t, _)| t == "Test._http._tcp.local."));
+}
+
+#[test]
+fn the_other_srv_target_s_address_is_tagged_with_its_host() {
+    let mut srv = raw_record(
+        "Test._http._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        "0 0 80 other.local.",
+        120,
+    );
+    srv.source = "192.168.1.3:5353".parse().unwrap();
+    let mut a = raw_record("other.local.", rtype::A, "A", "192.168.1.3", 120);
+    a.source = "192.168.1.3:5353".parse().unwrap();
+    let app = service_with(&[srv, a]);
+    // The header names the service's last known host; the other
+    // target's address is the one tagged.
+    let cells = rdata_cells(&app);
+    let svc = &app.services[0];
+    let (header_ip, other_ip, other) = if svc.hostname.trim_end_matches('.') == "other.local" {
+        ("192.168.1.3", "192.168.1.2", "test.local")
+    } else {
+        ("192.168.1.2", "192.168.1.3", "other.local")
+    };
+    assert_eq!(cell(&cells, header_ip).0, header_ip);
+    assert_eq!(cell(&cells, other_ip).0, format!("{other} › {other_ip}"));
+}
+
+#[test]
+fn a_reverse_mapping_ptr_is_tagged_with_its_reverse_name() {
+    let rev = raw_record(
+        "2.1.168.192.in-addr.arpa.",
+        rtype::PTR,
+        "PTR",
+        "test.local.",
+        120,
+    );
+    let cells = rdata_cells(&service_with(&[rev]));
+    assert_eq!(
+        cell(&cells, "› test.local.").0,
+        "2.1.168.192.in-addr.arpa › test.local."
+    );
+}
+
+#[test]
+fn an_owner_in_another_letter_case_is_tagged() {
+    let aaaa = raw_record("TEST.local.", rtype::AAAA, "AAAA", "fd00::1", 120);
+    let cells = rdata_cells(&service_with(&[aaaa]));
+    assert_eq!(cell(&cells, "fd00::1").0, "TEST.local › fd00::1");
+}
