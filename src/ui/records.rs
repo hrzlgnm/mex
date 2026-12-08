@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// Widest an Answers row's owner tag (#684) is drawn: a longer one
+/// keeps its leading labels and ends in `…`, so RDATA stays in view.
+const OWNER_TAG_MAX: usize = 32;
+
 /// Width of the SECT column (`auth`).
 const SECT_WIDTH: u16 = 4;
 
@@ -444,7 +448,7 @@ pub(super) fn detail_table_rows<'a>(
                 let rdata = crate::browse::display_rdata(rec.rtype, &rec.rdata);
                 cells.push(Cell::from(match target.owner_tag(rec) {
                     Some(tag) => Line::from(vec![
-                        Span::raw(tag),
+                        Span::raw(head_fit(&tag, OWNER_TAG_MAX)),
                         Span::styled(" › ", Style::default().fg(Color::DarkGray)),
                         Span::raw(rdata),
                     ]),

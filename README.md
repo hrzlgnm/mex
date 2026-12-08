@@ -239,8 +239,9 @@ devices, CNAME/NS targets, IPv4, link-local and unique-local addresses.
   once past 80% elapsed (the cache maintenance window), red past ~95% or
   expired), flush bit,
   source, and rdata. A row whose owner the pane header doesn't name (a
-  subtype PTR, another SRV target's address, a reverse-mapping PTR)
-  leads its rdata with an owner tag and a dark grey `›`, `_printer › …`. Multi-pair TXT records
+  subtype PTR, another SRV target's address, a reverse-mapping PTR by
+  the address it maps) leads its rdata with an owner tag and a dark grey
+  `›`, `_printer › …`. A tag longer than 32 cells ends in `…`. Multi-pair TXT records
   expand into unlabeled child rows. Records announced by this host are
   highlighted; goodbye (TTL 0) records show `bye` (dimmed, dark gray: a clean
   withdrawal) and expired ones `exp` (red) in TTL. Only the mDNS

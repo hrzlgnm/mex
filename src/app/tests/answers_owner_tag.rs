@@ -135,19 +135,60 @@ fn the_other_srv_target_s_address_is_tagged_with_its_host() {
 }
 
 #[test]
-fn a_reverse_mapping_ptr_is_tagged_with_its_reverse_name() {
-    let rev = raw_record(
+fn a_reverse_mapping_ptr_is_tagged_with_the_address_it_maps() {
+    let v4 = raw_record(
         "2.1.168.192.in-addr.arpa.",
         rtype::PTR,
         "PTR",
         "test.local.",
         120,
     );
-    let cells = rdata_cells(&service_with(&[rev]));
+    // fd00::1, nibbles reversed: 72 characters as a name.
+    let nibbles = format!("1.{}d.f.ip6.arpa.", "0.".repeat(29));
+    let v6 = raw_record(&nibbles, rtype::PTR, "PTR", "test.local.", 120);
+    let cells = rdata_cells(&service_with(&[v4, v6]));
+    let mut tagged: Vec<&str> = cells
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .filter(|t| t.ends_with("› test.local."))
+        .collect();
+    tagged.sort_unstable();
     assert_eq!(
-        cell(&cells, "› test.local.").0,
-        "2.1.168.192.in-addr.arpa › test.local."
+        tagged,
+        ["192.168.1.2 › test.local.", "fd00::1 › test.local."],
+        "{cells:#?}"
     );
+}
+
+#[test]
+fn a_long_owner_tag_is_cut_and_keeps_rdata_in_view() {
+    // A service with a long instance name, and a TXT for it spelled in
+    // another case: tagged with that spelling, longer than the cap.
+    let long = "Living Room Speaker With A Long Name";
+    let instance = format!("{long}._http._tcp.local.");
+    let mut app = App::new().unwrap();
+    ingest(
+        &mut app,
+        &raw_record("_http._tcp.local.", rtype::PTR, "PTR", &instance, 4500),
+    );
+    ingest(
+        &mut app,
+        &raw_record(&instance, rtype::SRV, "SRV", "0 0 80 test.local.", 120),
+    );
+    let mut txt = raw_record(&instance.to_uppercase(), rtype::TXT, "TXT", "b=2", 120);
+    txt.owner_labels.clear();
+    ingest(&mut app, &txt);
+    app.evict_expired();
+    select_instance(&mut app, long);
+    let cells = rdata_cells(&app);
+    let row = cell(&cells, "b=2").0.clone();
+    let (tag, rdata) = row.split_once(" › ").expect("tagged");
+    assert_eq!(tag.chars().count(), 32, "{row}");
+    assert!(
+        tag.starts_with("LIVING ROOM SPEAKER") && tag.ends_with('…'),
+        "{row}"
+    );
+    assert_eq!(rdata, "b=2");
 }
 
 #[test]
