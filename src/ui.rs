@@ -126,7 +126,6 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
         .constraints([Constraint::Length(3), Constraint::Min(0)])
         .split(frame.area());
 
-    draw_header(frame, chunks[0], app, found);
     draw_body(frame, chunks[1], app, found);
     // Overlays centre in the body, never over the header: its status and
     // `[?] help` stay readable behind any of them (#606).
@@ -147,6 +146,9 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
     if app.view_state().show_help {
         draw_help_overlay(frame, app, chunks[1]);
     }
+    // After the body and overlays: building their lists notes the tier
+    // the header marks (#678).
+    draw_header(frame, chunks[0], app);
     if let Some(text) = app.status_popup() {
         draw_status_popup(frame, text);
     }
@@ -167,7 +169,7 @@ fn fmt_uptime(secs: u64) -> String {
 /// counters make way for it.
 const MIN_FILTER_ROOM: usize = 8;
 
-fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App, found: &[Anomaly]) {
+fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let uptime_str = fmt_uptime(app.start_time().elapsed().as_secs());
 
     // Status plus two hints (#606): how to quit and where every other
@@ -193,7 +195,7 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App, found:
     let cursor = if editing { "▏" } else { "" };
     // A query that fell back to gap matching (#678) says so, dimmed after
     // it; kept whole like the cursor, so only the query's start gives way.
-    let mark = if shown && app.active_filter_tier(found) == crate::app::MatchTier::Loose {
+    let mark = if shown && app.active_filter_tier() == crate::app::MatchTier::Loose {
         " (loose)"
     } else {
         ""

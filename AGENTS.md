@@ -223,9 +223,10 @@ sighting no longer creates it.
   badges count, #669), `filter` (the quick filter, #618: per-surface
   `/` queries; a Hosts row matches its names and the findings its badge
   counts; `FilterQuery::tiered` picks one `MatchTier` per surface,
-  #678: gap matches only when no row matches as written, and
-  `App::active_filter_tier` rebuilds the open surface for the header's
-  `(loose)` mark), `state_dump`, `rusage` (mex's own process cost:
+  #678: gap matches only when no row matches as written; the surface
+  in front notes its tier in `Layout::filter_tier` as its list is
+  built, and the header, drawn last, reads it for its `(loose)` mark),
+  `state_dump`, `rusage` (mex's own process cost:
   rusage plus current-memory sample, pure rows and dump entries).
   `app.rs` keeps the types, constants,
   free helpers, construction, run loops and eviction. Child-module

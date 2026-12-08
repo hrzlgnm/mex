@@ -687,7 +687,10 @@ impl App {
     /// within a section, newest first among the lapsed. The UI stays
     /// rendering-only.
     pub fn scheduler_rows(&self) -> Vec<SchedulerRow> {
-        self.filter_scheduler_rows(self.all_scheduler_rows()).0
+        self.note_filter_tier(
+            Some(super::input::Overlay::Scheduler),
+            self.filter_scheduler_rows(self.all_scheduler_rows()),
+        )
     }
 
     /// `scheduler_rows` before the overlay's quick filter (#618).

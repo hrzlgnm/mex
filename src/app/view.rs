@@ -79,7 +79,7 @@ impl App {
     /// its matching rows, and one with neither drops out; nothing is
     /// reordered. A header counts its group's rows.
     pub fn host_groups_with(&self, gone: &HashSet<String>) -> Vec<HostGroup> {
-        self.host_groups_tiered(gone).0
+        self.note_filter_tier(None, self.host_groups_tiered(gone))
     }
 
     /// `host_groups_with` and the tier the pane's query matched in
@@ -560,8 +560,10 @@ impl App {
     /// never cached, so it always matches them.
     /// The overlay's quick filter (#618) applies.
     pub fn address_book_entries(&self) -> Vec<crate::devices::AddressEntry> {
-        self.filter_address_book(self.address_book_with_evidence().entries())
-            .0
+        self.note_filter_tier(
+            Some(super::input::Overlay::AddressBook),
+            self.filter_address_book(self.address_book_with_evidence().entries()),
+        )
     }
 
     /// Device names for source addresses (#246), from live A/AAAA

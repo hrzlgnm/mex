@@ -171,7 +171,7 @@ fn a_term_as_written_hides_rows_that_hold_it_only_with_gaps() {
     let mut app = nabto_hosts(true);
     filter(&mut app, "nabto");
     assert_eq!(instances(&app), ["Nabto Cam"]);
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Exact);
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn with_no_match_as_written_the_filter_falls_back_to_gaps() {
     let mut app = nabto_hosts(false);
     filter(&mut app, "nabto");
     assert_eq!(instances(&app), ["Nabbed Toolbox"]);
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Loose);
+    assert_eq!(app.active_filter_tier(), MatchTier::Loose);
     let mut app = two_hosts();
     filter(&mut app, "offp");
     assert_eq!(instances(&app), ["Office Printer"]);
@@ -190,7 +190,7 @@ fn a_short_term_never_falls_back_to_gaps() {
     let mut app = two_hosts();
     filter(&mut app, "ofp");
     assert!(instances(&app).is_empty());
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Exact);
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn a_header_matched_with_gaps_keeps_its_whole_group() {
     let mut app = two_hosts();
     filter(&mut app, "naslcl");
     assert_eq!(instances(&app), ["NAS Share", "NAS Web"]);
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Loose);
+    assert_eq!(app.active_filter_tier(), MatchTier::Loose);
 }
 
 #[test]
@@ -215,24 +215,29 @@ fn a_row_in_a_folded_group_keeps_the_filter_exact() {
         !instances(&app).contains(&"Nabbed Toolbox".to_string()),
         "the folded Nabto Cam matches as written"
     );
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Exact);
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
 }
 
 #[test]
 fn each_surface_picks_its_own_tier() {
+    // Through drawn frames: the header reads the tier the surface in
+    // front noted while the frame built its list.
+    let loose = |app: &App| screen(app, 120, 30)[1].contains("(loose)");
     let mut app = two_hosts();
     filter(&mut app, "offp");
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Loose);
+    assert!(loose(&app));
+    // The help overlay's own query, over the loose Hosts pane.
     press(&mut app, KeyCode::Char('?'));
     filter(&mut app, "filt");
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Exact);
+    assert!(!loose(&app), "the overlay matches as written");
     press(&mut app, KeyCode::Char('r'));
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Loose);
+    assert!(loose(&app));
     assert!(!app.help_sections().is_empty());
+    // Back to the Hosts pane, still loose under its own query.
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('?'));
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Loose);
+    assert!(loose(&app));
     assert_eq!(instances(&app), ["Office Printer"]);
 }
 
@@ -241,7 +246,7 @@ fn nothing_matching_either_tier_shows_no_rows_and_no_mark() {
     let mut app = two_hosts();
     filter(&mut app, "zzzz");
     assert!(instances(&app).is_empty());
-    assert_eq!(app.active_filter_tier(&[]), MatchTier::Exact);
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
     let row = screen(&app, 120, 20)[1].clone();
     assert!(!row.contains("(loose)"), "{row}");
 }

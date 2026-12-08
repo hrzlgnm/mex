@@ -60,8 +60,10 @@ impl App {
     /// `anomaly_counts_in`), so the overlay shares the frame's analyzer run.
     /// The overlay's quick filter (#618) applies.
     pub fn diagnostics_rows_in(&self, found: &[anomalies::Anomaly]) -> Vec<(String, String)> {
-        self.filter_diagnostics_rows(self.all_diagnostics_rows(found))
-            .0
+        self.note_filter_tier(
+            Some(super::input::Overlay::Diagnostics),
+            self.filter_diagnostics_rows(self.all_diagnostics_rows(found)),
+        )
     }
 
     /// `diagnostics_rows_in` before the overlay's quick filter.

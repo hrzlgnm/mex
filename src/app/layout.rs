@@ -44,6 +44,10 @@ pub struct Layout {
     /// Horizontal scroll offset inside the diagnostics popup, in grapheme
     /// clusters: the key column stays frozen while long values pan left.
     pub diagnostics_hscroll: Cell<usize>,
+    /// The tier the surface in front last matched its query in (#678),
+    /// noted as its list is built for drawing; the header, drawn last,
+    /// marks a loose one without building the list again.
+    pub filter_tier: Cell<super::MatchTier>,
     /// Scroll offset inside the scheduler popup (#548, viewport recorded
     /// at draw).
     pub scheduler_scroll: Cell<usize>,

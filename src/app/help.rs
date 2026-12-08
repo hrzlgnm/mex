@@ -163,7 +163,7 @@ impl App {
     /// context, in the same order whatever the mode or focus, narrowed by
     /// the overlay's quick filter (#618).
     pub fn help_sections(&self) -> Vec<HelpSection> {
-        self.help_sections_tiered().0
+        self.note_filter_tier(Some(Overlay::Help), self.help_sections_tiered())
     }
 
     /// `help_sections` and the tier its query matched in (#678).

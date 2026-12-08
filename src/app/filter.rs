@@ -25,8 +25,9 @@ use super::*;
 /// term long enough to spread out let the query fall back to gap
 /// matching. The header marks a loose surface, since its rows need not
 /// contain what was typed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MatchTier {
+    #[default]
     Exact,
     Loose,
 }
@@ -211,25 +212,28 @@ impl App {
     }
 
     /// The tier the open surface's query matched in (#678), for the
-    /// header's `(loose)` mark: the surface's list built as it is drawn,
-    /// over the frame's finding set `found`. Only a query asks.
-    pub fn active_filter_tier(&self, found: &[anomalies::Anomaly]) -> MatchTier {
+    /// header's `(loose)` mark: as noted when the surface's list was
+    /// last built, which a frame does before it draws the header.
+    pub fn active_filter_tier(&self) -> MatchTier {
         if self.active_filter().is_empty() {
             return MatchTier::Exact;
         }
-        match self.open_overlay() {
-            None => self.host_groups_tiered(&self.gone_hosts()).1,
-            Some(Overlay::Diagnostics) => {
-                self.filter_diagnostics_rows(self.all_diagnostics_rows(found))
-                    .1
-            }
-            Some(Overlay::Scheduler) => self.filter_scheduler_rows(self.all_scheduler_rows()).1,
-            Some(Overlay::AddressBook) => {
-                self.filter_address_book(self.address_book_with_evidence().entries())
-                    .1
-            }
-            Some(Overlay::Help) => self.help_sections_tiered().1,
+        self.layout.filter_tier.get()
+    }
+
+    /// Hands `rows`, `surface`'s list as its query left it, back,
+    /// noting `tier` for the header when `surface` is in front: the
+    /// Hosts pane is built under an open overlay too, and must not
+    /// speak for it.
+    pub(super) fn note_filter_tier<R>(
+        &self,
+        surface: Option<Overlay>,
+        (rows, tier): (Vec<R>, MatchTier),
+    ) -> Vec<R> {
+        if self.open_overlay() == surface {
+            self.layout.filter_tier.set(tier);
         }
+        rows
     }
 
     /// Whether the `/` filter input is taking keys. It edits the active
