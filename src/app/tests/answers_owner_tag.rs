@@ -156,3 +156,31 @@ fn an_owner_in_another_letter_case_is_tagged() {
     let cells = rdata_cells(&service_with(&[aaaa]));
     assert_eq!(cell(&cells, "fd00::1").0, "TEST.local › fd00::1");
 }
+
+#[test]
+fn an_enumeration_row_in_another_case_is_tagged_with_its_spelling() {
+    let mut app = App::new().unwrap();
+    ingest(
+        &mut app,
+        &enum_row("_http._tcp.local.", 4500, "192.168.1.3:5353", 0),
+    );
+    // Another responder spells the enumeration name in another case:
+    // filed under the same name (RFC 6762 §16), drawn tagged.
+    let mut shouted = enum_row("_ipp._tcp.local.", 4500, "192.168.1.4:5353", 0);
+    shouted.name = "_SERVICES._dns-sd._udp.local.".to_string();
+    shouted.owner_labels.clear();
+    ingest(&mut app, &shouted);
+    let pos = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Enum { .. }))
+        .expect("enum row");
+    app.view_state.selected_display = pos;
+    app.clamp_selection();
+    let cells = rdata_cells(&app);
+    assert_eq!(cell(&cells, "_http._tcp.local.").0, "_http._tcp.local.");
+    assert_eq!(
+        cell(&cells, "_ipp._tcp.local.").0,
+        "_SERVICES._dns-sd._udp.local › _ipp._tcp.local."
+    );
+}
