@@ -102,20 +102,14 @@ fn a_term_never_spans_two_fields() {
 }
 
 #[test]
-fn terms_match_contiguously_or_as_an_ordered_subsequence() {
+fn terms_match_only_contiguously() {
     assert!(FilterQuery::new("print").matches(&["Office Printer"]));
-    assert!(FilterQuery::new("offp").matches(&["Office Printer"]));
-    assert!(!FilterQuery::new("poff").matches(&["Office Printer"]));
-}
-
-#[test]
-fn short_terms_match_only_contiguously() {
     assert!(FilterQuery::new("srv").matches(&["SRV"]));
+    assert!(FilterQuery::new("e p").matches(&["Office Printer"]));
     assert!(!FilterQuery::new("srv").matches(&["_services._dns-sd._udp.local."]));
     assert!(!FilterQuery::new("ofp").matches(&["Office Printer"]));
-    assert!(FilterQuery::new("e p").matches(&["Office Printer"]));
-    // From four characters on, an ordered subsequence matches again.
-    assert!(FilterQuery::new("srvc").matches(&["_services"]));
+    assert!(!FilterQuery::new("offp").matches(&["Office Printer"]));
+    assert!(!FilterQuery::new("nabto").matches(&["no answer before the timeout"]));
 }
 
 #[test]
@@ -1159,9 +1153,8 @@ fn the_unattributed_row_matches_its_findings_scope_as_shown() {
         ),
     );
     app.anomalies();
-    // Only the row's scope, `TYPE6 router.fritz.box.`, holds both in
-    // order within one field.
-    filter(&mut app, "type6router");
+    // The row's scope as shown, `TYPE6 router.fritz.box.`.
+    filter(&mut app, "type6 router.fritz");
     assert!(app
         .display_items()
         .iter()

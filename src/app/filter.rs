@@ -22,8 +22,8 @@ use super::*;
 
 /// One surface's filter query: the text as typed and its terms.
 ///
-/// A term matches a field when its characters occur in it in order,
-/// contiguously or not, folding ASCII case only (RFC 6762 §16, as names
+/// A term matches a field when it occurs in it as written, folding
+/// ASCII case only (RFC 6762 §16, as names
 /// fold everywhere in mex); every term must match some field. A query
 /// with no terms (empty or whitespace only) matches everything.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -31,9 +31,6 @@ pub struct FilterQuery {
     text: String,
     terms: Vec<Vec<char>>,
 }
-
-/// The longest term that must match contiguously (`FilterQuery::term_in`).
-const SHORT_TERM: usize = 3;
 
 impl FilterQuery {
     #[cfg(test)]
@@ -83,29 +80,13 @@ impl FilterQuery {
         (!kept.is_empty()).then_some(kept)
     }
 
-    /// Whether `term` occurs in `field`, ASCII case folded: a term of up
-    /// to `SHORT_TERM` characters as a contiguous run, a longer one with
-    /// its characters in order. A short term taken as a subsequence
-    /// matches nearly everything (`srv` in `_services._dns-sd…`). A
-    /// contiguous occurrence is one such order, so it needs no check of
-    /// its own: the filter only keeps or drops rows, never ranks them.
+    /// Whether `term` occurs in `field` as a contiguous run, ASCII case
+    /// folded. Never as a scattered subsequence: a longer term in order
+    /// with gaps still matches unrelated rows (`nabto` in a finding's
+    /// message), and nobody reading the list can tell why they stayed.
     fn term_in(term: &[char], field: &str) -> bool {
-        let folded = field.chars().map(|c| c.to_ascii_lowercase());
-        if term.len() <= SHORT_TERM {
-            let field: Vec<char> = folded.collect();
-            return term.is_empty() || field.windows(term.len()).any(|w| w == term);
-        }
-        let mut want = term.iter().peekable();
-        for c in folded {
-            match want.peek() {
-                Some(w) if **w == c => {
-                    want.next();
-                }
-                Some(_) => {}
-                None => break,
-            }
-        }
-        want.peek().is_none()
+        let field: Vec<char> = field.chars().map(|c| c.to_ascii_lowercase()).collect();
+        term.is_empty() || field.windows(term.len()).any(|w| w == term)
     }
 
     pub(super) fn push(&mut self, c: char) {
