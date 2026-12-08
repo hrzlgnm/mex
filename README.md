@@ -331,9 +331,10 @@ match some field of a row: instance, type, subtype (label or full name,
 so `sub` finds every service that has one), host, port, TXT or address.
 Every row also matches the findings its badge counts by kind, severity (`error`, `warning`, `info`), message, RFC and record. The
 `[enum]` row matches its name and the types it lists, `(unattributed)` its
-findings' text and the devices behind them. ASCII case is ignored. A term
-of up to three characters matches as written, a longer one matches its
-characters in order with gaps allowed. A matching host header keeps its
+findings' text and the devices behind them. ASCII case is ignored. Terms
+match as written; only when no row matches that way do terms longer than
+three characters match their characters in order with gaps allowed, and
+the header marks the query `(loose)`. A matching host header keeps its
 whole group. The filter only changes what's shown, never what mex sends
 or reports.
 

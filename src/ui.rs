@@ -126,7 +126,6 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
         .constraints([Constraint::Length(3), Constraint::Min(0)])
         .split(frame.area());
 
-    draw_header(frame, chunks[0], app);
     draw_body(frame, chunks[1], app, found);
     // Overlays centre in the body, never over the header: its status and
     // `[?] help` stay readable behind any of them (#606).
@@ -147,6 +146,9 @@ pub(crate) fn draw_with_findings(frame: &mut Frame, app: &App, found: &[Anomaly]
     if app.view_state().show_help {
         draw_help_overlay(frame, app, chunks[1]);
     }
+    // After the body and overlays: building their lists notes the tier
+    // the header marks (#678).
+    draw_header(frame, chunks[0], app);
     if let Some(text) = app.status_popup() {
         draw_status_popup(frame, text);
     }
@@ -195,16 +197,30 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;
     let mut left = avail.saturating_sub(name_width(" mex "));
+    // A query that fell back to gap matching (#678) says so, dimmed after
+    // it; kept whole like the cursor, so only the query's start gives way.
+    // A header too narrow for it beside `/ ` and one cell of query (the
+    // strict `>`) drops it whole rather than clip it.
+    let mark = " (loose)";
+    let mark = if shown
+        && app.active_filter_tier() == crate::app::MatchTier::Loose
+        && left > name_width(sep) + name_width("/ ") + name_width(cursor) + name_width(mark)
+    {
+        mark
+    } else {
+        ""
+    };
+    let fixed = name_width(cursor) + name_width(mark);
     let need = MIN_FILTER_ROOM.min(name_width(query).max(1));
     // A header too narrow for `filter: ` and a few cells of query says
     // `/ ` instead, the key that opens it.
-    let label = if left >= name_width(sep) + name_width("filter: ") + name_width(cursor) + need {
+    let label = if left >= name_width(sep) + name_width("filter: ") + fixed + need {
         "filter: "
     } else {
         "/ "
     };
     let need = if shown {
-        left = left.saturating_sub(name_width(sep) + name_width(label) + name_width(cursor));
+        left = left.saturating_sub(name_width(sep) + name_width(label) + fixed);
         need
     } else {
         0
@@ -254,6 +270,12 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
             format!("{label}{}{cursor}", tail_fit(query, left)),
             style,
         ));
+        if !mark.is_empty() {
+            spans.push(Span::styled(
+                mark,
+                Style::default().add_modifier(Modifier::DIM),
+            ));
+        }
     }
     let line = Line::from(spans);
 

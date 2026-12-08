@@ -5,7 +5,7 @@
 //! assertions on the item list the pane draws.
 
 use super::*;
-use crate::app::FilterQuery;
+use crate::app::{FilterQuery, MatchTier};
 use crossterm::event::{KeyCode, KeyModifiers};
 
 fn announce(app: &mut App, instance: &str, stype: &str, host: &str, port: u16) {
@@ -78,55 +78,178 @@ fn selected(app: &App) -> Option<DisplayItem> {
 
 // The matcher.
 
+const EXACT: MatchTier = MatchTier::Exact;
+const LOOSE: MatchTier = MatchTier::Loose;
+
 #[test]
 fn an_empty_or_blank_query_matches_everything() {
     for text in ["", "   ", "\t"] {
         let q = FilterQuery::new(text);
         assert!(q.is_empty());
-        assert!(q.matches(&["anything"]));
-        assert!(q.matches::<&str>(&[]));
+        for tier in [EXACT, LOOSE] {
+            assert!(q.matches(&["anything"], tier));
+            assert!(q.matches::<&str>(&[], tier));
+        }
     }
 }
 
 #[test]
 fn every_term_must_match_some_field_in_any_order() {
     let fields = ["Office Printer", "_ipp._tcp.local."];
-    assert!(FilterQuery::new("office ipp").matches(&fields));
-    assert!(FilterQuery::new("ipp office").matches(&fields));
-    assert!(!FilterQuery::new("office smb").matches(&fields));
+    for tier in [EXACT, LOOSE] {
+        assert!(FilterQuery::new("office ipp").matches(&fields, tier));
+        assert!(FilterQuery::new("ipp office").matches(&fields, tier));
+        assert!(!FilterQuery::new("office smb").matches(&fields, tier));
+    }
 }
 
 #[test]
 fn a_term_never_spans_two_fields() {
-    assert!(!FilterQuery::new("abcd").matches(&["ab", "cd"]));
+    for tier in [EXACT, LOOSE] {
+        assert!(!FilterQuery::new("abcd").matches(&["ab", "cd"], tier));
+    }
 }
 
 #[test]
-fn terms_match_contiguously_or_as_an_ordered_subsequence() {
-    assert!(FilterQuery::new("print").matches(&["Office Printer"]));
-    assert!(FilterQuery::new("offp").matches(&["Office Printer"]));
-    assert!(!FilterQuery::new("poff").matches(&["Office Printer"]));
+fn the_exact_tier_matches_terms_as_written() {
+    assert!(FilterQuery::new("print").matches(&["Office Printer"], EXACT));
+    assert!(FilterQuery::new("e p").matches(&["Office Printer"], EXACT));
+    assert!(!FilterQuery::new("offp").matches(&["Office Printer"], EXACT));
+    assert!(!FilterQuery::new("nabto").matches(&["no answer before the timeout"], EXACT));
 }
 
 #[test]
-fn short_terms_match_only_contiguously() {
-    assert!(FilterQuery::new("srv").matches(&["SRV"]));
-    assert!(!FilterQuery::new("srv").matches(&["_services._dns-sd._udp.local."]));
-    assert!(!FilterQuery::new("ofp").matches(&["Office Printer"]));
-    assert!(FilterQuery::new("e p").matches(&["Office Printer"]));
-    // From four characters on, an ordered subsequence matches again.
-    assert!(FilterQuery::new("srvc").matches(&["_services"]));
+fn the_loose_tier_allows_gaps_in_longer_terms_only() {
+    assert!(FilterQuery::new("print").matches(&["Office Printer"], LOOSE));
+    assert!(FilterQuery::new("offp").matches(&["Office Printer"], LOOSE));
+    assert!(
+        !FilterQuery::new("ofpo").matches(&["Office Printer"], LOOSE),
+        "in order"
+    );
+    // Up to three characters stay contiguous even here.
+    assert!(FilterQuery::new("srv").matches(&["SRV"], LOOSE));
+    assert!(!FilterQuery::new("srv").matches(&["_services._dns-sd._udp.local."], LOOSE));
+    assert!(!FilterQuery::new("ofp").matches(&["Office Printer"], LOOSE));
 }
 
 #[test]
 fn case_folds_ascii_only_and_punctuation_matches_literally() {
-    assert!(FilterQuery::new("OFFICE").matches(&["office"]));
-    assert!(FilterQuery::new("_ipp._tcp").matches(&["_ipp._tcp.local."]));
-    assert!(!FilterQuery::new("é").matches(&["É"]));
-    assert!(FilterQuery::new("É").matches(&["Café É"]));
+    for tier in [EXACT, LOOSE] {
+        assert!(FilterQuery::new("OFFICE").matches(&["office"], tier));
+        assert!(FilterQuery::new("_ipp._tcp").matches(&["_ipp._tcp.local."], tier));
+        assert!(!FilterQuery::new("é").matches(&["É"], tier));
+        assert!(FilterQuery::new("É").matches(&["Café É"], tier));
+    }
 }
 
-// The Hosts pane.
+/// `two_hosts` plus `Nabbed Toolbox`, which holds n…a…b…t…o only with
+/// gaps, on the printer, and, with `nabto`, `Nabto Cam` on the NAS.
+fn nabto_hosts(nabto: bool) -> App {
+    let mut app = two_hosts();
+    announce(
+        &mut app,
+        "Nabbed Toolbox",
+        "_http._tcp.local.",
+        "printer.local.",
+        80,
+    );
+    if nabto {
+        announce(
+            &mut app,
+            "Nabto Cam",
+            "_http._tcp.local.",
+            "nas.local.",
+            8080,
+        );
+    }
+    app.evict_expired();
+    app
+}
+
+#[test]
+fn a_term_as_written_hides_rows_that_hold_it_only_with_gaps() {
+    let mut app = nabto_hosts(true);
+    filter(&mut app, "nabto");
+    assert_eq!(instances(&app), ["Nabto Cam"]);
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
+}
+
+#[test]
+fn with_no_match_as_written_the_filter_falls_back_to_gaps() {
+    let mut app = nabto_hosts(false);
+    filter(&mut app, "nabto");
+    assert_eq!(instances(&app), ["Nabbed Toolbox"]);
+    assert_eq!(app.active_filter_tier(), MatchTier::Loose);
+    let mut app = two_hosts();
+    filter(&mut app, "offp");
+    assert_eq!(instances(&app), ["Office Printer"]);
+}
+
+#[test]
+fn a_short_term_never_falls_back_to_gaps() {
+    let mut app = two_hosts();
+    filter(&mut app, "ofp");
+    assert!(instances(&app).is_empty());
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
+}
+
+#[test]
+fn a_header_matched_with_gaps_keeps_its_whole_group() {
+    let mut app = two_hosts();
+    filter(&mut app, "naslcl");
+    assert_eq!(instances(&app), ["NAS Share", "NAS Web"]);
+    assert_eq!(app.active_filter_tier(), MatchTier::Loose);
+}
+
+#[test]
+fn a_row_in_a_folded_group_keeps_the_filter_exact() {
+    let mut app = nabto_hosts(true);
+    app.view_state.selected_display = app
+        .display_items()
+        .iter()
+        .position(|it| matches!(it, DisplayItem::Host { label } if label.starts_with("nas")))
+        .unwrap();
+    app.toggle_collapse();
+    filter(&mut app, "nabto");
+    assert!(
+        !instances(&app).contains(&"Nabbed Toolbox".to_string()),
+        "the folded Nabto Cam matches as written"
+    );
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
+}
+
+#[test]
+fn each_surface_picks_its_own_tier() {
+    // Through drawn frames: the header reads the tier the surface in
+    // front noted while the frame built its list.
+    let loose = |app: &App| screen(app, 120, 30)[1].contains("(loose)");
+    let mut app = two_hosts();
+    filter(&mut app, "offp");
+    press(&mut app, KeyCode::Enter);
+    assert!(loose(&app));
+    // The help overlay's own query, over the loose Hosts pane.
+    press(&mut app, KeyCode::Char('?'));
+    filter(&mut app, "filt");
+    assert!(!loose(&app), "the overlay matches as written");
+    press(&mut app, KeyCode::Char('r'));
+    assert!(loose(&app));
+    assert!(!app.help_sections().is_empty());
+    // Back to the Hosts pane, still loose under its own query.
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('?'));
+    assert!(loose(&app));
+    assert_eq!(instances(&app), ["Office Printer"]);
+}
+
+#[test]
+fn nothing_matching_either_tier_shows_no_rows_and_no_mark() {
+    let mut app = two_hosts();
+    filter(&mut app, "zzzz");
+    assert!(instances(&app).is_empty());
+    assert_eq!(app.active_filter_tier(), MatchTier::Exact);
+    let row = screen(&app, 120, 20)[1].clone();
+    assert!(!row.contains("(loose)"), "{row}");
+}
 
 #[test]
 fn slash_narrows_the_list_as_you_type() {
@@ -511,15 +634,19 @@ fn diagnostics_keeps_a_matching_section_whole_and_prunes_the_rest() {
     for (i, (_, v)) in kept.iter().enumerate() {
         if v.is_empty() {
             let has_rows = kept.get(i + 1).is_some_and(|(_, v)| !v.is_empty());
-            assert!(has_rows || FilterQuery::new("packets").matches(&[&kept[i].0]));
+            assert!(
+                has_rows || FilterQuery::new("packets").matches(&[&kept[i].0], MatchTier::Exact)
+            );
         } else {
             assert!(
-                FilterQuery::new("packets").matches(&[&kept[i].0, &kept[i].1])
+                FilterQuery::new("packets").matches(&[&kept[i].0, &kept[i].1], MatchTier::Exact)
                     || kept[..i]
                         .iter()
                         .rev()
                         .find(|(_, v)| v.is_empty())
-                        .is_some_and(|(k, _)| FilterQuery::new("packets").matches(&[k])),
+                        .is_some_and(
+                            |(k, _)| FilterQuery::new("packets").matches(&[k], MatchTier::Exact)
+                        ),
                 "{kept:?}"
             );
         }
@@ -945,10 +1072,56 @@ fn the_filter_comes_last_in_the_header_and_stands_out() {
     assert_eq!(style.fg, Some(Color::Yellow));
     assert_ne!(style.bg, Some(Color::Yellow));
     assert!(style.add_modifier.contains(Modifier::BOLD));
+    assert!(
+        !row.contains("(loose)"),
+        "an exact query has no mark: {row}"
+    );
     // No filter, no field.
     press(&mut app, KeyCode::Char('n'));
     let row = screen(&app, 120, 20)[1].clone();
     assert!(!row.contains("filter:"), "{row}");
+}
+
+#[test]
+fn a_loose_query_is_marked_dimmed_after_it() {
+    use ratatui::style::Modifier;
+    let mut app = two_hosts();
+    filter(&mut app, "offp");
+    let (row, style) = header_cell(&app, 120, " (loose)");
+    assert!(row.contains("filter: offp▏ (loose)"), "{row}");
+    assert!(style.add_modifier.contains(Modifier::DIM));
+    assert!(!style.add_modifier.contains(Modifier::BOLD));
+    // It follows each keystroke: `offi` matches as written.
+    press(&mut app, KeyCode::Backspace);
+    type_str(&mut app, "i");
+    let row = screen(&app, 120, 20)[1].clone();
+    assert!(!row.contains("(loose)"), "{row}");
+    // On a narrow header the query's start gives way, never the mark.
+    press(&mut app, KeyCode::Backspace);
+    type_str(&mut app, "p");
+    let row = screen(&app, 30, 20)[1].clone();
+    assert!(row.contains("offp▏ (loose)"), "{row}");
+    // Too narrow to hold it whole beside `/ ` and a cell of query: the
+    // mark goes whole, never clipped, and the query keeps its room.
+    for width in 10..=24 {
+        let row = screen(&app, width, 20)[1].clone();
+        assert!(
+            row.contains(" (loose)") || !row.contains(" (lo"),
+            "width {width}: {row}"
+        );
+    }
+    let row = screen(&app, 20, 20)[1].clone();
+    assert!(!row.contains("(lo") && row.contains("p▏"), "{row}");
+    // Erased while still editing: an empty query is never loose.
+    for _ in "offp".chars() {
+        press(&mut app, KeyCode::Backspace);
+    }
+    assert!(app.filter_editing());
+    let row = screen(&app, 120, 20)[1].clone();
+    assert!(
+        row.contains("filter: ▏") && !row.contains("(loose)"),
+        "{row}"
+    );
 }
 
 fn select_instance(app: &mut App, name: &str) {
@@ -1204,7 +1377,7 @@ fn diagnostics_rows_before_any_section_form_their_own_group() {
         row("Section", ""),
         row("inside", "3"),
     ];
-    assert_eq!(app.filter_diagnostics_rows(rows), [row("leading", "1")]);
+    assert_eq!(app.filter_diagnostics_rows(rows).0, [row("leading", "1")]);
 }
 
 #[test]
@@ -1244,10 +1417,8 @@ fn the_address_book_title_name_keeps_every_owner() {
         .expect("an entry with several owners");
     let title = entry.display().trim_start_matches('~').to_string();
     assert!(
-        entry
-            .owners
-            .iter()
-            .any(|o| !FilterQuery::new(&title).matches(&[&o.name, &entry.source_text(o)])),
+        entry.owners.iter().any(|o| !FilterQuery::new(&title)
+            .matches(&[&o.name, &entry.source_text(o)], MatchTier::Exact)),
         "some owner doesn't match {title} on its own"
     );
     press(&mut app, KeyCode::Char('a'));

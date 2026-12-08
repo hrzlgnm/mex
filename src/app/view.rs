@@ -79,6 +79,12 @@ impl App {
     /// its matching rows, and one with neither drops out; nothing is
     /// reordered. A header counts its group's rows.
     pub fn host_groups_with(&self, gone: &HashSet<String>) -> Vec<HostGroup> {
+        self.note_filter_tier(None, self.host_groups_tiered(gone))
+    }
+
+    /// `host_groups_with` and the tier the pane's query matched in
+    /// (#678), chosen over every group, folded ones included.
+    pub(super) fn host_groups_tiered(&self, gone: &HashSet<String>) -> (Vec<HostGroup>, MatchTier) {
         struct G {
             label: String,
             indices: Vec<usize>,
@@ -96,12 +102,9 @@ impl App {
             }
         }
 
-        let hosts = HostFields::default();
-        let mut out = Vec::new();
+        let mut all: Vec<HostGroup> = Vec::new();
         let mut push_group = |label: &str, members: Vec<DisplayItem>| {
-            if let Some(kept) = self.filter_group(label, members, &hosts) {
-                out.push((label.to_string(), kept));
-            }
+            all.push((label.to_string(), members));
         };
         // Enumeration group first: global browse state, always present so
         // our own enumeration demand has a home even before any answer.
@@ -128,7 +131,21 @@ impl App {
         if self.has_unattributed() {
             push_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed]);
         }
-        out
+        let query = self.filter_of(None);
+        // No lookups at all without a query: the pane builds this list
+        // several times per frame.
+        if query.is_empty() {
+            return (all, MatchTier::Exact);
+        }
+        let hosts = HostFields::default();
+        query.tiered(|tier| {
+            all.iter()
+                .filter_map(|(label, members)| {
+                    let kept = self.filter_group(label, members.clone(), &hosts, tier)?;
+                    Some((label.clone(), kept))
+                })
+                .collect()
+        })
     }
 
     /// The Hosts pane's rows: each group's header, then its rows unless
@@ -543,7 +560,10 @@ impl App {
     /// never cached, so it always matches them.
     /// The overlay's quick filter (#618) applies.
     pub fn address_book_entries(&self) -> Vec<crate::devices::AddressEntry> {
-        self.filter_address_book(self.address_book_with_evidence().entries())
+        self.note_filter_tier(
+            Some(super::input::Overlay::AddressBook),
+            self.filter_address_book(self.address_book_with_evidence().entries()),
+        )
     }
 
     /// Device names for source addresses (#246), from live A/AAAA

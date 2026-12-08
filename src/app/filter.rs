@@ -20,19 +20,34 @@
 use super::input::Overlay;
 use super::*;
 
+/// How a surface's query matched (#678). `Exact` while some row of the
+/// surface matches every term as written; `Loose` when none does and a
+/// term long enough to spread out let the query fall back to gap
+/// matching. The header marks a loose surface, since its rows need not
+/// contain what was typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MatchTier {
+    #[default]
+    Exact,
+    Loose,
+}
+
 /// One surface's filter query: the text as typed and its terms.
 ///
-/// A term matches a field when its characters occur in it in order,
-/// contiguously or not, folding ASCII case only (RFC 6762 §16, as names
-/// fold everywhere in mex); every term must match some field. A query
-/// with no terms (empty or whitespace only) matches everything.
+/// A term matches a field when it occurs in it, folding ASCII case only
+/// (RFC 6762 §16, as names fold everywhere in mex); every term must
+/// match some field. A query with no terms (empty or whitespace only)
+/// matches everything. How a term occurs depends on the surface's
+/// `MatchTier`: as written, or, in the loose tier, with gaps allowed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterQuery {
     text: String,
     terms: Vec<Vec<char>>,
 }
 
-/// The longest term that must match contiguously (`FilterQuery::term_in`).
+/// The longest term that matches only as written, even in the loose
+/// tier: spread out, a short term matches nearly everything (`srv` in
+/// `_services._dns-sd…`).
 const SHORT_TERM: usize = 3;
 
 impl FilterQuery {
@@ -53,45 +68,65 @@ impl FilterQuery {
         self.terms.is_empty()
     }
 
-    /// Whether every term matches one of `fields`. Each term is matched
-    /// against one field at a time, so a term never spans two fields.
-    pub fn matches<S: AsRef<str>>(&self, fields: &[S]) -> bool {
+    /// Whether every term matches one of `fields` in `tier`. Each term is
+    /// matched against one field at a time, so a term never spans two
+    /// fields.
+    pub fn matches<S: AsRef<str>>(&self, fields: &[S], tier: MatchTier) -> bool {
         self.terms.iter().all(|term| {
             fields
                 .iter()
-                .any(|field| Self::term_in(term, field.as_ref()))
+                .any(|field| Self::term_in(term, field.as_ref(), tier))
         })
     }
 
-    /// One group's members as the query leaves them: every member when
-    /// the query is empty or the `header` matches, else the matching
-    /// members; `None` when the group drops out (a query matches neither
-    /// its header nor any member).
+    /// A surface's rows as the query leaves them, and the tier that
+    /// chose them: `build` lists the surface for a tier, exact first;
+    /// only when that leaves nothing, and some term could match spread
+    /// out, the loose listing (#678). A query is one rule for the whole
+    /// surface, so a row that contains the terms as written hides every
+    /// row that only holds them with gaps. A loose listing that is empty
+    /// too reads as exact: there is no loose match to mark.
+    pub fn tiered<R>(&self, build: impl Fn(MatchTier) -> Vec<R>) -> (Vec<R>, MatchTier) {
+        let exact = build(MatchTier::Exact);
+        if !exact.is_empty() || !self.terms.iter().any(|t| t.len() > SHORT_TERM) {
+            return (exact, MatchTier::Exact);
+        }
+        let loose = build(MatchTier::Loose);
+        if loose.is_empty() {
+            return (loose, MatchTier::Exact);
+        }
+        (loose, MatchTier::Loose)
+    }
+
+    /// One group's members as the query leaves them in `tier`: every
+    /// member when the query is empty or the `header` matches, else the
+    /// matching members; `None` when the group drops out (a query
+    /// matches neither its header nor any member).
     pub fn filter_group<T>(
         &self,
         header: &[impl AsRef<str>],
         members: Vec<T>,
         fields: impl Fn(&T) -> Vec<String>,
+        tier: MatchTier,
     ) -> Option<Vec<T>> {
-        if self.is_empty() || self.matches(header) {
+        if self.is_empty() || self.matches(header, tier) {
             return Some(members);
         }
         let kept: Vec<T> = members
             .into_iter()
-            .filter(|m| self.matches(&fields(m)))
+            .filter(|m| self.matches(&fields(m), tier))
             .collect();
         (!kept.is_empty()).then_some(kept)
     }
 
-    /// Whether `term` occurs in `field`, ASCII case folded: a term of up
-    /// to `SHORT_TERM` characters as a contiguous run, a longer one with
-    /// its characters in order. A short term taken as a subsequence
-    /// matches nearly everything (`srv` in `_services._dns-sd…`). A
+    /// Whether `term` occurs in `field`, ASCII case folded: as a
+    /// contiguous run, or in the loose tier, for a term longer than
+    /// `SHORT_TERM`, with its characters in order and gaps allowed. A
     /// contiguous occurrence is one such order, so it needs no check of
-    /// its own: the filter only keeps or drops rows, never ranks them.
-    fn term_in(term: &[char], field: &str) -> bool {
+    /// its own there.
+    fn term_in(term: &[char], field: &str, tier: MatchTier) -> bool {
         let folded = field.chars().map(|c| c.to_ascii_lowercase());
-        if term.len() <= SHORT_TERM {
+        if tier == MatchTier::Exact || term.len() <= SHORT_TERM {
             let field: Vec<char> = folded.collect();
             return term.is_empty() || field.windows(term.len()).any(|w| w == term);
         }
@@ -176,6 +211,31 @@ impl App {
         self.filter_of(self.open_overlay())
     }
 
+    /// The tier the open surface's query matched in (#678), for the
+    /// header's `(loose)` mark: as noted when the surface's list was
+    /// last built, which a frame does before it draws the header.
+    pub fn active_filter_tier(&self) -> MatchTier {
+        if self.active_filter().is_empty() {
+            return MatchTier::Exact;
+        }
+        self.layout.filter_tier.get()
+    }
+
+    /// Hands `rows`, `surface`'s list as its query left it, back,
+    /// noting `tier` for the header when `surface` is in front: the
+    /// Hosts pane is built under an open overlay too, and must not
+    /// speak for it.
+    pub(super) fn note_filter_tier<R>(
+        &self,
+        surface: Option<Overlay>,
+        (rows, tier): (Vec<R>, MatchTier),
+    ) -> Vec<R> {
+        if self.open_overlay() == surface {
+            self.layout.filter_tier.set(tier);
+        }
+        rows
+    }
+
     /// Whether the `/` filter input is taking keys. It edits the active
     /// surface's query; no surface can open or close while it does, since
     /// the overlay toggles are text then.
@@ -256,9 +316,11 @@ impl App {
 
     /// Forget a remembered detail target the query hides: with no row
     /// left to select, the right panes would otherwise keep showing it.
-    /// A target hidden only by folding stays, as without a filter.
+    /// A target hidden only by folding stays, as without a filter. The
+    /// target counts in the tier the whole pane matched in (#678).
     pub(super) fn drop_filtered_out_detail(&mut self) {
         let hosts = HostFields::default();
+        let tier = self.host_groups_tiered(&self.gone_hosts()).1;
         let mut dropped = false;
         if let Some((ty, inst)) = &self.sticky_key {
             let shown = self
@@ -267,7 +329,7 @@ impl App {
                 .position(|s| &s.service_type == ty && &s.instance == inst)
                 .is_some_and(|index| {
                     let label = Self::host_key(&self.services[index].hostname);
-                    self.filter_group(&label, vec![DisplayItem::Instance { index }], &hosts)
+                    self.filter_group(&label, vec![DisplayItem::Instance { index }], &hosts, tier)
                         .is_some()
                 });
             if !shown {
@@ -281,7 +343,7 @@ impl App {
                 .iter()
                 .position(|e| &e.name == name)
                 .is_some_and(|index| {
-                    self.filter_group(ENUM_HOST, vec![DisplayItem::Enum { index }], &hosts)
+                    self.filter_group(ENUM_HOST, vec![DisplayItem::Enum { index }], &hosts, tier)
                         .is_some()
                 });
             if !shown {
@@ -291,7 +353,12 @@ impl App {
         }
         if self.sticky_unattributed
             && self
-                .filter_group(UNATTRIBUTED_HOST, vec![DisplayItem::Unattributed], &hosts)
+                .filter_group(
+                    UNATTRIBUTED_HOST,
+                    vec![DisplayItem::Unattributed],
+                    &hosts,
+                    tier,
+                )
                 .is_none()
         {
             self.sticky_unattributed = false;
@@ -358,15 +425,16 @@ impl App {
         }
     }
 
-    /// One host group's rows as the filter leaves them (#618): every
-    /// member when nothing filters or the header itself matches, else the
-    /// matching members; `None` when the group drops out (a filter
-    /// matches neither its header nor any member).
+    /// One host group's rows as the filter leaves them in `tier` (#618):
+    /// every member when nothing filters or the header itself matches,
+    /// else the matching members; `None` when the group drops out (a
+    /// filter matches neither its header nor any member).
     pub(super) fn filter_group(
         &self,
         label: &str,
         members: Vec<DisplayItem>,
         hosts: &HostFields,
+        tier: MatchTier,
     ) -> Option<Vec<DisplayItem>> {
         let query = self.filter_of(None);
         // No lookups at all without a query: the pane builds this list
@@ -385,7 +453,7 @@ impl App {
         };
         let mut header = self.header_fields(label, hosts);
         header.extend(self.finding_fields(owner));
-        query.filter_group(&header, members, |it| self.item_fields(it, hosts))
+        query.filter_group(&header, members, |it| self.item_fields(it, hosts), tier)
     }
 
     /// The last analysis's text of an owner's findings (`App::anomalies`,
@@ -504,11 +572,20 @@ impl App {
     pub(super) fn filter_diagnostics_rows(
         &self,
         rows: Vec<(String, String)>,
-    ) -> Vec<(String, String)> {
+    ) -> (Vec<(String, String)>, MatchTier) {
         let query = self.filter_of(Some(Overlay::Diagnostics));
         if query.is_empty() {
-            return rows;
+            return (rows, MatchTier::Exact);
         }
+        query.tiered(|tier| Self::filter_diagnostics_in(query, rows.clone(), tier))
+    }
+
+    /// `filter_diagnostics_rows` in one tier.
+    fn filter_diagnostics_in(
+        query: &FilterQuery,
+        rows: Vec<(String, String)>,
+        tier: MatchTier,
+    ) -> Vec<(String, String)> {
         // Split at the section headers (an empty value marks one).
         type Row = (String, String);
         let mut groups: Vec<(Option<Row>, Vec<Row>)> = Vec::new();
@@ -525,7 +602,7 @@ impl App {
         for (header, members) in groups {
             let title: Vec<&str> = header.iter().map(|(k, _)| k.as_str()).collect();
             let Some(kept) =
-                query.filter_group(&title, members, |(k, v)| vec![k.clone(), v.clone()])
+                query.filter_group(&title, members, |(k, v)| vec![k.clone(), v.clone()], tier)
             else {
                 continue;
             };
@@ -539,14 +616,18 @@ impl App {
     /// when every term matches its type, name, timer word or one of its
     /// interfaces. The overlay groups the rows into sections itself, so
     /// a section with no row left drops out and the counts follow.
-    pub(super) fn filter_scheduler_rows(&self, rows: Vec<SchedulerRow>) -> Vec<SchedulerRow> {
+    pub(super) fn filter_scheduler_rows(
+        &self,
+        rows: Vec<SchedulerRow>,
+    ) -> (Vec<SchedulerRow>, MatchTier) {
         let query = self.filter_of(Some(Overlay::Scheduler));
         if query.is_empty() {
-            return rows;
+            return (rows, MatchTier::Exact);
         }
         let usable = self.usable_ifaces();
-        rows.into_iter()
-            .filter(|r| {
+        let fields: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| {
                 let mut fields = vec![r.rtype_str.clone(), r.name.clone(), r.timer.clone()];
                 // The interfaces as the overlay's IFACES cell shows them:
                 // none without a due, every usable one for a row that
@@ -565,9 +646,16 @@ impl App {
                         fields.push(iface.clone());
                     }
                 }
-                query.matches(&fields)
+                fields
             })
-            .collect()
+            .collect();
+        query.tiered(|tier| {
+            rows.iter()
+                .zip(&fields)
+                .filter(|(_, f)| query.matches(f, tier))
+                .map(|(r, _)| r.clone())
+                .collect()
+        })
     }
 
     /// The address book's entries as its query leaves them: an entry stays
@@ -577,11 +665,20 @@ impl App {
     pub(super) fn filter_address_book(
         &self,
         entries: Vec<crate::devices::AddressEntry>,
-    ) -> Vec<crate::devices::AddressEntry> {
+    ) -> (Vec<crate::devices::AddressEntry>, MatchTier) {
         let query = self.filter_of(Some(Overlay::AddressBook));
         if query.is_empty() {
-            return entries;
+            return (entries, MatchTier::Exact);
         }
+        query.tiered(|tier| Self::filter_address_book_in(query, entries.clone(), tier))
+    }
+
+    /// `filter_address_book` in one tier.
+    fn filter_address_book_in(
+        query: &FilterQuery,
+        entries: Vec<crate::devices::AddressEntry>,
+        tier: MatchTier,
+    ) -> Vec<crate::devices::AddressEntry> {
         entries
             .into_iter()
             .filter_map(|mut entry| {
@@ -612,13 +709,18 @@ impl App {
                 let owners = std::mem::take(&mut entry.owners);
                 // An owner's SOURCE cell as drawn (`ip@iface`,
                 // `ip%iface`) and the bare address.
-                let kept = query.filter_group(&header, owners, |o| {
-                    vec![
-                        o.name.clone(),
-                        entry.source_text(o),
-                        o.announcer.to_string(),
-                    ]
-                })?;
+                let kept = query.filter_group(
+                    &header,
+                    owners,
+                    |o| {
+                        vec![
+                            o.name.clone(),
+                            entry.source_text(o),
+                            o.announcer.to_string(),
+                        ]
+                    },
+                    tier,
+                )?;
                 entry.owners = kept;
                 Some(entry)
             })

@@ -7,6 +7,7 @@ use denials::AddressDenials;
 use filter::FilterQuery;
 pub use filter::Filters;
 use filter::HostFields;
+pub use filter::MatchTier;
 use findings::OwnerFindings;
 pub use layout::{DrawnRows, Layout};
 use schedule::Scheduler;
