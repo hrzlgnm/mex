@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.8.0](https://github.com/hrzlgnm/mex/compare/v3.7.0...v3.8.0) (2026-12-08)
+
+
+### Features
+
+* mouse wheel scrolls the pane under the pointer ([#677](https://github.com/hrzlgnm/mex/issues/677)) ([aec91bc](https://github.com/hrzlgnm/mex/commit/aec91bc5220cdab4245808e5c035c239b78a5f17))
+* quick filter matches subtypes by their full name ([#675](https://github.com/hrzlgnm/mex/issues/675)) ([6989bf9](https://github.com/hrzlgnm/mex/commit/6989bf91d9f28d5f2266e3aba66c227f48738480))
+
+
+### Dependencies
+
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to afb34c7 ([#672](https://github.com/hrzlgnm/mex/issues/672)) ([5949063](https://github.com/hrzlgnm/mex/commit/5949063ffce582b6e2c0c7ebf529933b815c1bc2))
+
 ## [3.7.0](https://github.com/hrzlgnm/mex/compare/v3.6.0...v3.7.0) (2026-12-07)
 
 
