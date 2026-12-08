@@ -328,8 +328,8 @@ the start), and `Tab`/`Enter` do nothing.
 
 `/` narrows the Hosts pane as you type. Every space-separated term must
 match some field of a row: instance, type, subtype (label or full name,
-so `sub` finds every service that has one), host, port, TXT or address. Every row also matches the findings its badge counts by kind,
-severity (`error`, `warning`, `info`), message, RFC and record. The
+so `sub` finds every service that has one), host, port, TXT or address.
+Every row also matches the findings its badge counts by kind, severity (`error`, `warning`, `info`), message, RFC and record. The
 `[enum]` row matches its name and the types it lists, `(unattributed)` its
 findings' text and the devices behind them. ASCII case is ignored. A term
 of up to three characters matches as written, a longer one matches its

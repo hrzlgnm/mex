@@ -695,20 +695,24 @@ fn a_subtype_matches_as_the_answers_pane_shows_it() {
     app.services[index]
         .subtypes
         .push(b"_pr\xffint\\er".to_vec());
-    filter(&mut app, r"_pr\xFFint\\er");
-    assert_eq!(instances(&app), ["NAS Web"]);
+    for query in [r"_pr\xFFint\\er", r"_pr\xFFint\\er._sub._http._tcp.local"] {
+        filter(&mut app, query);
+        assert_eq!(instances(&app), ["NAS Web"], "{query}");
+        // Cancel: clears the query for the next round.
+        press(&mut app, KeyCode::Esc);
+    }
 }
 
-/// `two_hosts` with the printer browsable under `_universal._sub._ipp._tcp`.
+/// `two_hosts` with the NAS web UI browsable under `_admin._sub._http._tcp`.
 fn two_hosts_with_a_subtype() -> App {
     let mut app = two_hosts();
     ingest(
         &mut app,
         &raw_record(
-            "_universal._sub._ipp._tcp.local.",
+            "_admin._sub._http._tcp.local.",
             rtype::PTR,
             "PTR",
-            "Office Printer._ipp._tcp.local.",
+            "NAS Web._http._tcp.local.",
             120,
         ),
     );
@@ -717,38 +721,31 @@ fn two_hosts_with_a_subtype() -> App {
 }
 
 #[test]
-fn sub_lists_the_hosts_with_a_subtyped_service() {
+fn sub_lists_the_hosts_with_a_subtyped_service_and_only_those_services() {
     let mut app = two_hosts_with_a_subtype();
     filter(&mut app, "sub");
-    assert_eq!(instances(&app), ["Office Printer"]);
-    assert_eq!(headers(&app), ["printer.local"]);
+    // NAS Share, without a subtype, drops out of its host's group; the
+    // printer's host drops out entirely.
+    assert_eq!(instances(&app), ["NAS Web"]);
+    assert_eq!(headers(&app), ["nas.local"]);
 }
 
 #[test]
 fn a_subtype_matches_by_its_full_name_and_keyword() {
-    for query in ["_sub", "SUB", "_universal._sub._ipp._tcp", "sub ipp"] {
+    for query in [
+        "_sub",
+        "SUB",
+        "_admin._sub._http._tcp",
+        "_Admin._SUB._http._tcp.local",
+        "sub http",
+    ] {
         let mut app = two_hosts_with_a_subtype();
         filter(&mut app, query);
-        assert_eq!(instances(&app), ["Office Printer"], "{query}");
+        assert_eq!(instances(&app), ["NAS Web"], "{query}");
     }
     let mut app = two_hosts_with_a_subtype();
-    filter(&mut app, "sub http");
+    filter(&mut app, "sub ipp");
     assert!(instances(&app).is_empty());
-}
-
-#[test]
-fn a_subtype_full_name_matches_as_the_answers_pane_shows_it() {
-    let mut app = two_hosts();
-    let index = app
-        .services
-        .iter()
-        .position(|s| s.instance == "NAS Web")
-        .unwrap();
-    app.services[index]
-        .subtypes
-        .push(b"_pr\xffint\\er".to_vec());
-    filter(&mut app, r"_pr\xFFint\\er._sub._http._tcp.local");
-    assert_eq!(instances(&app), ["NAS Web"]);
 }
 
 #[test]
