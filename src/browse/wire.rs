@@ -91,6 +91,21 @@ fn split_presentation(name: &str) -> (Vec<String>, bool) {
     (labels, rooted)
 }
 
+/// A presentation-form name without its root dot: the trailing dot goes
+/// only when it is unescaped (an even run of backslashes before it), so
+/// `odd\..` keeps the literal dot its last label ends in (`odd\.`).
+pub(crate) fn unrooted(name: &str) -> &str {
+    let Some(head) = name.strip_suffix('.') else {
+        return name;
+    };
+    let escapes = head.bytes().rev().take_while(|&b| b == b'\\').count();
+    if escapes % 2 == 0 {
+        head
+    } else {
+        name
+    }
+}
+
 /// Display form of a presentation-form name: escapes dropped, labels
 /// joined by plain dots (the trailing root dot kept when present). For
 /// views only: it is ambiguous where a label holds a dot.

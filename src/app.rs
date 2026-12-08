@@ -1409,6 +1409,37 @@ pub enum DetailTarget<'a> {
 }
 
 impl<'a> DetailTarget<'a> {
+    /// The owner tag a record row's RDATA leads with (#684), for a row
+    /// whose owner the pane header doesn't already name: a subtype PTR
+    /// by its subtype (as its `subt` line reads), a reverse-mapping row
+    /// by the address its name encodes (`192.168.1.3`, not
+    /// `3.1.168.192.in-addr.arpa`), any other row by its owner name,
+    /// unescaped as views show names, without its root dot. `None` for
+    /// the target's own type, instance and host, or an enumeration
+    /// row's own name, compared as held (escapes and case kept), so a
+    /// name in another letter case is tagged too (RFC 6762 §16).
+    pub fn owner_tag(&self, rec: &browse::RawRecord) -> Option<String> {
+        let owner = browse::unrooted(&rec.name);
+        let tag = || browse::unescape_name(owner);
+        match self {
+            DetailTarget::Service(svc) => {
+                if rec.rtype == rtype::PTR {
+                    if let Some((sub, _)) = subtype_owner_parts(rec) {
+                        return Some(anomalies::display_subtype(&sub));
+                    }
+                }
+                if let Some(addr) = anomalies::reverse_address(owner) {
+                    return Some(addr.to_string());
+                }
+                let instance = browse::instance_name(&svc.instance, &svc.service_type);
+                let own = [svc.service_type.as_str(), &instance, &svc.hostname];
+                (!own.iter().any(|n| browse::unrooted(n) == owner)).then(tag)
+            }
+            DetailTarget::Enum(entry) => (browse::unrooted(&entry.name) != owner).then(tag),
+            DetailTarget::Unattributed => None,
+        }
+    }
+
     pub fn ordered_questions(&self) -> Vec<&'a QuestionRow> {
         match self {
             DetailTarget::Service(s) => s.ordered_questions(),
