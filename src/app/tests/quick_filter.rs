@@ -1101,6 +1101,17 @@ fn a_loose_query_is_marked_dimmed_after_it() {
     type_str(&mut app, "p");
     let row = screen(&app, 30, 20)[1].clone();
     assert!(row.contains("offp▏ (loose)"), "{row}");
+    // Too narrow to hold it whole beside `/ ` and a cell of query: the
+    // mark goes whole, never clipped, and the query keeps its room.
+    for width in 10..=24 {
+        let row = screen(&app, width, 20)[1].clone();
+        assert!(
+            row.contains(" (loose)") || !row.contains(" (lo"),
+            "width {width}: {row}"
+        );
+    }
+    let row = screen(&app, 20, 20)[1].clone();
+    assert!(!row.contains("(lo") && row.contains("p▏"), "{row}");
 }
 
 fn select_instance(app: &mut App, name: &str) {

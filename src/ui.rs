@@ -193,18 +193,24 @@ fn draw_header(frame: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let editing = app.filter_editing();
     let shown = editing || !query.is_empty();
     let cursor = if editing { "▏" } else { "" };
-    // A query that fell back to gap matching (#678) says so, dimmed after
-    // it; kept whole like the cursor, so only the query's start gives way.
-    let mark = if shown && app.active_filter_tier() == crate::app::MatchTier::Loose {
-        " (loose)"
-    } else {
-        ""
-    };
-    let fixed = name_width(cursor) + name_width(mark);
     let sep = " │ ";
     // One border cell each side: what the line can actually show.
     let avail = area.width.saturating_sub(2) as usize;
     let mut left = avail.saturating_sub(name_width(" mex "));
+    // A query that fell back to gap matching (#678) says so, dimmed after
+    // it; kept whole like the cursor, so only the query's start gives way.
+    // A header too narrow for it beside `/ ` and one cell of query drops
+    // it whole rather than clip it.
+    let mark = " (loose)";
+    let mark = if shown
+        && app.active_filter_tier() == crate::app::MatchTier::Loose
+        && left >= name_width(sep) + name_width("/ ") + name_width(cursor) + name_width(mark) + 1
+    {
+        mark
+    } else {
+        ""
+    };
+    let fixed = name_width(cursor) + name_width(mark);
     let need = MIN_FILTER_ROOM.min(name_width(query).max(1));
     // A header too narrow for `filter: ` and a few cells of query says
     // `/ ` instead, the key that opens it.
