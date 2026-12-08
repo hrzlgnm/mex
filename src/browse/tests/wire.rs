@@ -1155,6 +1155,18 @@ fn record_codec_failure_yields_an_empty_wire_not_a_panic() {
 }
 
 #[test]
+fn unrooted_drops_only_an_unescaped_root_dot() {
+    assert_eq!(unrooted("other.local."), "other.local");
+    assert_eq!(unrooted("other.local"), "other.local");
+    // `odd\.` ends in a literal dot: only the root dot after it goes.
+    assert_eq!(unrooted("odd\\.."), "odd\\.");
+    assert_eq!(unrooted("odd\\."), "odd\\.");
+    // An escaped backslash before the root dot: the dot is the root.
+    assert_eq!(unrooted("a\\\\."), "a\\\\");
+    assert_eq!(unrooted(""), "");
+}
+
+#[test]
 fn presentation_name_helpers_round_trip() {
     assert_eq!(escape_label("a.b\\c"), "a\\.b\\\\c");
     assert_eq!(escape_label("Küche"), "Küche");

@@ -382,6 +382,30 @@ fn tail_fit(text: &str, width: usize) -> String {
     format!("…{}", &text[start..])
 }
 
+/// `text` when it fits `width` display cells, else its longest head of
+/// whole grapheme clusters that fits before a trailing `…`: the mirror
+/// of [`tail_fit`], for names whose leading labels tell them apart.
+pub(super) fn head_fit(text: &str, width: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if name_width(text) <= width {
+        return text.to_string();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let mut room = width - 1;
+    let mut end = 0;
+    for (i, g) in text.grapheme_indices(true) {
+        let w = name_width(g);
+        if w > room {
+            break;
+        }
+        room -= w;
+        end = i + g.len();
+    }
+    format!("{}…", &text[..end])
+}
+
 /// How far a cell can pan: the fewest grapheme clusters `shift_str` must
 /// skip for the rest to fit `width` display cells, keeping the last one
 /// in view. Cells and clusters differ (a wide character takes two cells,
@@ -517,6 +541,11 @@ impl FindingFit {
             .split(inner)
             .to_vec();
         Self { cols, max_lines }
+    }
+
+    /// Cells column `col` is drawn wide.
+    pub(super) fn width(&self, col: usize) -> usize {
+        self.span(col, col)
     }
 
     /// Cells from the start of column `from` to the end of column `to`.
@@ -855,6 +884,16 @@ mod tests {
     use super::*;
     use crate::browse::rtype;
     use std::time::Instant;
+
+    #[test]
+    fn head_fit_keeps_the_start_before_an_ellipsis() {
+        assert_eq!(head_fit("nas web", 10), "nas web");
+        assert_eq!(head_fit("nas web", 4), "nas…");
+        // A wide character that doesn't fit whole stays out.
+        assert_eq!(head_fit("漢ab", 2), "…");
+        // No room at all: nothing, not even the ellipsis.
+        assert_eq!(head_fit("nas web", 0), "");
+    }
 
     #[test]
     fn tail_fit_keeps_the_end_behind_an_ellipsis() {

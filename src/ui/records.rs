@@ -3,6 +3,19 @@
 
 use super::*;
 
+/// Widest an Answers row's owner tag (#684) is drawn: a longer one
+/// keeps its leading labels and ends in `…`, so RDATA stays in view.
+/// A narrow RDATA column caps it lower, at half of what the ` › `
+/// leaves ([`owner_tag_width`]).
+const OWNER_TAG_MAX: usize = 32;
+
+/// Cells an owner tag may take in an RDATA column `rdata_w` cells wide:
+/// [`OWNER_TAG_MAX`], or half of what the ` › ` separator leaves, so
+/// RDATA keeps at least the other half.
+fn owner_tag_width(rdata_w: usize) -> usize {
+    OWNER_TAG_MAX.min(rdata_w.saturating_sub(3) / 2)
+}
+
 /// Width of the SECT column (`auth`).
 const SECT_WIDTH: u16 = 4;
 
@@ -439,9 +452,20 @@ pub(super) fn detail_table_rows<'a>(
                     cells.push(Cell::from(rec.section.short_label()));
                 }
                 cells.push(Cell::from(record_source_label(rec, book, own)));
-                cells.push(Cell::from(crate::browse::display_rdata(
-                    rec.rtype, &rec.rdata,
-                )));
+                // A row whose owner the header doesn't name leads its
+                // RDATA with an owner tag and a dark grey ` › ` (#684).
+                let rdata = crate::browse::display_rdata(rec.rtype, &rec.rdata);
+                // No room for a tag (a cell of a few cells): RDATA alone,
+                // rather than a separator filling the cell.
+                let tag_w = owner_tag_width(fit.width(source_col + 1));
+                cells.push(Cell::from(match target.owner_tag(rec) {
+                    Some(tag) if tag_w > 0 => Line::from(vec![
+                        Span::raw(head_fit(&tag, tag_w)),
+                        Span::styled(" › ", Style::default().fg(Color::DarkGray)),
+                        Span::raw(rdata),
+                    ]),
+                    _ => Line::from(rdata),
+                }));
                 rows.push(Row::new(cells).style(style));
             }
         }
