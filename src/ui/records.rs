@@ -5,7 +5,16 @@ use super::*;
 
 /// Widest an Answers row's owner tag (#684) is drawn: a longer one
 /// keeps its leading labels and ends in `…`, so RDATA stays in view.
+/// A narrow RDATA column caps it lower, at half of what the ` › `
+/// leaves ([`owner_tag_width`]).
 const OWNER_TAG_MAX: usize = 32;
+
+/// Cells an owner tag may take in an RDATA column `rdata_w` cells wide:
+/// [`OWNER_TAG_MAX`], or half of what the ` › ` separator leaves, so
+/// RDATA keeps at least the other half.
+fn owner_tag_width(rdata_w: usize) -> usize {
+    OWNER_TAG_MAX.min(rdata_w.saturating_sub(3) / 2)
+}
 
 /// Width of the SECT column (`auth`).
 const SECT_WIDTH: u16 = 4;
@@ -448,7 +457,7 @@ pub(super) fn detail_table_rows<'a>(
                 let rdata = crate::browse::display_rdata(rec.rtype, &rec.rdata);
                 cells.push(Cell::from(match target.owner_tag(rec) {
                     Some(tag) => Line::from(vec![
-                        Span::raw(head_fit(&tag, OWNER_TAG_MAX)),
+                        Span::raw(head_fit(&tag, owner_tag_width(fit.width(source_col + 1)))),
                         Span::styled(" › ", Style::default().fg(Color::DarkGray)),
                         Span::raw(rdata),
                     ]),

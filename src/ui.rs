@@ -543,6 +543,11 @@ impl FindingFit {
         Self { cols, max_lines }
     }
 
+    /// Cells column `col` is drawn wide.
+    pub(super) fn width(&self, col: usize) -> usize {
+        self.span(col, col)
+    }
+
     /// Cells from the start of column `from` to the end of column `to`.
     fn span(&self, from: usize, to: usize) -> usize {
         self.cols

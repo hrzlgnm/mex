@@ -10,7 +10,12 @@ use ratatui::style::Color;
 /// The Answers pane's rows, each with its RDATA cell's text and the
 /// foreground of its first character.
 fn rdata_cells(app: &App) -> Vec<(String, Option<Color>)> {
-    let buf = render_to_buffer(app, 200, 40);
+    rdata_cells_at(app, 200)
+}
+
+/// [`rdata_cells`] with the screen `width` cells wide.
+fn rdata_cells_at(app: &App, width: u16) -> Vec<(String, Option<Color>)> {
+    let buf = render_to_buffer(app, width, 40);
     let area = app.layout.answers_rect.get();
     let (left, right) = (area.x + 1, area.x + area.width - 1);
     let text_at = |y: u16, from: u16| -> String {
@@ -160,10 +165,10 @@ fn a_reverse_mapping_ptr_is_tagged_with_the_address_it_maps() {
     );
 }
 
-#[test]
-fn a_long_owner_tag_is_cut_and_keeps_rdata_in_view() {
-    // A service with a long instance name, and a TXT for it spelled in
-    // another case: tagged with that spelling, longer than the cap.
+/// A service with a long instance name, and a TXT (`b=2`) for it
+/// spelled in another case: tagged with that spelling, longer than the
+/// tag's cap.
+fn long_tagged_service() -> App {
     let long = "Living Room Speaker With A Long Name";
     let instance = format!("{long}._http._tcp.local.");
     let mut app = App::new().unwrap();
@@ -180,7 +185,12 @@ fn a_long_owner_tag_is_cut_and_keeps_rdata_in_view() {
     ingest(&mut app, &txt);
     app.evict_expired();
     select_instance(&mut app, long);
-    let cells = rdata_cells(&app);
+    app
+}
+
+#[test]
+fn a_long_owner_tag_is_cut_and_keeps_rdata_in_view() {
+    let cells = rdata_cells(&long_tagged_service());
     let row = cell(&cells, "b=2").0.clone();
     let (tag, rdata) = row.split_once(" › ").expect("tagged");
     assert_eq!(tag.chars().count(), 32, "{row}");
@@ -189,6 +199,24 @@ fn a_long_owner_tag_is_cut_and_keeps_rdata_in_view() {
         "{row}"
     );
     assert_eq!(rdata, "b=2");
+}
+
+#[test]
+fn a_narrow_rdata_column_keeps_room_for_rdata_after_the_tag() {
+    let app = long_tagged_service();
+    // Narrow enough that RDATA sits near its 20-cell minimum.
+    for width in [100, 110, 120] {
+        let cells = rdata_cells_at(&app, width);
+        let row = cells
+            .iter()
+            .find(|(t, _)| t.starts_with("LIVING"))
+            .unwrap_or_else(|| panic!("tagged row at {width}: {cells:#?}"))
+            .0
+            .clone();
+        let (tag, rdata) = row.split_once(" › ").expect("tagged");
+        assert!(tag.ends_with('…'), "{width}: {row}");
+        assert_eq!(rdata, "b=2", "{width}: {row}");
+    }
 }
 
 #[test]
