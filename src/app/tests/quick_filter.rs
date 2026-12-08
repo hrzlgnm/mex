@@ -1112,6 +1112,16 @@ fn a_loose_query_is_marked_dimmed_after_it() {
     }
     let row = screen(&app, 20, 20)[1].clone();
     assert!(!row.contains("(lo") && row.contains("p▏"), "{row}");
+    // Erased while still editing: an empty query is never loose.
+    for _ in "offp".chars() {
+        press(&mut app, KeyCode::Backspace);
+    }
+    assert!(app.filter_editing());
+    let row = screen(&app, 120, 20)[1].clone();
+    assert!(
+        row.contains("filter: ▏") && !row.contains("(loose)"),
+        "{row}"
+    );
 }
 
 fn select_instance(app: &mut App, name: &str) {
