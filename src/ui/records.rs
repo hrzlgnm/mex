@@ -350,11 +350,18 @@ pub(super) fn detail_table_rows<'a>(
     }
     for line in layout {
         match line {
-            AnswerLine::Info { label, text } => {
+            AnswerLine::Info { label, text, live } => {
                 let mut cells: Vec<Cell> = (0..columns).map(|_| Cell::from("")).collect();
                 cells[0] = Cell::from(*label);
                 cells[source_col + 1] = Cell::from(text.clone());
-                rows.push(Row::new(cells).style(info_style));
+                // A subtype no live PTR names any more reads like its
+                // goodbye or expired row: kept, but dimmed.
+                let style = if *live {
+                    info_style
+                } else {
+                    info_style.fg(Color::DarkGray)
+                };
+                rows.push(Row::new(cells).style(style));
             }
             AnswerLine::Block(label) => rows.push(
                 Row::new(vec![Cell::from(label.clone()).column_span(columns)]).style(block_style),

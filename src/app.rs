@@ -1455,8 +1455,14 @@ impl<'a> DetailTarget<'a> {
 /// mouse mapping use, so they can't drift (#248).
 #[derive(Debug, Clone)]
 pub enum AnswerLine {
-    /// Derived summary row (`srvc`, `subt`, `enum`).
-    Info { label: &'static str, text: String },
+    /// Derived summary row (`srvc`, `subt`, `enum`). `live` is false
+    /// for a subtype no live subtype PTR names any more (expired or
+    /// withdrawn, kept for the session like its row, #531).
+    Info {
+        label: &'static str,
+        text: String,
+        live: bool,
+    },
     /// Cursor-skipped header of a finding block: `service`, `host <name>`,
     /// or, in the unattributed view, the record or question name.
     Block(String),

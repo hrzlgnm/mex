@@ -7,6 +7,7 @@
 //! place when its records return.
 
 use super::*;
+use ratatui::style::Color;
 
 const INSTANCE: &str = "Test._http._tcp.local";
 
@@ -756,4 +757,70 @@ fn r_on_a_gone_service_s_own_question_sends_nothing_but_its_type_s_browse_does()
     super::manual_query::cursor_to_question(&mut app, |_, t, s| t == "PTR" && s == SELF_SOURCE);
     press(&mut app, KeyCode::Char('r'));
     assert_eq!(app.diagnostics.q_sent_manual, 1);
+}
+
+/// Foreground color of the Answers pane's `subt` row for the test
+/// service, after its `_printer` subtype PTRs `subs` arrived in order.
+fn subtype_row_fg(subs: &[browse::RawRecord]) -> Option<Color> {
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(4500));
+    for sub in subs {
+        ingest(&mut app, sub);
+    }
+    app.evict_expired();
+    select_instance(&mut app, "Test");
+    let buf = render_to_buffer(&app, 160, 40);
+    let area = app.layout.answers_rect.get();
+    (area.y..area.y + area.height).find_map(|y| {
+        let row: String = (area.x..area.x + area.width)
+            .filter_map(|x| buf.cell((x, y)).map(|c| c.symbol().to_string()))
+            .collect();
+        let x = area.x + row.find("subt")? as u16;
+        buf.cell((x, y)).map(|c| c.fg)
+    })
+}
+
+fn printer_subtype_ptr(ttl: u32, age: u64) -> browse::RawRecord {
+    let mut rec = raw_record(
+        "_printer._sub._http._tcp.local.",
+        rtype::PTR,
+        "PTR",
+        "Test._http._tcp.local.",
+        ttl,
+    );
+    rec.received_at = Instant::now() - Duration::from_secs(age);
+    rec
+}
+
+#[test]
+fn a_live_subtype_reads_green() {
+    assert_eq!(
+        subtype_row_fg(&[printer_subtype_ptr(120, 0)]),
+        Some(Color::Green)
+    );
+}
+
+#[test]
+fn an_expired_subtype_ptr_greys_its_subtype_line() {
+    assert_eq!(
+        subtype_row_fg(&[printer_subtype_ptr(120, 300)]),
+        Some(Color::DarkGray)
+    );
+}
+
+#[test]
+fn a_withdrawn_subtype_ptr_greys_its_subtype_line() {
+    assert_eq!(
+        subtype_row_fg(&[printer_subtype_ptr(120, 0), printer_subtype_ptr(0, 0)]),
+        Some(Color::DarkGray)
+    );
+}
+
+#[test]
+fn a_subtype_ptr_at_its_ttl_greys_its_subtype_line_as_its_row_reads_exp() {
+    assert_eq!(
+        subtype_row_fg(&[printer_subtype_ptr(120, 120)]),
+        Some(Color::DarkGray)
+    );
 }
