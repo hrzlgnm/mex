@@ -687,11 +687,11 @@ impl App {
     /// within a section, newest first among the lapsed. The UI stays
     /// rendering-only.
     pub fn scheduler_rows(&self) -> Vec<SchedulerRow> {
-        self.filter_scheduler_rows(self.all_scheduler_rows())
+        self.filter_scheduler_rows(self.all_scheduler_rows()).0
     }
 
     /// `scheduler_rows` before the overlay's quick filter (#618).
-    fn all_scheduler_rows(&self) -> Vec<SchedulerRow> {
+    pub(super) fn all_scheduler_rows(&self) -> Vec<SchedulerRow> {
         let now = Instant::now();
         // One pass index: every interest's view below is O(1) lookups
         // plus its own rows (#548), not a rescan of the maps and the

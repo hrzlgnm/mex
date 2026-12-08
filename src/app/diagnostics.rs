@@ -61,10 +61,14 @@ impl App {
     /// The overlay's quick filter (#618) applies.
     pub fn diagnostics_rows_in(&self, found: &[anomalies::Anomaly]) -> Vec<(String, String)> {
         self.filter_diagnostics_rows(self.all_diagnostics_rows(found))
+            .0
     }
 
     /// `diagnostics_rows_in` before the overlay's quick filter.
-    fn all_diagnostics_rows(&self, found: &[anomalies::Anomaly]) -> Vec<(String, String)> {
+    pub(super) fn all_diagnostics_rows(
+        &self,
+        found: &[anomalies::Anomaly],
+    ) -> Vec<(String, String)> {
         let mut rows: Vec<(String, String)> = Vec::new();
         let section = |rows: &mut Vec<(String, String)>, name: &str| {
             rows.push((name.to_string(), String::new()));

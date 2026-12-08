@@ -163,18 +163,28 @@ impl App {
     /// context, in the same order whatever the mode or focus, narrowed by
     /// the overlay's quick filter (#618).
     pub fn help_sections(&self) -> Vec<HelpSection> {
+        self.help_sections_tiered().0
+    }
+
+    /// `help_sections` and the tier its query matched in (#678).
+    pub(super) fn help_sections_tiered(&self) -> (Vec<HelpSection>, MatchTier) {
         let query = self.filter_of(Some(Overlay::Help));
-        SECTIONS
-            .iter()
-            .filter_map(|s| {
-                let rows = query.filter_group(&[s.title], s.rows.to_vec(), |r| {
-                    vec![r.keys.to_string(), r.action.to_string()]
-                })?;
-                Some(HelpSection {
-                    title: s.title,
-                    rows,
+        query.tiered(|tier| {
+            SECTIONS
+                .iter()
+                .filter_map(|s| {
+                    let rows = query.filter_group(
+                        &[s.title],
+                        s.rows.to_vec(),
+                        |r| vec![r.keys.to_string(), r.action.to_string()],
+                        tier,
+                    )?;
+                    Some(HelpSection {
+                        title: s.title,
+                        rows,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
     }
 }
