@@ -185,6 +185,18 @@ pub(super) fn draw_questions_tab(
     let cursor_in_questions =
         app.selected_detail_entry().is_some() && app.view_state().detail_selected >= raw_count;
 
+    let border_style = border_color(
+        app.view_state().focus == Focus::Questions,
+        app.resize_active(DragMode::Vertical)
+            || app.resize_active(DragMode::HorizUpper)
+            || app.resize_active(DragMode::HorizLower),
+    );
+    let title = Line::from(
+        std::iter::once(Span::raw(format!(" Questions: {} ", target.pane_ident())))
+            .chain(title_count_spans(shown))
+            .collect::<Vec<_>>(),
+    );
+    let title_width = title.width();
     let table = Table::new(rows, widths)
         .header(
             Row::new(vec!["TYPE", "LAST", "SOURCE", "QUESTION"]).style(
@@ -197,17 +209,8 @@ pub(super) fn draw_questions_tab(
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(pane_border_type(app.view_state().focus == Focus::Questions))
-                .title(Line::from(
-                    std::iter::once(Span::raw(format!(" Questions: {} ", target.pane_ident())))
-                        .chain(title_count_spans(shown))
-                        .collect::<Vec<_>>(),
-                ))
-                .border_style(border_color(
-                    app.view_state().focus == Focus::Questions,
-                    app.resize_active(DragMode::Vertical)
-                        || app.resize_active(DragMode::HorizUpper)
-                        || app.resize_active(DragMode::HorizLower),
-                )),
+                .title(title)
+                .border_style(border_style),
         )
         // The hex pane follows the detail cursor whatever holds focus, so
         // the cursor row stays marked even when unfocused — dimmed to stay
@@ -238,17 +241,26 @@ pub(super) fn draw_questions_tab(
     // Like Answers: pull the selected question's (wrapped, #410) findings
     // into view, counting lines; a too-tall extent pins the question.
     let mut offset = app.layout().questions_offset.get();
+    let viewport = area.height.saturating_sub(3) as usize;
     if let Some(selected) = selected_table_row {
         let extent_end = question_positions
             .get(app.view_state().detail_selected - raw_count + 1)
             .copied()
             .unwrap_or(heights.len());
-        let viewport = area.height.saturating_sub(3) as usize;
         offset = fit_row_extent(offset, selected, selected, extent_end, viewport, &heights);
     }
     *tstate.offset_mut() = offset;
     frame.render_stateful_widget(table, area, &mut tstate);
     app.layout().questions_offset.set(tstate.offset());
+    draw_scroll_cues(
+        frame,
+        area,
+        title_width,
+        &heights,
+        tstate.offset(),
+        viewport,
+        border_style,
+    );
 }
 
 /// Source cell for the Questions table: our own inferred sends render

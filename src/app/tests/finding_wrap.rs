@@ -449,3 +449,37 @@ fn unsourced_block_finding_wraps_across_source_and_data() {
         .unwrap();
     assert_eq!(col(head, "conflicting-answers"), source_col, "{lines:#?}");
 }
+
+/// A wrapped finding is one row for the scroll cue (#695), however many
+/// lines it spans.
+#[test]
+fn scroll_cue_counts_a_wrapped_finding_once() {
+    use super::scroll_cues::{bottom_cue, top_cue};
+    let mut app = App::new().unwrap();
+    service_with_txt(&mut app, "a=1; b=2");
+    let found = with_message(&app, anomalies::AnomalyKind::NoFlush, LONG);
+    // Every row in view: above the TXT record sit the `srvc` row, the
+    // PTR, its ttl-mismatch finding (wrapped over two lines here) and
+    // the SRV.
+    let buf = frame(&app, &found, 100, 200);
+    let all = pane_lines(&buf, app.layout.answers_rect.get());
+    let (_, ttl) = finding_block(&all, "ttl-mismatch");
+    assert_eq!(ttl.len(), 2, "the PTR finding wraps: {all:#?}");
+    // A short pane: the cursor sits on the TXT row, so its wrapped
+    // finding shows in full at the end and those four rows are hidden.
+    let buf = frame(&app, &found, 100, 20);
+    let lines = pane_lines(&buf, app.layout.answers_rect.get());
+    let (_, shown) = finding_block(&lines, "no-flush");
+    assert!(shown.join(" ").ends_with(')'), "in full: {lines:#?}");
+    assert!(
+        !lines.iter().any(|l| l.contains("ttl-mismatch")),
+        "{lines:#?}"
+    );
+    assert_eq!(bottom_cue(&lines), None, "{lines:#?}");
+    assert_eq!(top_cue(&lines), Some(4), "{lines:#?}");
+    // The corners stay drawn around the cue.
+    assert!(
+        lines[0].ends_with('┐') || lines[0].ends_with('┓'),
+        "{lines:#?}"
+    );
+}
