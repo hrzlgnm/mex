@@ -624,6 +624,11 @@ fn draw_scroll_cues(
     viewport: usize,
     style: Style,
 ) {
+    // Under two lines the top and bottom border are one line, with no
+    // room for rows: two cues would land on top of each other.
+    if area.height < 2 {
+        return;
+    }
     let between = usize::from(area.width.saturating_sub(2));
     let cue = |text: String, room: usize| {
         let line = Line::from(text).right_aligned();

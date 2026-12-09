@@ -287,3 +287,36 @@ fn questions_cues_follow_end_and_the_wheel() {
     assert_eq!(top_cue(&end), Some(total - visible), "{end:#?}");
     assert_eq!(bottom_cue(&end), None, "{end:#?}");
 }
+
+/// A one-line pane has no separate top and bottom border, and no room
+/// for rows: no cue, even with rows hidden both ways from a taller draw.
+#[test]
+fn a_one_line_pane_shows_no_cue() {
+    use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    let mut app = tall_questions();
+    questions(&app, HEIGHT);
+    let rect = app.layout.questions_rect.get();
+    for _ in 0..10 {
+        app.handle_mouse(&MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: rect.x + 5,
+            row: rect.y + 3,
+            modifiers: KeyModifiers::empty(),
+        });
+    }
+    let mid = questions(&app, HEIGHT);
+    assert!(
+        top_cue(&mid).is_some() && bottom_cue(&mid).is_some(),
+        "{mid:#?}"
+    );
+    // A five-line terminal leaves Questions one line tall.
+    let tiny = questions(&app, 5);
+    assert_eq!(tiny.len(), 1, "one line: {tiny:#?}");
+    assert!(!tiny[0].contains("more"), "{tiny:#?}");
+    // Back at size, both cues return.
+    let again = questions(&app, HEIGHT);
+    assert!(
+        top_cue(&again).is_some() && bottom_cue(&again).is_some(),
+        "{again:#?}"
+    );
+}
