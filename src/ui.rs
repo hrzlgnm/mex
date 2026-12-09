@@ -61,23 +61,27 @@ pub fn try_restore(initialized: bool) -> io::Result<()> {
     if !initialized {
         return Ok(());
     }
-    // Hand the shell back its default pointer before anything else: a
-    // resize pointer sent over a seam would outlive mex otherwise.
-    POINTER.reset(&mut io::stdout())?;
+    // Hand the shell back its default pointer first: a resize pointer
+    // sent over a seam would outlive mex otherwise. A failed reset must
+    // not skip the rest of the teardown, so its error waits until the
+    // terminal is restored.
+    let pointer = POINTER.reset(&mut io::stdout());
     disable_raw_mode()?;
     execute!(io::stdout(), DisableMouseCapture)?;
     execute!(io::stdout(), LeaveAlternateScreen)?;
-    Ok(())
+    pointer
 }
 
-/// OSC 22 pointer-shape request (#691), named as CSS `cursor` values,
-/// which xterm, kitty, foot, ghostty and WezTerm understand. Terminals
-/// without it ignore the sequence; the seam glow stays the cue there.
+/// OSC 22 pointer-shape request (#691), with names from the standard
+/// set kitty's pointer-shape spec requires of every conforming terminal
+/// (`ew-resize`/`ns-resize`; CSS's `col-resize`/`row-resize` are not in
+/// it). Terminals without OSC 22 ignore the sequence; the seam glow
+/// stays the cue there.
 fn pointer_escape(shape: PointerShape) -> &'static [u8] {
     match shape {
         PointerShape::Default => b"\x1b]22;default\x1b\\",
-        PointerShape::ColResize => b"\x1b]22;col-resize\x1b\\",
-        PointerShape::RowResize => b"\x1b]22;row-resize\x1b\\",
+        PointerShape::ColResize => b"\x1b]22;ew-resize\x1b\\",
+        PointerShape::RowResize => b"\x1b]22;ns-resize\x1b\\",
     }
 }
 
@@ -942,18 +946,18 @@ mod tests {
     use std::time::Instant;
 
     #[test]
-    fn pointer_escapes_are_osc_22_css_names() {
+    fn pointer_escapes_are_osc_22_standard_names() {
         assert_eq!(
             pointer_escape(PointerShape::Default),
             b"\x1b]22;default\x1b\\"
         );
         assert_eq!(
             pointer_escape(PointerShape::ColResize),
-            b"\x1b]22;col-resize\x1b\\"
+            b"\x1b]22;ew-resize\x1b\\"
         );
         assert_eq!(
             pointer_escape(PointerShape::RowResize),
-            b"\x1b]22;row-resize\x1b\\"
+            b"\x1b]22;ns-resize\x1b\\"
         );
     }
 
