@@ -53,6 +53,9 @@ pub fn try_init() -> io::Result<Option<Terminal>> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    // An earlier mex killed while showing a resize pointer never reset
+    // it, and the alternate screen may keep it: start from a known shape.
+    POINTER.init(&mut stdout)?;
     let backend = CrosstermBackend::new(stdout);
     Terminal::new(backend).map(Some)
 }
@@ -119,6 +122,14 @@ impl PointerTracker {
         let now = if sent.is_ok() { shape as u8 } else { UNKNOWN };
         self.sent.store(now, Ordering::Relaxed);
         sent
+    }
+
+    /// Send the default pointer whatever was sent before, when entering
+    /// the terminal (start, resume): a shape left by a process that
+    /// never reset it would otherwise stay until the first change.
+    pub(crate) fn init(&self, out: &mut impl Write) -> io::Result<()> {
+        self.sent.store(UNKNOWN, Ordering::Relaxed);
+        self.sync(out, PointerShape::Default)
     }
 
     /// Back to the default pointer, when leaving the terminal (quit,
@@ -1057,6 +1068,23 @@ mod tests {
         let mut out = Vec::new();
         tracker.reset(&mut out).unwrap();
         assert_eq!(out, pointer_escape(PointerShape::Default));
+    }
+
+    #[test]
+    fn pointer_init_always_writes_the_default() {
+        let tracker = PointerTracker::new();
+        let mut out = Vec::new();
+        tracker.init(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+        out.clear();
+        // Again right after (resume): still sent, since the terminal may
+        // show anything by then.
+        tracker.init(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+        out.clear();
+        // Known from then on: a default sync writes nothing.
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert!(out.is_empty());
     }
 
     #[test]
