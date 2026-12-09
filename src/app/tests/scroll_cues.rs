@@ -359,3 +359,71 @@ fn an_emptied_two_line_pane_shows_no_top_cue() {
     assert_eq!(top_cue(&lines), None, "{lines:#?}");
     assert_eq!(bottom_cue(&lines), None, "{lines:#?}");
 }
+
+/// ﾃﾞﾊﾞｲｽ._http._tcp.local with 30 AAAA rows: halfwidth katakana voiced
+/// marks draw wider than `Line::width` measures them.
+fn tall_katakana_answers() -> App {
+    let mut app = App::new().unwrap();
+    let instance = "ﾃﾞﾊﾞｲｽ._http._tcp.local.";
+    ingest(
+        &mut app,
+        &raw_record("_http._tcp.local.", rtype::PTR, "PTR", instance, 4500),
+    );
+    ingest(
+        &mut app,
+        &raw_record(instance, rtype::SRV, "SRV", "0 0 80 test.local.", 120),
+    );
+    for i in 1..=30 {
+        ingest(
+            &mut app,
+            &raw_record(
+                "test.local.",
+                rtype::AAAA,
+                "AAAA",
+                &format!("fd00::{i:x}"),
+                120,
+            ),
+        );
+    }
+    app.evict_expired();
+    select_instance(&mut app, "ﾃﾞﾊﾞｲｽ");
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.view_state.focus, Focus::Answers);
+    app
+}
+
+/// Cells of the top border up to the title's last drawn cell.
+fn title_cells(top: &str) -> Vec<char> {
+    let cells: Vec<char> = top.chars().collect();
+    let end = cells
+        .iter()
+        .rposition(|c| !matches!(c, '─' | '━' | '┐' | '┓' | ' '))
+        .map_or(0, |i| i + 1);
+    cells[..end].to_vec()
+}
+
+/// However wide the pane, the top cue never covers a title cell, even
+/// where the title draws wider than it measures.
+#[test]
+fn top_cue_never_covers_a_title_that_draws_wide() {
+    let mut app = tall_katakana_answers();
+    answers(&app, HEIGHT);
+    press(&mut app, KeyCode::End);
+    let mut cued = 0;
+    for left in 20..=80 {
+        app.view_state.left_pct = left;
+        let scrolled = answers(&app, HEIGHT);
+        if top_cue(&scrolled).is_none() {
+            continue;
+        }
+        cued += 1;
+        let mut home = tall_katakana_answers();
+        home.view_state.left_pct = left;
+        let unscrolled = answers(&home, HEIGHT);
+        let title = title_cells(&unscrolled[0]);
+        assert!(title.iter().any(|c| *c == 'ﾃ'), "{unscrolled:#?}");
+        let shown: Vec<char> = scrolled[0].chars().take(title.len()).collect();
+        assert_eq!(shown, title, "left_pct {left}: {scrolled:#?}");
+    }
+    assert!(cued > 0, "some width shows the top cue");
+}
