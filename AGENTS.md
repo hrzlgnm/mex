@@ -313,6 +313,9 @@ sighting no longer creates it.
   `default`) for `App::pointer_shape` only when it changed; init (start
   and resume) always sends `default`, and restore and suspend reset it. The shape reads the same rule as the
   seam glow (`App::resize_active`), so the two cues never disagree.
+  Init also turns on focus reporting (restore turns it off): a drag
+  whose release may never arrive, on focus loss (#693) or Ctrl+Z, ends
+  through `App::drop_drag`, clearing drag and hover.
 
 ## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 
