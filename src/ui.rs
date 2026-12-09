@@ -592,6 +592,74 @@ fn empty_text(app: &App, idle: &'static str) -> &'static str {
     }
 }
 
+/// Rows past the end of the viewport (#695): every row from `offset`
+/// on that doesn't fit whole in `viewport` lines. Rows count once
+/// whatever their height (wrapped findings span several lines).
+fn rows_below(heights: &[u16], offset: usize, viewport: usize) -> usize {
+    let mut used = 0;
+    let mut shown = 0;
+    for height in heights.iter().skip(offset) {
+        used += usize::from(*height);
+        if used > viewport {
+            break;
+        }
+        shown += 1;
+    }
+    heights.len().saturating_sub(offset).saturating_sub(shown)
+}
+
+/// Scroll cues on a detail pane's borders (#695), right-aligned:
+/// `↑ N more` on the top border while N rows are above the viewport
+/// (`offset`, in rows), `↓ N more` on the bottom border while N rows
+/// are below it. Drawn after the table, over its border, in `style`.
+/// The pane's title (`title_width` columns, left-aligned) wins: a top
+/// cue that would touch it is left out, as is a cue wider than the
+/// border between the corners.
+fn draw_scroll_cues(
+    frame: &mut Frame,
+    area: Rect,
+    title_width: usize,
+    heights: &[u16],
+    offset: usize,
+    viewport: usize,
+    style: Style,
+) {
+    // Under two lines the top and bottom border are one line, with no
+    // room for rows: two cues would land on top of each other.
+    if area.height < 2 {
+        return;
+    }
+    let between = usize::from(area.width.saturating_sub(2));
+    let cue = |text: String, room: usize| {
+        let line = Line::from(text).right_aligned();
+        (line.width() <= room).then_some(line)
+    };
+    // A table with no room for rows keeps whatever offset it had, even
+    // past a list that has since shrunk: count only rows that exist.
+    let above = offset.min(heights.len());
+    let below = rows_below(heights, offset, viewport);
+    let mut cues = Block::default().title_style(style);
+    if above > 0 {
+        // One column of border between the title and the cue.
+        let room = between.saturating_sub(title_width + 1);
+        if let Some(line) = cue(format!(" ↑ {above} more "), room) {
+            cues = cues.title_top(line);
+        }
+    }
+    if below > 0 {
+        if let Some(line) = cue(format!(" ↓ {below} more "), between) {
+            cues = cues.title_bottom(line);
+        }
+    }
+    // Inside the corners: the cues sit on the border lines between them.
+    let between = Rect {
+        x: area.x.saturating_add(1),
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    frame.render_widget(cues, between);
+}
+
 /// ` · <worst icon> N` pane-title suffix for the findings a pane shows.
 fn title_count_spans(count: Option<(usize, crate::anomalies::Severity)>) -> Vec<Span<'static>> {
     match count {

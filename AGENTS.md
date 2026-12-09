@@ -316,6 +316,10 @@ sighting no longer creates it.
   Init also turns on focus reporting (restore turns it off): a drag
   whose release may never arrive, on focus loss (#693) or Ctrl+Z, ends
   through `App::drop_drag`, clearing drag and hover.
+  Answers and Questions draw scroll cues (#695, `draw_scroll_cues`):
+  `↑ N more` / `↓ N more` right-aligned on the top and bottom border,
+  counted in table rows (a wrapped finding is one) from the offset and
+  row heights the same draw used; the title wins over the top cue.
 
 ## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 

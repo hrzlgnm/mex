@@ -134,8 +134,13 @@ pub(super) fn draw_records_tab(
     };
     let mut title_spans = vec![Span::raw(format!(" {block_title} "))];
     title_spans.extend(title_count_spans(shown));
+    let title_width = Line::from(title_spans.clone()).width();
     app.layout().record_viewport.set(viewport);
 
+    let border_style = border_color(
+        app.view_state().focus == Focus::Answers,
+        app.resize_active(DragMode::Vertical) || app.resize_active(DragMode::HorizUpper),
+    );
     let table = Table::new(rows, widths)
         .header(
             Row::new(header).style(
@@ -149,11 +154,7 @@ pub(super) fn draw_records_tab(
                 .borders(Borders::ALL)
                 .border_type(pane_border_type(app.view_state().focus == Focus::Answers))
                 .title(Line::from(title_spans))
-                .border_style(border_color(
-                    app.view_state().focus == Focus::Answers,
-                    app.resize_active(DragMode::Vertical)
-                        || app.resize_active(DragMode::HorizUpper),
-                )),
+                .border_style(border_style),
         )
         // The hex pane follows the record cursor whatever holds focus, so
         // the cursor row stays marked even when unfocused — dimmed to stay
@@ -219,6 +220,15 @@ pub(super) fn draw_records_tab(
     *tstate.offset_mut() = offset;
     frame.render_stateful_widget(table, area, &mut tstate);
     app.layout().detail_offset.set(tstate.offset());
+    draw_scroll_cues(
+        frame,
+        area,
+        title_width,
+        &heights,
+        tstate.offset(),
+        viewport,
+        border_style,
+    );
 }
 
 /// Viewport offset (a row) that keeps `selected` visible and pulls its

@@ -60,6 +60,7 @@ mod rusage;
 mod schedule;
 mod scheduler;
 mod scheduler_overlay;
+mod scroll_cues;
 mod service_identity;
 mod shown_rows;
 mod srv_target;
