@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.10.0](https://github.com/hrzlgnm/mex/compare/v3.9.0...v3.10.0) (2026-12-09)
+
+
+### Features
+
+* end a pane-border drag when the terminal loses focus ([#694](https://github.com/hrzlgnm/mex/issues/694)) ([02104a6](https://github.com/hrzlgnm/mex/commit/02104a695da26db25338653de81f441dbd299886))
+* show a resize mouse pointer over draggable pane seams ([#692](https://github.com/hrzlgnm/mex/issues/692)) ([df05588](https://github.com/hrzlgnm/mex/commit/df055880480b7150bb9d020c1bdfa1cd6fc99d24))
+* show how many Answers and Questions rows are scrolled out of view ([#696](https://github.com/hrzlgnm/mex/issues/696)) ([b946a0a](https://github.com/hrzlgnm/mex/commit/b946a0a495b9bbf2dd73c671774af4adb9ae9034))
+
+
+### Dependencies
+
+* update rust crate jiff to v1.1.1 ([#687](https://github.com/hrzlgnm/mex/issues/687)) ([6f8664d](https://github.com/hrzlgnm/mex/commit/6f8664d6a39b221b5b577bf26bfdc4e78e75e666))
+* update rust crate serde to v1.0.230 ([#688](https://github.com/hrzlgnm/mex/issues/688)) ([49f2f89](https://github.com/hrzlgnm/mex/commit/49f2f89dbcaff76fdca1dc9bc6d96a9d28b5cb70))
+* update rust crate unicode-segmentation to v1.14.0 ([#690](https://github.com/hrzlgnm/mex/issues/690)) ([6447320](https://github.com/hrzlgnm/mex/commit/6447320da6291be79493ee744fe84f8672eb6c7f))
+
 ## [3.9.0](https://github.com/hrzlgnm/mex/compare/v3.8.1...v3.9.0) (2026-12-08)
 
 
