@@ -3,7 +3,9 @@
 
 use std::io;
 use std::io::IsTerminal;
+use std::io::Write;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::execute;
@@ -21,7 +23,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use crate::anomalies::Anomaly;
-use crate::app::{App, DisplayItem, DragMode, Focus, SchedulerRow};
+use crate::app::{App, DisplayItem, DragMode, Focus, PointerShape, SchedulerRow};
 use crate::devices::{AddressBook, DeviceName};
 use std::collections::HashSet;
 
@@ -49,20 +51,116 @@ pub fn try_init() -> io::Result<Option<Terminal>> {
         return Ok(None);
     }
     enable_raw_mode()?;
+    // main restores only a terminal that came up: a later step failing
+    // must not leave raw mode (or the alternate screen) behind, so undo
+    // what was set before returning its error.
+    enter_tui().map(Some).inspect_err(|_| {
+        let _ = try_restore(true);
+    })
+}
+
+/// The steps of `try_init` after raw mode.
+fn enter_tui() -> io::Result<Terminal> {
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    // An earlier mex killed while showing a resize pointer never reset
+    // it, and the alternate screen may keep it: start from a known shape.
+    // Best effort: the pointer is only a cue. A failed send leaves the
+    // shape unknown, so the first frame sends the default again, and a
+    // broken stdout fails that draw, which restores the terminal.
+    let _ = POINTER.init(&mut stdout);
     let backend = CrosstermBackend::new(stdout);
-    Terminal::new(backend).map(Some)
+    Terminal::new(backend)
 }
 
 pub fn try_restore(initialized: bool) -> io::Result<()> {
     if !initialized {
         return Ok(());
     }
+    // Hand the shell back its default pointer first: a resize pointer
+    // sent over a seam would outlive mex otherwise. A failed reset must
+    // not skip the rest of the teardown, so its error waits until the
+    // terminal is restored.
+    let pointer = POINTER.reset(&mut io::stdout());
     disable_raw_mode()?;
     execute!(io::stdout(), DisableMouseCapture)?;
     execute!(io::stdout(), LeaveAlternateScreen)?;
-    Ok(())
+    pointer
+}
+
+/// OSC 22 pointer-shape request (#691), with names from the standard
+/// set kitty's pointer-shape spec requires of every conforming terminal
+/// (`ew-resize`/`ns-resize`; CSS's `col-resize`/`row-resize` are not in
+/// it). Terminals without OSC 22 ignore the sequence; the seam glow
+/// stays the cue there.
+fn pointer_escape(shape: PointerShape) -> &'static [u8] {
+    match shape {
+        PointerShape::Default => b"\x1b]22;default\x1b\\",
+        PointerShape::ColResize => b"\x1b]22;ew-resize\x1b\\",
+        PointerShape::RowResize => b"\x1b]22;ns-resize\x1b\\",
+    }
+}
+
+/// The pointer shape last sent to the terminal, so the escape goes out
+/// only when the wanted shape changes, never per frame or per motion.
+pub(crate) struct PointerTracker {
+    sent: AtomicU8,
+}
+
+/// `PointerTracker::sent` after a failed send: matches no shape.
+const UNKNOWN: u8 = u8::MAX;
+
+impl PointerTracker {
+    pub(crate) const fn new() -> Self {
+        Self {
+            sent: AtomicU8::new(PointerShape::Default as u8),
+        }
+    }
+
+    fn sent(&self) -> u8 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    /// Ask for `shape` if it differs from the last one sent.
+    pub(crate) fn sync(&self, out: &mut impl Write, shape: PointerShape) -> io::Result<()> {
+        if self.sent() == shape as u8 {
+            return Ok(());
+        }
+        // Bytes may reach the terminal even when the write or flush
+        // reports failure, so a failure leaves the shown shape unknown:
+        // the next sync, and the reset on exit, always send again.
+        let sent = out
+            .write_all(pointer_escape(shape))
+            .and_then(|()| out.flush());
+        let now = if sent.is_ok() { shape as u8 } else { UNKNOWN };
+        self.sent.store(now, Ordering::Relaxed);
+        sent
+    }
+
+    /// Send the default pointer whatever was sent before, when entering
+    /// the terminal (start, resume): a shape left by a process that
+    /// never reset it would otherwise stay until the first change.
+    pub(crate) fn init(&self, out: &mut impl Write) -> io::Result<()> {
+        self.sent.store(UNKNOWN, Ordering::Relaxed);
+        self.sync(out, PointerShape::Default)
+    }
+
+    /// Back to the default pointer, when leaving the terminal (quit,
+    /// error exit, suspend). Writes only if a resize pointer was sent,
+    /// or a send failed so the shown shape is unknown.
+    pub(crate) fn reset(&self, out: &mut impl Write) -> io::Result<()> {
+        self.sync(out, PointerShape::Default)
+    }
+}
+
+/// The live terminal's pointer tracker: restore and suspend reset it
+/// without the run loop handing it over.
+static POINTER: PointerTracker = PointerTracker::new();
+
+/// Show the app's wanted pointer shape on the live terminal, after a
+/// frame was drawn.
+pub fn sync_pointer(term: &mut Terminal, shape: PointerShape) -> io::Result<()> {
+    POINTER.sync(term.backend_mut(), shape)
 }
 
 /// kill target for suspend: suspend_pid() applied to the live ids.
@@ -853,11 +951,6 @@ fn border_color(focused: bool, resizing: bool) -> Style {
     })
 }
 
-fn resize_active(app: &App, mode: DragMode) -> bool {
-    // Never glow behind an overlay: it owns all input while open.
-    !app.overlay_open() && (app.view_state().drag == mode || app.view_state().hover.get() == mode)
-}
-
 /// Source cell for the Records table (`RawRecord::source_label`).
 fn source_label(rec: &crate::browse::RawRecord) -> String {
     rec.source_label()
@@ -884,6 +977,148 @@ mod tests {
     use super::*;
     use crate::browse::rtype;
     use std::time::Instant;
+
+    #[test]
+    fn pointer_escapes_are_osc_22_standard_names() {
+        assert_eq!(
+            pointer_escape(PointerShape::Default),
+            b"\x1b]22;default\x1b\\"
+        );
+        assert_eq!(
+            pointer_escape(PointerShape::ColResize),
+            b"\x1b]22;ew-resize\x1b\\"
+        );
+        assert_eq!(
+            pointer_escape(PointerShape::RowResize),
+            b"\x1b]22;ns-resize\x1b\\"
+        );
+    }
+
+    #[test]
+    fn pointer_tracker_writes_only_on_change() {
+        let tracker = PointerTracker::new();
+        let mut out = Vec::new();
+        // Starts at the default: a session that never hovers a seam
+        // sends nothing.
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert!(out.is_empty());
+        tracker.sync(&mut out, PointerShape::ColResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::ColResize));
+        out.clear();
+        // Repeats (every frame of a hover or drag) write nothing.
+        tracker.sync(&mut out, PointerShape::ColResize).unwrap();
+        assert!(out.is_empty());
+        tracker.sync(&mut out, PointerShape::RowResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::RowResize));
+        out.clear();
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+    }
+
+    #[test]
+    fn pointer_reset_writes_only_after_a_resize_pointer() {
+        let tracker = PointerTracker::new();
+        let mut out = Vec::new();
+        tracker.reset(&mut out).unwrap();
+        assert!(out.is_empty(), "nothing sent, nothing to undo");
+        tracker.sync(&mut out, PointerShape::RowResize).unwrap();
+        out.clear();
+        tracker.reset(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+        out.clear();
+        // After a reset (suspend), the next wanted shape is sent again.
+        tracker.reset(&mut out).unwrap();
+        assert!(out.is_empty());
+        tracker.sync(&mut out, PointerShape::RowResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::RowResize));
+    }
+
+    /// A failed write or flush never counts as shown, so the next frame
+    /// retries instead of believing the shape is on screen.
+    #[test]
+    fn pointer_tracker_keeps_its_state_on_a_failed_write() {
+        struct Broken {
+            fail_write: bool,
+        }
+        impl Write for Broken {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.fail_write {
+                    return Err(io::Error::other("gone"));
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("gone"))
+            }
+        }
+        let tracker = PointerTracker::new();
+        for fail_write in [true, false] {
+            let mut broken = Broken { fail_write };
+            assert!(tracker.sync(&mut broken, PointerShape::ColResize).is_err());
+        }
+        let mut out = Vec::new();
+        tracker.sync(&mut out, PointerShape::ColResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::ColResize));
+    }
+
+    /// A flush that fails after the write may still have shown the
+    /// resize pointer: the reset on exit must send the default anyway.
+    #[test]
+    fn pointer_reset_after_a_failed_send_always_writes() {
+        struct FlushFails;
+        impl Write for FlushFails {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("gone"))
+            }
+        }
+        let tracker = PointerTracker::new();
+        assert!(tracker
+            .sync(&mut FlushFails, PointerShape::RowResize)
+            .is_err());
+        let mut out = Vec::new();
+        tracker.reset(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+    }
+
+    #[test]
+    fn pointer_init_always_writes_the_default() {
+        let tracker = PointerTracker::new();
+        let mut out = Vec::new();
+        tracker.init(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+        out.clear();
+        // Again right after (resume): still sent, since the terminal may
+        // show anything by then.
+        tracker.init(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+        out.clear();
+        // Known from then on: a default sync writes nothing.
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert!(out.is_empty());
+    }
+
+    /// `try_init` ignores a failed init: the first frame's default sync
+    /// must then send again.
+    #[test]
+    fn pointer_init_failure_is_retried_by_the_next_sync() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("gone"))
+            }
+        }
+        let tracker = PointerTracker::new();
+        assert!(tracker.init(&mut Gone).is_err());
+        let mut out = Vec::new();
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+    }
 
     #[test]
     fn head_fit_keeps_the_start_before_an_ellipsis() {

@@ -77,8 +77,8 @@ pub(super) fn draw_hex_tab(frame: &mut Frame, area: ratatui::layout::Rect, app: 
                         .title(" Hex ")
                         .border_style(border_color(
                             focused,
-                            resize_active(app, DragMode::Vertical)
-                                || resize_active(app, DragMode::HorizLower),
+                            app.resize_active(DragMode::Vertical)
+                                || app.resize_active(DragMode::HorizLower),
                         )),
                 );
             frame.render_widget(empty, area);
@@ -136,8 +136,8 @@ pub(super) fn draw_hex_tab(frame: &mut Frame, area: ratatui::layout::Rect, app: 
                 .title(title)
                 .border_style(border_color(
                     app.view_state().focus == Focus::Hex,
-                    resize_active(app, DragMode::Vertical)
-                        || resize_active(app, DragMode::HorizLower),
+                    app.resize_active(DragMode::Vertical)
+                        || app.resize_active(DragMode::HorizLower),
                 )),
         )
         .style(if app.view_state().focus == Focus::Hex {

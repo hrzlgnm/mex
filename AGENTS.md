@@ -308,7 +308,11 @@ sighting no longer creates it.
   `App::help_sections`, one section per context; `?` toggles it, in
   every mode); `ui.rs` keeps terminal init/restore/suspend, the frame
   layout, the header (status plus `[q] quit` and `[?] help` only) and
-  shared cell/finding helpers.
+  shared cell/finding helpers, plus the mouse pointer shape (#691): after
+  each frame `sync_pointer` sends OSC 22 (`ew-resize`, `ns-resize`,
+  `default`) for `App::pointer_shape` only when it changed; init (start
+  and resume) always sends `default`, and restore and suspend reset it. The shape reads the same rule as the
+  seam glow (`App::resize_active`), so the two cues never disagree.
 
 ## Query scheduling (RFC 6762 §5.2, §5.4, §7.1, §7.3)
 

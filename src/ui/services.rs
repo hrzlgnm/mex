@@ -160,7 +160,7 @@ pub(super) fn draw_service_list(
                 .title(title)
                 .border_style(border_color(
                     app.view_state().focus == Focus::Services,
-                    resize_active(app, DragMode::Vertical),
+                    app.resize_active(DragMode::Vertical),
                 )),
         )
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED))

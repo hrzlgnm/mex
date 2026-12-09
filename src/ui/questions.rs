@@ -22,9 +22,9 @@ pub(super) fn draw_questions_tab(
                     .title(" Questions ")
                     .border_style(border_color(
                         focused,
-                        resize_active(app, DragMode::Vertical)
-                            || resize_active(app, DragMode::HorizUpper)
-                            || resize_active(app, DragMode::HorizLower),
+                        app.resize_active(DragMode::Vertical)
+                            || app.resize_active(DragMode::HorizUpper)
+                            || app.resize_active(DragMode::HorizLower),
                     )),
             );
         frame.render_widget(empty, area);
@@ -204,9 +204,9 @@ pub(super) fn draw_questions_tab(
                 ))
                 .border_style(border_color(
                     app.view_state().focus == Focus::Questions,
-                    resize_active(app, DragMode::Vertical)
-                        || resize_active(app, DragMode::HorizUpper)
-                        || resize_active(app, DragMode::HorizLower),
+                    app.resize_active(DragMode::Vertical)
+                        || app.resize_active(DragMode::HorizUpper)
+                        || app.resize_active(DragMode::HorizLower),
                 )),
         )
         // The hex pane follows the detail cursor whatever holds focus, so

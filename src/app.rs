@@ -46,6 +46,19 @@ pub enum Focus {
     Hex,
 }
 
+/// Mouse pointer shape the app wants the terminal to show (#691): a
+/// resize pointer over a grabbable seam or during its drag, the
+/// terminal's default everywhere else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum PointerShape {
+    #[default]
+    Default,
+    /// Left-right: the Hosts | detail seam.
+    ColResize,
+    /// Up-down: the Answers / Questions and Questions / Hex seams.
+    RowResize,
+}
+
 /// Which pane divider is being dragged (or hovered) with the mouse.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum DragMode {
@@ -1789,6 +1802,10 @@ impl App {
                 // it also keeps the cursor on its row.
                 let found = self.prepare_draw();
                 terminal.draw(|f| ui::draw_with_findings(f, self, &found))?;
+                // Best effort: the pointer is only a cue, and a failed
+                // send leaves its shape unknown, so the next frame sends
+                // again. A broken stdout fails the next draw instead.
+                let _ = ui::sync_pointer(terminal, self.pointer_shape());
                 redraw.drawn(sec);
             }
 
@@ -1998,6 +2015,11 @@ impl App {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 #[cfg(unix)]
                 if Self::is_suspend_key(&key) {
+                    // A release while stopped never arrives: drop the
+                    // drag and hover so neither the seam glow nor the
+                    // resize pointer comes back without the button.
+                    self.view_state.drag = DragMode::None;
+                    self.view_state.hover.set(DragMode::None);
                     return TerminalAction::Suspend;
                 }
                 self.handle_key(&key);
