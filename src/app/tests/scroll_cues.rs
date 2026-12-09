@@ -421,7 +421,7 @@ fn top_cue_never_covers_a_title_that_draws_wide() {
         home.view_state.left_pct = left;
         let unscrolled = answers(&home, HEIGHT);
         let title = title_cells(&unscrolled[0]);
-        assert!(title.iter().any(|c| *c == 'ﾃ'), "{unscrolled:#?}");
+        assert!(title.contains(&'ﾃ'), "{unscrolled:#?}");
         let shown: Vec<char> = scrolled[0].chars().take(title.len()).collect();
         assert_eq!(shown, title, "left_pct {left}: {scrolled:#?}");
     }
