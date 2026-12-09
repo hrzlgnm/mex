@@ -1000,21 +1000,29 @@ mod tests {
         assert_eq!(out, pointer_escape(PointerShape::RowResize));
     }
 
-    /// A failed write leaves the tracker where it was, so the next
-    /// frame retries instead of believing the shape was shown.
+    /// A failed write or flush leaves the tracker where it was, so the
+    /// next frame retries instead of believing the shape was shown.
     #[test]
     fn pointer_tracker_keeps_its_state_on_a_failed_write() {
-        struct Broken;
+        struct Broken {
+            fail_write: bool,
+        }
         impl Write for Broken {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-                Err(io::Error::other("gone"))
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.fail_write {
+                    return Err(io::Error::other("gone"));
+                }
+                Ok(buf.len())
             }
             fn flush(&mut self) -> io::Result<()> {
-                Ok(())
+                Err(io::Error::other("gone"))
             }
         }
         let tracker = PointerTracker::new();
-        assert!(tracker.sync(&mut Broken, PointerShape::ColResize).is_err());
+        for fail_write in [true, false] {
+            let mut broken = Broken { fail_write };
+            assert!(tracker.sync(&mut broken, PointerShape::ColResize).is_err());
+        }
         let mut out = Vec::new();
         tracker.sync(&mut out, PointerShape::ColResize).unwrap();
         assert_eq!(out, pointer_escape(PointerShape::ColResize));
