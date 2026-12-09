@@ -7,7 +7,9 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
+use crossterm::event::{
+    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -62,7 +64,14 @@ pub fn try_init() -> io::Result<Option<Terminal>> {
 /// The steps of `try_init` after raw mode.
 fn enter_tui() -> io::Result<Terminal> {
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    // Focus reporting (#693): a drag ends on focus loss, since its
+    // release may go to another window. Terminals without it ignore it.
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableFocusChange
+    )?;
     // An earlier mex killed while showing a resize pointer never reset
     // it, and the alternate screen may keep it: start from a known shape.
     // Best effort: the pointer is only a cue. A failed send leaves the
@@ -83,7 +92,7 @@ pub fn try_restore(initialized: bool) -> io::Result<()> {
     // terminal is restored.
     let pointer = POINTER.reset(&mut io::stdout());
     disable_raw_mode()?;
-    execute!(io::stdout(), DisableMouseCapture)?;
+    execute!(io::stdout(), DisableFocusChange, DisableMouseCapture)?;
     execute!(io::stdout(), LeaveAlternateScreen)?;
     pointer
 }

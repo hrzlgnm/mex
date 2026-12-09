@@ -64,6 +64,19 @@ impl App {
         self.state_gen = self.state_gen.wrapping_add(1);
     }
 
+    /// End any drag and hover whose release may never arrive: Ctrl+Z
+    /// (the release happens while stopped) and focus loss (#693: it may
+    /// go to another window). Neither the seam glow nor the resize
+    /// pointer survives, and a buttonless move no longer resizes.
+    pub(super) fn drop_drag(&mut self) {
+        if self.view_state.drag == DragMode::None && self.view_state.hover.get() == DragMode::None {
+            return;
+        }
+        self.view_state.drag = DragMode::None;
+        self.view_state.hover.set(DragMode::None);
+        self.touch();
+    }
+
     pub(super) fn handle_key(&mut self, key: &KeyEvent) {
         self.touch();
         // Ctrl+C quits: raw mode turns it into a key event (no SIGINT).

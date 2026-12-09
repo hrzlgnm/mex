@@ -97,6 +97,91 @@ fn ctrl_z_mid_drag_drops_the_drag() {
     assert_eq!(app.view_state.left_pct, left_pct);
 }
 
+/// Focus loss mid-drag (#693): the release may go to another window,
+/// so the drag, its glow and its resize pointer end there.
+#[test]
+fn focus_lost_mid_drag_drops_the_drag() {
+    use crate::app::PointerShape;
+    let mut app = two_group_app();
+    render_to_buffer(&app, 100, 40);
+    for mode in [
+        DragMode::Vertical,
+        DragMode::HorizUpper,
+        DragMode::HorizLower,
+    ] {
+        let (col, row) = seam_grab_cell(&app, mode);
+        app.handle_mouse(&mouse_down(col, row));
+        assert_ne!(app.pointer_shape(), PointerShape::Default, "{mode:?}");
+        let generation = app.state_gen;
+        assert_eq!(
+            app.handle_terminal_event(Event::FocusLost),
+            TerminalAction::Handled
+        );
+        assert_ne!(app.state_gen, generation, "{mode:?}: the glow goes");
+        assert_eq!(app.view_state.drag, DragMode::None, "{mode:?}");
+        assert!(!app.resize_active(mode), "{mode:?}");
+        assert_eq!(app.pointer_shape(), PointerShape::Default, "{mode:?}");
+        // A buttonless move after focus returns no longer resizes.
+        let shares = (
+            app.view_state.left_pct,
+            app.view_state.answers_pct,
+            app.view_state.questions_pct,
+        );
+        let (mcol, mrow) = match mode {
+            DragMode::Vertical => (col + 10, row),
+            _ => (col, row + 3),
+        };
+        app.handle_terminal_event(Event::FocusGained);
+        app.handle_terminal_event(Event::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Moved,
+            column: mcol,
+            row: mrow,
+            modifiers: KeyModifiers::empty(),
+        }));
+        assert_eq!(
+            (
+                app.view_state.left_pct,
+                app.view_state.answers_pct,
+                app.view_state.questions_pct,
+            ),
+            shares,
+            "{mode:?}: no resize after focus loss"
+        );
+    }
+}
+
+/// Hover alone glows too: focus loss clears it, as the pointer may
+/// come back anywhere.
+#[test]
+fn focus_lost_clears_a_seam_hover() {
+    use crate::app::PointerShape;
+    let mut app = two_group_app();
+    render_to_buffer(&app, 100, 40);
+    let (col, row) = seam_grab_cell(&app, DragMode::Vertical);
+    app.handle_terminal_event(Event::Mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Moved,
+        column: col,
+        row,
+        modifiers: KeyModifiers::empty(),
+    }));
+    assert_eq!(app.pointer_shape(), PointerShape::ColResize);
+    app.handle_terminal_event(Event::FocusLost);
+    assert_eq!(app.view_state.hover.get(), DragMode::None);
+    assert_eq!(app.pointer_shape(), PointerShape::Default);
+}
+
+/// With no drag or hover, focus loss changes nothing shown.
+#[test]
+fn focus_lost_at_rest_changes_nothing() {
+    let mut app = App::new().unwrap();
+    let generation = app.state_gen;
+    assert_eq!(
+        app.handle_terminal_event(Event::FocusLost),
+        TerminalAction::Handled
+    );
+    assert_eq!(app.state_gen, generation);
+}
+
 #[test]
 fn mouse_and_resize_touch_the_view_other_events_do_not() {
     use crossterm::event::{MouseEvent, MouseEventKind};
