@@ -51,13 +51,26 @@ pub fn try_init() -> io::Result<Option<Terminal>> {
         return Ok(None);
     }
     enable_raw_mode()?;
+    // main restores only a terminal that came up: a later step failing
+    // must not leave raw mode (or the alternate screen) behind, so undo
+    // what was set before returning its error.
+    enter_tui().map(Some).inspect_err(|_| {
+        let _ = try_restore(true);
+    })
+}
+
+/// The steps of `try_init` after raw mode.
+fn enter_tui() -> io::Result<Terminal> {
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     // An earlier mex killed while showing a resize pointer never reset
     // it, and the alternate screen may keep it: start from a known shape.
-    POINTER.init(&mut stdout)?;
+    // Best effort: the pointer is only a cue. A failed send leaves the
+    // shape unknown, so the first frame sends the default again, and a
+    // broken stdout fails that draw, which restores the terminal.
+    let _ = POINTER.init(&mut stdout);
     let backend = CrosstermBackend::new(stdout);
-    Terminal::new(backend).map(Some)
+    Terminal::new(backend)
 }
 
 pub fn try_restore(initialized: bool) -> io::Result<()> {
@@ -1085,6 +1098,26 @@ mod tests {
         // Known from then on: a default sync writes nothing.
         tracker.sync(&mut out, PointerShape::Default).unwrap();
         assert!(out.is_empty());
+    }
+
+    /// `try_init` ignores a failed init: the first frame's default sync
+    /// must then send again.
+    #[test]
+    fn pointer_init_failure_is_retried_by_the_next_sync() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("gone"))
+            }
+        }
+        let tracker = PointerTracker::new();
+        assert!(tracker.init(&mut Gone).is_err());
+        let mut out = Vec::new();
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
     }
 
     #[test]
