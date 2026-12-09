@@ -3,7 +3,9 @@
 
 use std::io;
 use std::io::IsTerminal;
+use std::io::Write;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::execute;
@@ -21,7 +23,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use crate::anomalies::Anomaly;
-use crate::app::{App, DisplayItem, DragMode, Focus, SchedulerRow};
+use crate::app::{App, DisplayItem, DragMode, Focus, PointerShape, SchedulerRow};
 use crate::devices::{AddressBook, DeviceName};
 use std::collections::HashSet;
 
@@ -59,10 +61,69 @@ pub fn try_restore(initialized: bool) -> io::Result<()> {
     if !initialized {
         return Ok(());
     }
+    // Hand the shell back its default pointer before anything else: a
+    // resize pointer sent over a seam would outlive mex otherwise.
+    POINTER.reset(&mut io::stdout())?;
     disable_raw_mode()?;
     execute!(io::stdout(), DisableMouseCapture)?;
     execute!(io::stdout(), LeaveAlternateScreen)?;
     Ok(())
+}
+
+/// OSC 22 pointer-shape request (#691), named as CSS `cursor` values,
+/// which xterm, kitty, foot, ghostty and WezTerm understand. Terminals
+/// without it ignore the sequence; the seam glow stays the cue there.
+fn pointer_escape(shape: PointerShape) -> &'static [u8] {
+    match shape {
+        PointerShape::Default => b"\x1b]22;default\x1b\\",
+        PointerShape::ColResize => b"\x1b]22;col-resize\x1b\\",
+        PointerShape::RowResize => b"\x1b]22;row-resize\x1b\\",
+    }
+}
+
+/// The pointer shape last sent to the terminal, so the escape goes out
+/// only when the wanted shape changes, never per frame or per motion.
+pub(crate) struct PointerTracker {
+    sent: AtomicU8,
+}
+
+impl PointerTracker {
+    pub(crate) const fn new() -> Self {
+        Self {
+            sent: AtomicU8::new(PointerShape::Default as u8),
+        }
+    }
+
+    fn sent(&self) -> u8 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    /// Ask for `shape` if it differs from the last one sent.
+    pub(crate) fn sync(&self, out: &mut impl Write, shape: PointerShape) -> io::Result<()> {
+        if self.sent() == shape as u8 {
+            return Ok(());
+        }
+        out.write_all(pointer_escape(shape))?;
+        out.flush()?;
+        self.sent.store(shape as u8, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Back to the default pointer, when leaving the terminal (quit,
+    /// error exit, suspend). Writes only if a resize pointer was sent.
+    pub(crate) fn reset(&self, out: &mut impl Write) -> io::Result<()> {
+        self.sync(out, PointerShape::Default)
+    }
+}
+
+/// The live terminal's pointer tracker: restore and suspend reset it
+/// without the run loop handing it over.
+static POINTER: PointerTracker = PointerTracker::new();
+
+/// Show the app's wanted pointer shape on the live terminal, after a
+/// frame was drawn.
+pub fn sync_pointer(term: &mut Terminal, shape: PointerShape) -> io::Result<()> {
+    POINTER.sync(term.backend_mut(), shape)
 }
 
 /// kill target for suspend: suspend_pid() applied to the live ids.
@@ -853,11 +914,6 @@ fn border_color(focused: bool, resizing: bool) -> Style {
     })
 }
 
-fn resize_active(app: &App, mode: DragMode) -> bool {
-    // Never glow behind an overlay: it owns all input while open.
-    !app.overlay_open() && (app.view_state().drag == mode || app.view_state().hover.get() == mode)
-}
-
 /// Source cell for the Records table (`RawRecord::source_label`).
 fn source_label(rec: &crate::browse::RawRecord) -> String {
     rec.source_label()
@@ -884,6 +940,81 @@ mod tests {
     use super::*;
     use crate::browse::rtype;
     use std::time::Instant;
+
+    #[test]
+    fn pointer_escapes_are_osc_22_css_names() {
+        assert_eq!(
+            pointer_escape(PointerShape::Default),
+            b"\x1b]22;default\x1b\\"
+        );
+        assert_eq!(
+            pointer_escape(PointerShape::ColResize),
+            b"\x1b]22;col-resize\x1b\\"
+        );
+        assert_eq!(
+            pointer_escape(PointerShape::RowResize),
+            b"\x1b]22;row-resize\x1b\\"
+        );
+    }
+
+    #[test]
+    fn pointer_tracker_writes_only_on_change() {
+        let tracker = PointerTracker::new();
+        let mut out = Vec::new();
+        // Starts at the default: a session that never hovers a seam
+        // sends nothing.
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert!(out.is_empty());
+        tracker.sync(&mut out, PointerShape::ColResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::ColResize));
+        out.clear();
+        // Repeats (every frame of a hover or drag) write nothing.
+        tracker.sync(&mut out, PointerShape::ColResize).unwrap();
+        assert!(out.is_empty());
+        tracker.sync(&mut out, PointerShape::RowResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::RowResize));
+        out.clear();
+        tracker.sync(&mut out, PointerShape::Default).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+    }
+
+    #[test]
+    fn pointer_reset_writes_only_after_a_resize_pointer() {
+        let tracker = PointerTracker::new();
+        let mut out = Vec::new();
+        tracker.reset(&mut out).unwrap();
+        assert!(out.is_empty(), "nothing sent, nothing to undo");
+        tracker.sync(&mut out, PointerShape::RowResize).unwrap();
+        out.clear();
+        tracker.reset(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
+        out.clear();
+        // After a reset (suspend), the next wanted shape is sent again.
+        tracker.reset(&mut out).unwrap();
+        assert!(out.is_empty());
+        tracker.sync(&mut out, PointerShape::RowResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::RowResize));
+    }
+
+    /// A failed write leaves the tracker where it was, so the next
+    /// frame retries instead of believing the shape was shown.
+    #[test]
+    fn pointer_tracker_keeps_its_state_on_a_failed_write() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("gone"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let tracker = PointerTracker::new();
+        assert!(tracker.sync(&mut Broken, PointerShape::ColResize).is_err());
+        let mut out = Vec::new();
+        tracker.sync(&mut out, PointerShape::ColResize).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::ColResize));
+    }
 
     #[test]
     fn head_fit_keeps_the_start_before_an_ellipsis() {

@@ -1385,4 +1385,31 @@ impl App {
     pub fn overlay_open(&self) -> bool {
         self.open_overlay().is_some()
     }
+
+    /// Whether a seam glows as hovered or dragged: never behind an
+    /// overlay, which owns all input while open. The pointer shape reads
+    /// the same rule, so the two cues always agree.
+    pub fn resize_active(&self, mode: DragMode) -> bool {
+        mode != DragMode::None
+            && !self.overlay_open()
+            && (self.view_state.drag == mode || self.view_state.hover.get() == mode)
+    }
+
+    /// The pointer shape to show (#691): the dragged seam's, else the
+    /// hovered seam's, else the default; always the default behind an
+    /// overlay.
+    pub fn pointer_shape(&self) -> PointerShape {
+        let mode = match self.view_state.drag {
+            DragMode::None => self.view_state.hover.get(),
+            dragged => dragged,
+        };
+        if !self.resize_active(mode) {
+            return PointerShape::Default;
+        }
+        match mode {
+            DragMode::Vertical => PointerShape::ColResize,
+            DragMode::HorizUpper | DragMode::HorizLower => PointerShape::RowResize,
+            DragMode::None => PointerShape::Default,
+        }
+    }
 }

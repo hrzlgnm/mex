@@ -43,8 +43,8 @@ pub(super) fn draw_records_tab(
                     .title(" Answers ")
                     .border_style(border_color(
                         focused,
-                        resize_active(app, DragMode::Vertical)
-                            || resize_active(app, DragMode::HorizUpper),
+                        app.resize_active(DragMode::Vertical)
+                            || app.resize_active(DragMode::HorizUpper),
                     )),
             );
         frame.render_widget(empty, area);
@@ -151,8 +151,8 @@ pub(super) fn draw_records_tab(
                 .title(Line::from(title_spans))
                 .border_style(border_color(
                     app.view_state().focus == Focus::Answers,
-                    resize_active(app, DragMode::Vertical)
-                        || resize_active(app, DragMode::HorizUpper),
+                    app.resize_active(DragMode::Vertical)
+                        || app.resize_active(DragMode::HorizUpper),
                 )),
         )
         // The hex pane follows the record cursor whatever holds focus, so

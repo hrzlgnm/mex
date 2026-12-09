@@ -286,7 +286,9 @@ when the responder is not the service's own host. Dumps carry every candidate na
 ### Mouse
 
 Drag the shared pane borders to resize Hosts vs detail and
-Answers / Questions / Hex (the seam lights up). Click a row to
+Answers / Questions / Hex (the seam lights up, and terminals that
+support the OSC 22 pointer shape, such as kitty, foot, ghostty, WezTerm
+and xterm, show a resize pointer there). Click a row to
 focus its pane and move the cursor there; clicking a host header
 folds it. While mouse input is captured, use Shift+drag to select
 text in most terminals.

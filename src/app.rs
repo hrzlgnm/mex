@@ -46,6 +46,19 @@ pub enum Focus {
     Hex,
 }
 
+/// Mouse pointer shape the app wants the terminal to show (#691): a
+/// resize pointer over a grabbable seam or during its drag, the
+/// terminal's default everywhere else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum PointerShape {
+    #[default]
+    Default,
+    /// Left-right: the Hosts | detail seam.
+    ColResize,
+    /// Up-down: the Answers / Questions and Questions / Hex seams.
+    RowResize,
+}
+
 /// Which pane divider is being dragged (or hovered) with the mouse.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum DragMode {
@@ -1789,6 +1802,7 @@ impl App {
                 // it also keeps the cursor on its row.
                 let found = self.prepare_draw();
                 terminal.draw(|f| ui::draw_with_findings(f, self, &found))?;
+                ui::sync_pointer(terminal, self.pointer_shape())?;
                 redraw.drawn(sec);
             }
 
