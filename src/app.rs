@@ -2012,6 +2012,11 @@ impl App {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 #[cfg(unix)]
                 if Self::is_suspend_key(&key) {
+                    // A release while stopped never arrives: drop the
+                    // drag and hover so neither the seam glow nor the
+                    // resize pointer comes back without the button.
+                    self.view_state.drag = DragMode::None;
+                    self.view_state.hover.set(DragMode::None);
                     return TerminalAction::Suspend;
                 }
                 self.handle_key(&key);

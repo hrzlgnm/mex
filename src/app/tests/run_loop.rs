@@ -65,6 +65,38 @@ fn ctrl_z_asks_the_loop_to_suspend_before_key_handling() {
     assert!(app.running);
 }
 
+/// A drag interrupted by Ctrl+Z never sees its release: after `fg` the
+/// drag must be gone, with no glow and the default pointer.
+#[cfg(unix)]
+#[test]
+fn ctrl_z_mid_drag_drops_the_drag() {
+    use crate::app::PointerShape;
+    let mut app = two_group_app();
+    render_to_buffer(&app, 100, 40);
+    let (col, row) = seam_grab_cell(&app, DragMode::Vertical);
+    app.handle_mouse(&mouse_down(col, row));
+    assert_eq!(app.pointer_shape(), PointerShape::ColResize);
+    let ctrl_z = key(
+        KeyCode::Char('z'),
+        KeyModifiers::CONTROL,
+        KeyEventKind::Press,
+    );
+    assert_eq!(app.handle_terminal_event(ctrl_z), TerminalAction::Suspend);
+    assert_eq!(app.view_state.drag, DragMode::None);
+    assert!(!app.resize_active(DragMode::Vertical));
+    assert_eq!(app.pointer_shape(), PointerShape::Default);
+    // A buttonless move after resume no longer resizes.
+    let left_pct = app.view_state.left_pct;
+    let moved = Event::Mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Moved,
+        column: col + 10,
+        row,
+        modifiers: KeyModifiers::empty(),
+    });
+    app.handle_terminal_event(moved);
+    assert_eq!(app.view_state.left_pct, left_pct);
+}
+
 #[test]
 fn mouse_and_resize_touch_the_view_other_events_do_not() {
     use crossterm::event::{MouseEvent, MouseEventKind};

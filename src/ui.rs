@@ -91,6 +91,9 @@ pub(crate) struct PointerTracker {
     sent: AtomicU8,
 }
 
+/// `PointerTracker::sent` after a failed send: matches no shape.
+const UNKNOWN: u8 = u8::MAX;
+
 impl PointerTracker {
     pub(crate) const fn new() -> Self {
         Self {
@@ -107,14 +110,20 @@ impl PointerTracker {
         if self.sent() == shape as u8 {
             return Ok(());
         }
-        out.write_all(pointer_escape(shape))?;
-        out.flush()?;
-        self.sent.store(shape as u8, Ordering::Relaxed);
-        Ok(())
+        // Bytes may reach the terminal even when the write or flush
+        // reports failure, so a failure leaves the shown shape unknown:
+        // the next sync, and the reset on exit, always send again.
+        let sent = out
+            .write_all(pointer_escape(shape))
+            .and_then(|()| out.flush());
+        let now = if sent.is_ok() { shape as u8 } else { UNKNOWN };
+        self.sent.store(now, Ordering::Relaxed);
+        sent
     }
 
     /// Back to the default pointer, when leaving the terminal (quit,
-    /// error exit, suspend). Writes only if a resize pointer was sent.
+    /// error exit, suspend). Writes only if a resize pointer was sent,
+    /// or a send failed so the shown shape is unknown.
     pub(crate) fn reset(&self, out: &mut impl Write) -> io::Result<()> {
         self.sync(out, PointerShape::Default)
     }
@@ -1000,8 +1009,8 @@ mod tests {
         assert_eq!(out, pointer_escape(PointerShape::RowResize));
     }
 
-    /// A failed write or flush leaves the tracker where it was, so the
-    /// next frame retries instead of believing the shape was shown.
+    /// A failed write or flush never counts as shown, so the next frame
+    /// retries instead of believing the shape is on screen.
     #[test]
     fn pointer_tracker_keeps_its_state_on_a_failed_write() {
         struct Broken {
@@ -1026,6 +1035,28 @@ mod tests {
         let mut out = Vec::new();
         tracker.sync(&mut out, PointerShape::ColResize).unwrap();
         assert_eq!(out, pointer_escape(PointerShape::ColResize));
+    }
+
+    /// A flush that fails after the write may still have shown the
+    /// resize pointer: the reset on exit must send the default anyway.
+    #[test]
+    fn pointer_reset_after_a_failed_send_always_writes() {
+        struct FlushFails;
+        impl Write for FlushFails {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("gone"))
+            }
+        }
+        let tracker = PointerTracker::new();
+        assert!(tracker
+            .sync(&mut FlushFails, PointerShape::RowResize)
+            .is_err());
+        let mut out = Vec::new();
+        tracker.reset(&mut out).unwrap();
+        assert_eq!(out, pointer_escape(PointerShape::Default));
     }
 
     #[test]
