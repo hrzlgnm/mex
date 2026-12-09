@@ -266,7 +266,8 @@ devices, CNAME/NS targets, IPv4, link-local and unique-local addresses.
 
   When Answers or Questions hold more rows than fit, the top border
   reads `↑ N more` for rows scrolled off above and the bottom border
-  `↓ N more` for rows below.
+  `↓ N more` for rows below, where the border has room (the pane title
+  comes first).
 - **Right bottom — Hex.** Wire bytes of the selected record or question
   packet, falling back to the service's latest packet. `Tab` focuses it
   for scrolling.
