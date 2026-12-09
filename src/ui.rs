@@ -634,12 +634,15 @@ fn draw_scroll_cues(
         let line = Line::from(text).right_aligned();
         (line.width() <= room).then_some(line)
     };
+    // A table with no room for rows keeps whatever offset it had, even
+    // past a list that has since shrunk: count only rows that exist.
+    let above = offset.min(heights.len());
     let below = rows_below(heights, offset, viewport);
     let mut cues = Block::default().title_style(style);
-    if offset > 0 {
+    if above > 0 {
         // One column of border between the title and the cue.
         let room = between.saturating_sub(title_width + 1);
-        if let Some(line) = cue(format!(" ↑ {offset} more "), room) {
+        if let Some(line) = cue(format!(" ↑ {above} more "), room) {
             cues = cues.title_top(line);
         }
     }

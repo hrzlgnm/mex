@@ -320,3 +320,42 @@ fn a_one_line_pane_shows_no_cue() {
         "{again:#?}"
     );
 }
+
+/// A two-line pane has no room for rows, so its table keeps whatever
+/// offset it had: once every question ages out, no `↑` may count rows
+/// that no longer exist.
+#[test]
+fn an_emptied_two_line_pane_shows_no_top_cue() {
+    use super::question_window::{age_questions, PAST_WINDOW};
+    use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    let mut app = tall_questions();
+    questions(&app, HEIGHT);
+    let rect = app.layout.questions_rect.get();
+    for _ in 0..10 {
+        app.handle_mouse(&MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: rect.x + 5,
+            row: rect.y + 3,
+            modifiers: KeyModifiers::empty(),
+        });
+    }
+    // A click on an Answers record: the Questions viewport stays where
+    // the wheel left it, unfitted.
+    assert!(top_cue(&questions(&app, HEIGHT)).is_some());
+    let answers = app.layout.answers_rect.get();
+    app.handle_mouse(&mouse_down(answers.x + 5, answers.y + 3));
+    assert!(matches!(
+        app.selected_detail_entry(),
+        Some(DetailEntry::Record(_))
+    ));
+    assert!(top_cue(&questions(&app, HEIGHT)).is_some());
+    // A nine-line terminal leaves Questions two lines tall.
+    assert_eq!(questions(&app, 9).len(), 2);
+    for i in 0..30 {
+        age_questions(&mut app, querier(i), PAST_WINDOW);
+    }
+    app.evict_expired();
+    let lines = questions(&app, 9);
+    assert_eq!(top_cue(&lines), None, "{lines:#?}");
+    assert_eq!(bottom_cue(&lines), None, "{lines:#?}");
+}
