@@ -87,14 +87,14 @@ pub fn try_restore(initialized: bool) -> io::Result<()> {
         return Ok(());
     }
     // Hand the shell back its default pointer first: a resize pointer
-    // sent over a seam would outlive mex otherwise. A failed reset must
-    // not skip the rest of the teardown, so its error waits until the
-    // terminal is restored.
+    // sent over a seam would outlive mex otherwise. Every step runs even
+    // when an earlier one failed, so one failure can't leave raw mode or
+    // the alternate screen behind; the first error is returned after.
     let pointer = POINTER.reset(&mut io::stdout());
-    disable_raw_mode()?;
-    execute!(io::stdout(), DisableFocusChange, DisableMouseCapture)?;
-    execute!(io::stdout(), LeaveAlternateScreen)?;
-    pointer
+    let raw = disable_raw_mode();
+    let modes = execute!(io::stdout(), DisableFocusChange, DisableMouseCapture);
+    let screen = execute!(io::stdout(), LeaveAlternateScreen);
+    pointer.and(raw).and(modes).and(screen)
 }
 
 /// OSC 22 pointer-shape request (#691), with names from the standard
