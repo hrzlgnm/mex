@@ -1802,7 +1802,10 @@ impl App {
                 // it also keeps the cursor on its row.
                 let found = self.prepare_draw();
                 terminal.draw(|f| ui::draw_with_findings(f, self, &found))?;
-                ui::sync_pointer(terminal, self.pointer_shape())?;
+                // Best effort: the pointer is only a cue, and a failed
+                // send leaves its shape unknown, so the next frame sends
+                // again. A broken stdout fails the next draw instead.
+                let _ = ui::sync_pointer(terminal, self.pointer_shape());
                 redraw.drawn(sec);
             }
 
