@@ -582,33 +582,41 @@ fn source_that_draws_wider_than_it_measures_stays_whole() {
     }
 }
 
-/// Sound marks in a message (#702) neither let the RFC reference draw
-/// over its end nor push text past the right edge, at any width.
+/// Sound marks in a message (#702) draw wider than `Span::width`
+/// measures, control characters not at all: neither lets the RFC
+/// reference draw over the message or run past the right edge, at any
+/// width.
 #[test]
-fn message_with_sound_marks_is_drawn_whole_at_every_width() {
+fn message_that_draws_unlike_it_measures_is_whole_at_every_width() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2");
-    let message = format!("{} END", "ｶﾞ".repeat(6));
-    let found = with_message(&app, anomalies::AnomalyKind::NoFlush, &message);
-    // Blanks aside: a cluster's extra cells read as spaces.
-    let expected = format!("no-flush TXT Test._http._tcp.local.: {message} (RFC 6762 §10.2, MUST)")
-        .replace(' ', "");
-    let mut heights = std::collections::BTreeSet::new();
-    for width in 80..=240 {
-        let buf = frame(&app, &found, width, 60);
-        let lines = pane_lines(&buf, app.layout.answers_rect.get());
-        let (_, block) = finding_block(&lines, "no-flush");
-        assert_eq!(
-            block.concat().replace(' ', ""),
-            expected,
-            "width {width}: {lines:#?}"
+    let marks = format!("{} END", "ｶﾞ".repeat(6));
+    for (message, drawn) in [
+        (marks.as_str(), marks.as_str()),
+        ("ab\u{7}\u{7}\u{7}cd END", "abcd END"),
+    ] {
+        let found = with_message(&app, anomalies::AnomalyKind::NoFlush, message);
+        // Blanks aside: a cluster's extra cells read as spaces.
+        let expected =
+            format!("no-flush TXT Test._http._tcp.local.: {drawn} (RFC 6762 §10.2, MUST)")
+                .replace(' ', "");
+        let mut heights = std::collections::BTreeSet::new();
+        for width in 80..=240 {
+            let buf = frame(&app, &found, width, 60);
+            let lines = pane_lines(&buf, app.layout.answers_rect.get());
+            let (_, block) = finding_block(&lines, "no-flush");
+            assert_eq!(
+                block.concat().replace(' ', ""),
+                expected,
+                "width {width}: {lines:#?}"
+            );
+            heights.insert(block.len());
+        }
+        assert!(
+            heights.contains(&1) && heights.contains(&2),
+            "on one line and wrapped: {heights:?}"
         );
-        heights.insert(block.len());
     }
-    assert!(
-        heights.contains(&1) && heights.contains(&2),
-        "on one line and wrapped: {heights:?}"
-    );
 }
 
 #[test]

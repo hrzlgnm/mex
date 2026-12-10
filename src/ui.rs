@@ -773,19 +773,15 @@ fn head_glyphs<'a>(spans: &'a [Span<'a>], room: usize) -> Vec<Glyph<'a>> {
 /// on the others (#410, #697): breaks at spaces (runs of spaces
 /// collapse, none starts a line), breaks words wider than the line
 /// between graphemes, and keeps every grapheme's style. Text that fits
-/// the first line is returned as is. At least one line.
+/// the first line keeps its spaces. Control characters, never drawn, are
+/// left out. At least one line.
 fn wrap_spans(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<Line<'static>> {
     /// A word's graphemes, each with its style.
     type Word<'a> = Vec<Glyph<'a>>;
     let (first, rest) = (first.max(1), rest.max(1));
-    // Text that fits stays exactly as it is, spaces included.
+    // Text that fits keeps its spaces as they are.
     if glyphs(spans).map(|(g, _)| glyph_width(g)).sum::<usize>() <= first {
-        return vec![Line::from(
-            spans
-                .iter()
-                .map(|s| Span::styled(s.content.to_string(), s.style))
-                .collect::<Vec<_>>(),
-        )];
+        return vec![styled_line(glyphs(spans).collect())];
     }
     // Words, each with the style of the space before it.
     let mut words: Vec<(Option<Style>, Word)> = Vec::new();
@@ -857,17 +853,15 @@ fn styled_line(glyphs: Vec<Glyph<'_>>) -> Line<'static> {
     Line::from(spans)
 }
 
-/// `spans` as a line that draws each one whole (#702). ratatui starts a
-/// span where `Span::width` ends the one before, which leaves out sound
-/// marks ([`name_width`]), so it would draw over that one's end. Spaces
-/// added to a span make up for its marks; the next span covers the rest.
-fn drawn_line(mut spans: Vec<Span<'_>>) -> Line<'_> {
-    if let Some((_, followed)) = spans.split_last_mut() {
-        for span in followed {
-            let missing = name_width(&span.content).saturating_sub(span.width());
-            if missing > 0 {
-                span.content.to_mut().push_str(&" ".repeat(missing));
-            }
+/// `spans` as a line that draws each one whole and measures as wide as
+/// it draws (#702). `Span::width`, which places the next span and sizes a
+/// title, leaves out sound marks ([`name_width`]): spaces after a span
+/// make up for its marks, and whatever follows covers the rest.
+fn padded_line(mut spans: Vec<Span<'_>>) -> Line<'_> {
+    for span in &mut spans {
+        let missing = name_width(&span.content).saturating_sub(span.width());
+        if missing > 0 {
+            span.content.to_mut().push_str(&" ".repeat(missing));
         }
     }
     Line::from(spans)
@@ -956,7 +950,7 @@ fn finding_row(
     if let Some(first) = lines.first_mut() {
         first.spans.splice(0..0, lead);
     }
-    let lines: Vec<Line> = lines.into_iter().map(|l| drawn_line(l.spans)).collect();
+    let lines: Vec<Line> = lines.into_iter().map(|l| padded_line(l.spans)).collect();
     let height = lines.len() as u16;
     let body = Cell::from(ratatui::text::Text::from(lines)).column_span(data_col as u16);
     (Row::new(vec![type_cell, body]).height(height), height)

@@ -191,10 +191,10 @@ pub(super) fn draw_questions_tab(
             || app.resize_active(DragMode::HorizUpper)
             || app.resize_active(DragMode::HorizLower),
     );
-    let title = Line::from(
+    let title = padded_line(
         std::iter::once(Span::raw(format!(" Questions: {} ", target.pane_ident())))
             .chain(title_count_spans(shown))
-            .collect::<Vec<_>>(),
+            .collect(),
     );
     let title_width = title.width();
     let table = Table::new(rows, widths)

@@ -115,7 +115,7 @@ pub(super) fn draw_hex_tab(frame: &mut Frame, area: ratatui::layout::Rect, app: 
         title
     };
     let title = if let Some(label) = selected_field_label {
-        Line::from(vec![
+        padded_line(vec![
             Span::styled(
                 format!(" {} ", label),
                 Style::default()
@@ -125,7 +125,7 @@ pub(super) fn draw_hex_tab(frame: &mut Frame, area: ratatui::layout::Rect, app: 
             Span::raw(title),
         ])
     } else {
-        Line::from(title)
+        padded_line(vec![Span::raw(title)])
     };
     let para = Paragraph::new(dump.lines)
         .scroll((offset as u16, 0))
