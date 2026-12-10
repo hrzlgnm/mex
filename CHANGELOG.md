@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.11.0](https://github.com/hrzlgnm/mex/compare/v3.10.0...v3.11.0) (2026-12-10)
+
+
+### Features
+
+* wrap Answers block findings into the empty columns to their left ([#701](https://github.com/hrzlgnm/mex/issues/701)) ([a8bf8db](https://github.com/hrzlgnm/mex/commit/a8bf8dbbfd620362dd6a1bb8c11fcd4aeba2a0fd))
+
+
+### Bug Fixes
+
+* draw text whole when a name has halfwidth sound marks ([#703](https://github.com/hrzlgnm/mex/issues/703)) ([65d2015](https://github.com/hrzlgnm/mex/commit/65d2015f4a979d9d061d8686bac39f7f0900c78e))
+
+
+### Dependencies
+
+* lock file maintenance ([#706](https://github.com/hrzlgnm/mex/issues/706)) ([be80f1e](https://github.com/hrzlgnm/mex/commit/be80f1ef3834639d2609033283526a1fb5a313de))
+* update dtolnay/rust-toolchain digest to e3de266 ([#698](https://github.com/hrzlgnm/mex/issues/698)) ([30b7f18](https://github.com/hrzlgnm/mex/commit/30b7f18d3938db4711d1f6ef552b8ebcb13fe01e))
+* update googleapis/release-please-action digest to 668c1de ([#699](https://github.com/hrzlgnm/mex/issues/699)) ([7b9921e](https://github.com/hrzlgnm/mex/commit/7b9921e3d4ef85d6446005374d958a5f4ac68d5f))
+* update taiki-e/install-action action to v2.90.18 ([#705](https://github.com/hrzlgnm/mex/issues/705)) ([daa0afa](https://github.com/hrzlgnm/mex/commit/daa0afaa64a0db338ece1142b4f12b6b60990d48))
+
 ## [3.10.0](https://github.com/hrzlgnm/mex/compare/v3.9.0...v3.10.0) (2026-12-09)
 
 
