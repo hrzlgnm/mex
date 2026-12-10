@@ -264,7 +264,11 @@ impl RawRecord {
 
     /// Seconds of TTL left; 0 once expired or flushed.
     pub fn remaining_ttl(&self) -> u32 {
-        let now = Instant::now();
+        self.remaining_ttl_at(Instant::now())
+    }
+
+    /// `remaining_ttl` as of `now`.
+    pub fn remaining_ttl_at(&self, now: Instant) -> u32 {
         if self.flushed_at().is_some_and(|at| at <= now) {
             return 0;
         }
