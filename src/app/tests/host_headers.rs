@@ -14,7 +14,7 @@ const PROXY: [u8; 4] = [192, 168, 1, 9];
 
 /// A and B shown on host.local; only B also names alt.local (its older
 /// SRV), so alt.local is an alternate target on host.local's header.
-fn two_services() -> Vec<(u64, [u8; 4], Vec<u8>)> {
+pub(super) fn two_services() -> Vec<(u64, [u8; 4], Vec<u8>)> {
     vec![
         (
             0,
@@ -42,7 +42,7 @@ fn two_services() -> Vec<(u64, [u8; 4], Vec<u8>)> {
 }
 
 /// A query for `name` A listing `known` as a known answer.
-fn query_knowing(name: &'static str, known: ResourceRecord<'static>) -> Vec<u8> {
+pub(super) fn query_knowing(name: &'static str, known: ResourceRecord<'static>) -> Vec<u8> {
     let mut p = Packet::new_query(0);
     p.questions.push(Question::new(
         Name::new_unchecked(name),

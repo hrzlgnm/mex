@@ -730,6 +730,14 @@ impl FindingFit {
             .zip(self.cols.get(to))
             .map_or(0, |(a, b)| b.right().saturating_sub(a.x) as usize)
     }
+
+    /// Cells from the start of column `from` to the start of column `to`.
+    fn offset(&self, from: usize, to: usize) -> usize {
+        self.cols
+            .get(from)
+            .zip(self.cols.get(to))
+            .map_or(0, |(a, b)| b.x.saturating_sub(a.x) as usize)
+    }
 }
 
 /// One grapheme with its style: the unit ratatui draws, so wrapping
@@ -749,16 +757,29 @@ fn glyph_width(g: &str) -> usize {
     Span::raw(g).width()
 }
 
-/// Word-wrap styled spans to `width` cells (#410): breaks at spaces
+/// The longest head of `spans` that fits `room` cells, whole graphemes
+/// only.
+fn head_glyphs<'a>(spans: &'a [Span<'a>], room: usize) -> Vec<Glyph<'a>> {
+    let mut used = 0;
+    glyphs(spans)
+        .take_while(|(g, _)| {
+            used += glyph_width(g);
+            used <= room
+        })
+        .collect()
+}
+
+/// Word-wrap styled spans to `first` cells on the first line and `rest`
+/// on the others (#410, #697): breaks at spaces
 /// (runs of spaces collapse, none starts a line), breaks words wider
 /// than the line between graphemes, and keeps every grapheme's style.
 /// Text that fits is returned as is. At least one line.
-fn wrap_spans(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
+fn wrap_spans(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<Line<'static>> {
     /// A word's graphemes, each with its style.
     type Word<'a> = Vec<Glyph<'a>>;
-    let width = width.max(1);
+    let (first, rest) = (first.max(1), rest.max(1));
     // Text that fits stays exactly as it is, spaces included.
-    if spans.iter().map(Span::width).sum::<usize>() <= width {
+    if spans.iter().map(Span::width).sum::<usize>() <= first {
         return vec![Line::from(
             spans
                 .iter()
@@ -787,6 +808,7 @@ fn wrap_spans(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Word> = Vec::new();
     let mut cur: Word = Vec::new();
     let mut used = 0;
+    let mut width = first;
     for (sep, word) in words {
         let w: usize = word.iter().map(|(g, _)| glyph_width(g)).sum();
         if !cur.is_empty() {
@@ -798,12 +820,14 @@ fn wrap_spans(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
             }
             lines.push(std::mem::take(&mut cur));
             used = 0;
+            width = rest;
         }
         for (g, style) in word {
             let gw = glyph_width(g);
             if used > 0 && used + gw > width {
                 lines.push(std::mem::take(&mut cur));
                 used = 0;
+                width = rest;
             }
             cur.push((g, style));
             used += gw;
@@ -833,16 +857,18 @@ fn styled_line(glyphs: Vec<Glyph<'_>>) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The finding text wrapped to `width`, at most `max_lines` lines; a cut
-/// finding ends in `…` so the clip shows.
+/// The finding text wrapped to `first` cells on the first line and `rest`
+/// on the others, at most `max_lines` lines; a cut finding ends in `…` so
+/// the clip shows.
 fn finding_lines(
     a: &Anomaly,
     identity_count: &std::collections::HashMap<(String, u16), usize>,
-    width: usize,
+    first: usize,
+    rest: usize,
     max_lines: usize,
 ) -> Vec<Line<'static>> {
     let text = finding_text(a, identity_count);
-    let mut lines = wrap_spans(&text.spans, width);
+    let mut lines = wrap_spans(&text.spans, first, rest);
     let max_lines = max_lines.max(1);
     if lines.len() > max_lines {
         lines.truncate(max_lines);
@@ -852,14 +878,8 @@ fn finding_lines(
             .last()
             .map(|(_, s)| s)
             .unwrap_or_default();
-        let room = width.max(1) - 1;
-        let mut used = 0;
-        let mut kept: Vec<Glyph<'_>> = glyphs(&last.spans)
-            .take_while(|(g, _)| {
-                used += glyph_width(g);
-                used <= room
-            })
-            .collect();
+        let width = if lines.is_empty() { first } else { rest };
+        let mut kept = head_glyphs(&last.spans, width.max(1) - 1);
         kept.push(("…", style));
         let cut = styled_line(kept);
         lines.push(cut);
@@ -867,9 +887,11 @@ fn finding_lines(
     lines
 }
 
-/// Child row for one finding: icon in the type column, the announcer or
-/// querier in the source column, the finding text in the data column,
-/// wrapped to the width it spans (#410). Returns the row and its height.
+/// Child row for one finding, wrapped to the width it spans (#410): from
+/// the second column to the end. A finding with no parent row above it
+/// puts its icon in the type column and indents its first line (#697):
+/// the announcer in the source column, the text in the data column; the
+/// other lines use the whole span. Returns the row and its height.
 fn finding_row(
     a: &Anomaly,
     identity_count: &std::collections::HashMap<(String, u16), usize>,
@@ -879,40 +901,50 @@ fn finding_row(
     under_parent: bool,
     fit: &FindingFit,
 ) -> (Row<'static>, u16) {
-    let text = |from: usize| {
-        let lines = finding_lines(a, identity_count, fit.span(from, data_col), fit.max_lines);
-        let height = lines.len() as u16;
-        (ratatui::text::Text::from(lines), height)
-    };
-    if under_parent {
+    let (icon, lead, text_col) = if under_parent {
         // Under its record or question (#266): the parent row already
-        // shows the source and carries the severity mark, so the text
-        // alone runs from the second column to the end.
-        let (body, height) = text(1);
-        let row = Row::new(vec![
-            Cell::from(""),
-            Cell::from(body).column_span(data_col as u16),
-        ]);
-        return (row.height(height), height);
-    }
-    let mut cells: Vec<Cell<'static>> = (0..=data_col).map(|_| Cell::from("")).collect();
-    cells[0] = Cell::from(Line::from(vec![Span::raw("  "), level_icon(a.severity)]));
-    let Some(src) = a.source.as_deref() else {
-        // Unsourced findings (e.g. `conflicting-answers`, whose message
-        // names every responder) take the empty source column too, so
-        // their long text isn't clipped to the data column.
-        let (body, height) = text(source_col);
-        cells.truncate(source_col);
-        cells.push(Cell::from(body).column_span((data_col - source_col + 1) as u16));
-        return (Row::new(cells).height(height), height);
+        // shows the source and carries the severity mark.
+        (Cell::from(""), Vec::new(), 1)
+    } else {
+        let icon = Cell::from(Line::from(vec![Span::raw("  "), level_icon(a.severity)]));
+        let mut lead = vec![Span::raw(" ".repeat(fit.offset(1, source_col)))];
+        let text_col = match a.source.as_deref() {
+            // No parent row names the responder here (`service` / `host`
+            // blocks, `(unattributed)`): name it, device included (#246).
+            Some(src) => {
+                let source = Span::styled(
+                    named(src.to_string(), book.resolve_label(src)),
+                    Style::default().fg(Color::Gray),
+                );
+                // Cut at the column's edge, as its own cell would be.
+                let source = styled_line(head_glyphs(&[source], fit.width(source_col)));
+                let gap = fit
+                    .offset(source_col, data_col)
+                    .saturating_sub(source.width());
+                lead.extend(source.spans);
+                lead.push(Span::raw(" ".repeat(gap)));
+                data_col
+            }
+            // Unsourced findings (e.g. `conflicting-answers`, whose
+            // message names every responder) start in the empty source
+            // column.
+            None => source_col,
+        };
+        (icon, lead, text_col)
     };
-    // No parent row names the responder here (`service` / `host`
-    // blocks, `(unattributed)`): name it, device included (#246).
-    let source = named(src.to_string(), book.resolve_label(src));
-    let (body, height) = text(data_col);
-    cells[source_col] = Cell::from(source).style(Style::default().fg(Color::Gray));
-    cells[data_col] = Cell::from(body);
-    (Row::new(cells).height(height), height)
+    let mut lines = finding_lines(
+        a,
+        identity_count,
+        fit.span(text_col, data_col),
+        fit.span(1, data_col),
+        fit.max_lines,
+    );
+    if let Some(first) = lines.first_mut() {
+        first.spans.splice(0..0, lead);
+    }
+    let height = lines.len() as u16;
+    let body = Cell::from(ratatui::text::Text::from(lines)).column_span(data_col as u16);
+    (Row::new(vec![icon, body]).height(height), height)
 }
 
 /// `label (Name)`, or the label alone when no device is named (#246).
@@ -1430,43 +1462,60 @@ mod tests {
     #[test]
     fn wrap_spans_breaks_at_spaces_and_fits_exactly() {
         let spans = [Span::raw("ab cd  ef")];
-        assert_eq!(texts(&wrap_spans(&spans, 5)), ["ab cd", "ef"]);
-        assert_eq!(texts(&wrap_spans(&spans, 4)), ["ab", "cd", "ef"]);
+        assert_eq!(texts(&wrap_spans(&spans, 5, 5)), ["ab cd", "ef"]);
+        assert_eq!(texts(&wrap_spans(&spans, 4, 4)), ["ab", "cd", "ef"]);
         // Fitting text is left alone, double space included.
-        assert_eq!(texts(&wrap_spans(&spans, 20)), ["ab cd  ef"]);
-        assert_eq!(texts(&wrap_spans(&spans, 9)), ["ab cd  ef"]);
-        assert_eq!(texts(&wrap_spans(&[], 5)), [""]);
+        assert_eq!(texts(&wrap_spans(&spans, 20, 20)), ["ab cd  ef"]);
+        assert_eq!(texts(&wrap_spans(&spans, 9, 9)), ["ab cd  ef"]);
+        assert_eq!(texts(&wrap_spans(&[], 5, 5)), [""]);
         // Trailing spaces end no line; only spaces wrap to one empty line.
-        assert_eq!(texts(&wrap_spans(&[Span::raw("ab cd  ")], 3)), ["ab", "cd"]);
-        assert_eq!(texts(&wrap_spans(&[Span::raw("      ")], 3)), [""]);
+        assert_eq!(
+            texts(&wrap_spans(&[Span::raw("ab cd  ")], 3, 3)),
+            ["ab", "cd"]
+        );
+        assert_eq!(texts(&wrap_spans(&[Span::raw("      ")], 3, 3)), [""]);
     }
 
     #[test]
     fn wrap_spans_breaks_long_words_and_survives_tiny_widths() {
         let spans = [Span::raw("abcdefg h")];
-        assert_eq!(texts(&wrap_spans(&spans, 3)), ["abc", "def", "g h"]);
-        assert_eq!(texts(&wrap_spans(&spans, 0)).len(), 8);
-        assert_eq!(texts(&wrap_spans(&spans, 1)).len(), 8);
+        assert_eq!(texts(&wrap_spans(&spans, 3, 3)), ["abc", "def", "g h"]);
+        assert_eq!(texts(&wrap_spans(&spans, 0, 0)).len(), 8);
+        assert_eq!(texts(&wrap_spans(&spans, 1, 1)).len(), 8);
+    }
+
+    #[test]
+    fn wrap_spans_gives_the_first_line_its_own_width() {
+        let spans = [Span::raw("ab cd ef gh")];
+        assert_eq!(texts(&wrap_spans(&spans, 2, 8)), ["ab", "cd ef gh"]);
+        assert_eq!(texts(&wrap_spans(&spans, 5, 8)), ["ab cd", "ef gh"]);
+        // It would fit the other lines, not the first: still wrapped.
+        assert_eq!(texts(&wrap_spans(&spans, 5, 20)), ["ab cd", "ef gh"]);
+        // A word wider than the first line fills it, then the next.
+        assert_eq!(
+            texts(&wrap_spans(&[Span::raw("abcdefghi j")], 3, 8)),
+            ["abc", "defghi j"]
+        );
     }
 
     #[test]
     fn wrap_spans_measures_wide_chars_by_cells() {
         // `日` takes two cells: three fit in six, not in five.
         let spans = [Span::raw("日日日")];
-        assert_eq!(texts(&wrap_spans(&spans, 6)), ["日日日"]);
-        assert_eq!(texts(&wrap_spans(&spans, 5)), ["日日", "日"]);
+        assert_eq!(texts(&wrap_spans(&spans, 6, 6)), ["日日日"]);
+        assert_eq!(texts(&wrap_spans(&spans, 5, 5)), ["日日", "日"]);
     }
 
     #[test]
     fn wrap_spans_measures_and_keeps_whole_graphemes() {
         // `❤️` is `❤` plus a variation selector: two cells as drawn,
         // though its chars measure one. `b` must move to the next line.
-        let lines = wrap_spans(&[Span::raw("a❤️b")], 3);
+        let lines = wrap_spans(&[Span::raw("a❤️b")], 3, 3);
         assert_eq!(texts(&lines), ["a❤️", "b"]);
         assert!(lines.iter().all(|l| l.width() <= 3));
         // A ZWJ family is one grapheme: never split.
         let family = "👩\u{200d}👩\u{200d}👧";
-        let lines = wrap_spans(&[Span::raw(format!("ab{family}"))], 3);
+        let lines = wrap_spans(&[Span::raw(format!("ab{family}"))], 3, 3);
         assert_eq!(texts(&lines), ["ab".to_string(), family.to_string()]);
     }
 
@@ -1478,12 +1527,12 @@ mod tests {
             Span::styled("kind: msg", white),
             Span::styled(" (RFC 1)", gray),
         ];
-        let lines = wrap_spans(&spans, 9);
+        let lines = wrap_spans(&spans, 9, 9);
         assert_eq!(texts(&lines), ["kind: msg", "(RFC 1)"]);
         assert_eq!(lines[0].spans, [Span::styled("kind: msg", white)]);
         assert_eq!(lines[1].spans, [Span::styled("(RFC 1)", gray)]);
         // On one line the separator keeps the suffix's style.
-        let one = wrap_spans(&spans, 40);
+        let one = wrap_spans(&spans, 40, 40);
         assert_eq!(
             one[0].spans,
             [

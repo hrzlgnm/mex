@@ -188,7 +188,7 @@ fn answers_name_foreign_responders_only() {
     let lines = answers_text(&app);
     let foreign = lines
         .iter()
-        .find(|l| l.contains("fd00::ca0e:14ff:feff:416"))
+        .find(|l| l.starts_with("│AAAA") && l.contains("fd00::ca0e:14ff:feff:416"))
         .unwrap();
     assert!(foreign.contains("(FritzBoxRepeater)"), "{foreign}");
     let txt = lines

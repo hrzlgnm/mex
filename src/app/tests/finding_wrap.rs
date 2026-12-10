@@ -59,6 +59,29 @@ fn finding_block(lines: &[String], head: &str) -> (usize, Vec<String>) {
     (first, block)
 }
 
+/// The finding without a record row above it (#697) starting at the
+/// line holding `head`: that line from `head` on, then every following
+/// line that is blank up to the TTL column and starts text there.
+fn parentless_block(lines: &[String], head: &str) -> (usize, Vec<String>) {
+    let first = lines.iter().position(|l| l.contains(head)).expect(head);
+    let ttl = col(&lines[1], "TTL");
+    let from = |l: &String, start: usize| -> String {
+        let text: String = l.chars().skip(start).collect();
+        text.trim_end_matches(['│', '┃', ' ']).to_string()
+    };
+    let mut block = vec![from(&lines[first], col(&lines[first], head))];
+    block.extend(
+        lines[first + 1..]
+            .iter()
+            .take_while(|l| {
+                let blank = l.chars().skip(1).take(ttl - 1).all(|c| c == ' ');
+                blank && l.chars().nth(ttl).is_some_and(|c| c != ' ')
+            })
+            .map(|l| from(l, ttl)),
+    );
+    (first, block)
+}
+
 #[test]
 fn long_record_finding_wraps_under_its_row() {
     let mut app = App::new().unwrap();
@@ -97,17 +120,23 @@ fn sourced_block_finding_keeps_its_source_on_the_first_line() {
     let found = with_message(&app, anomalies::AnomalyKind::UnicastStyleResponse, LONG);
     let buf = frame(&app, &found, 160, 80);
     let lines = pane_lines(&buf, app.layout.answers_rect.get());
-    let (first, block) = finding_block(&lines, "unicast-style-response");
+    let (first, block) = parentless_block(&lines, "unicast-style-response");
     assert!(block.len() > 1, "{lines:#?}");
-    assert!(
-        lines[first].contains(BOX_V4),
-        "source on line one: {lines:#?}"
+    // Line one: source in SOURCE, text in RDATA.
+    assert_eq!(
+        col(&lines[first], BOX_V4),
+        col(&lines[1], "SOURCE"),
+        "{lines:#?}"
     );
-    // The text stays in RDATA; later lines leave SOURCE blank.
-    let rdata = col(&lines[1], "RDATA");
     assert_eq!(
         col(&lines[first], "unicast-style-response"),
-        rdata,
+        col(&lines[1], "RDATA"),
+        "{lines:#?}"
+    );
+    // The rest runs from TTL, with nothing lost at the breaks.
+    assert_eq!(
+        block.join(" "),
+        format!("unicast-style-response TYPE6 fritz.box.: {LONG} (RFC 6762 §3)"),
         "{lines:#?}"
     );
     assert!(!lines[first + 1].contains(BOX_V4), "{lines:#?}");
@@ -438,16 +467,107 @@ fn unsourced_block_finding_wraps_across_source_and_data() {
     let found = with_message(&app, anomalies::AnomalyKind::ConflictingAnswers, LONG);
     let buf = frame(&app, &found, 140, 60);
     let lines = pane_lines(&buf, app.layout.answers_rect.get());
-    let (_, block) = finding_block(&lines, "conflicting-answers");
+    let (first, block) = parentless_block(&lines, "conflicting-answers");
     assert!(block.len() > 1, "{lines:#?}");
-    assert!(block.join(" ").contains("zulu-end (RFC"), "{lines:#?}");
+    assert!(
+        block
+            .join(" ")
+            .ends_with(&format!(": {LONG} (RFC 6762 §9)")),
+        "nothing lost: {lines:#?}"
+    );
     // Starts in SOURCE, so it is wider than RDATA alone.
-    let source_col = col(&lines[1], "SOURCE");
-    let head = lines
-        .iter()
-        .find(|l| l.contains("conflicting-answers"))
-        .unwrap();
-    assert_eq!(col(head, "conflicting-answers"), source_col, "{lines:#?}");
+    assert_eq!(
+        col(&lines[first], "conflicting-answers"),
+        col(&lines[1], "SOURCE"),
+        "{lines:#?}"
+    );
+}
+
+/// A host block holding a sourced `known-answer-ignored` with `msg`.
+fn ignored_known_answer(msg: &str) -> (App, Vec<anomalies::Anomaly>) {
+    use super::host_headers::{query_knowing, two_services};
+    use super::host_rate::{a, replay, response, HOST, QUERIER};
+    let host = || a("host.local", HOST, 120);
+    let mut packets = two_services();
+    packets.extend([
+        (1200, QUERIER, query_knowing("host.local", host())),
+        (1220, HOST, response(vec![host()])),
+    ]);
+    let mut app = replay(&packets, false);
+    // The replay's summary popup would cover the pane.
+    app.status_msg = None;
+    select_instance(&mut app, "A");
+    let found = with_message(&app, anomalies::AnomalyKind::KnownAnswerIgnored, msg);
+    (app, found)
+}
+
+#[test]
+fn host_block_finding_uses_the_empty_columns_with_and_without_sect() {
+    let (app, found) = ignored_known_answer(LONG);
+    for (width, sect) in [(90, false), (170, true)] {
+        let buf = frame(&app, &found, width, 60);
+        let lines = pane_lines(&buf, app.layout.answers_rect.get());
+        assert_eq!(lines[1].contains("SECT"), sect, "{lines:#?}");
+        let (first, block) = parentless_block(&lines, "known-answer-ignored");
+        let rdata = col(&lines[1], "RDATA");
+        assert_eq!(col(&lines[first], "known-answer-ignored"), rdata);
+        // SOURCE may cut the interface and device behind the address.
+        assert_eq!(
+            col(&lines[first], "192.168.1.7:5353"),
+            col(&lines[1], "SOURCE")
+        );
+        let text = block.join(" ");
+        assert!(text.contains(LONG), "nothing lost: {lines:#?}");
+        assert!(text.ends_with(')'), "RFC suffix last: {lines:#?}");
+        // RDATA alone can't hold it in as few lines.
+        let rdata_width = lines[1].chars().count() - 1 - rdata;
+        assert!(
+            block.len() < text.chars().count().div_ceil(rdata_width),
+            "{lines:#?}"
+        );
+    }
+}
+
+#[test]
+fn short_block_finding_stays_one_line() {
+    let (app, found) = ignored_known_answer("short");
+    let buf = frame(&app, &found, 200, 60);
+    let lines = pane_lines(&buf, app.layout.answers_rect.get());
+    let (first, block) = parentless_block(&lines, "known-answer-ignored");
+    assert_eq!(block.len(), 1, "{lines:#?}");
+    assert!(block[0].contains(": short (RFC 6762"), "{lines:#?}");
+    assert_eq!(
+        col(&lines[first], "known-answer-ignored"),
+        col(&lines[1], "RDATA"),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn block_finding_taller_than_the_pane_is_cut_with_an_ellipsis() {
+    let (mut app, found) = ignored_known_answer(&[LONG; 12].join(" "));
+    // Scrolled past the `srvc` and `host` rows: the finding is on top.
+    app.view_state.detail_free_scroll = true;
+    let mut drawn = std::collections::BTreeSet::new();
+    for h in 8..24 {
+        app.layout.detail_offset.set(2);
+        let buf = frame(&app, &found, 100, h);
+        let lines = pane_lines(&buf, app.layout.answers_rect.get());
+        // Borders and header; the cut leaves a line for a parent row.
+        let viewport = lines.len().saturating_sub(3);
+        if viewport < 2 {
+            continue;
+        }
+        let (_, block) = parentless_block(&lines, "known-answer-");
+        assert_eq!(block.len(), viewport - 1, "height {h}: {lines:#?}");
+        assert!(
+            block.last().unwrap().ends_with('…'),
+            "height {h}: cut shows: {lines:#?}"
+        );
+        drawn.insert(block.len());
+    }
+    // Both cuts: on the indented first line and on a full-width one.
+    assert!(drawn.contains(&1) && drawn.len() > 1, "{drawn:?}");
 }
 
 /// A wrapped finding is one row for the scroll cue (#695), however many
