@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.11.1](https://github.com/hrzlgnm/mex/compare/v3.11.0...v3.11.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* report ttl-mismatch only for Service Type Enumeration PTRs ([#708](https://github.com/hrzlgnm/mex/issues/708)) ([c191969](https://github.com/hrzlgnm/mex/commit/c19196902fa3a0245773387b8af7e0e126726e25))
+
 ## [3.11.0](https://github.com/hrzlgnm/mex/compare/v3.10.0...v3.11.0) (2026-12-10)
 
 
