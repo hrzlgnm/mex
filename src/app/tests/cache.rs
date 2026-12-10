@@ -810,3 +810,25 @@ fn shared_ptrs_with_the_flush_bit_supersede_nothing() {
         assert!(first_row.is_live_at(later), "{owner}");
     }
 }
+
+#[test]
+fn an_interface_lost_within_the_grace_flushes_first_and_the_row_reads_expired() {
+    // The old TXT is due to be superseded one second after the update,
+    // but its interface goes away half a second in: the earlier flush
+    // wins, so it lapsed by topology change (§10.4), not replaced.
+    let mut cache = RecordCache::default();
+    let mut old = backdated(txt_for("st=0"), 300);
+    old.iface = "wlan0".to_string();
+    cache.insert(&old);
+    let mut new = txt_for("st=1");
+    new.iface = "wlan0".to_string();
+    cache.insert(&new);
+    let lost = new.received_at + Duration::from_millis(500);
+    cache.flush_on_topology_change("wlan0", None, lost);
+    let rows = cache.instance_rows("Test._http._tcp.local.");
+    let old = rows.iter().find(|r| r.rdata == "st=0").unwrap();
+    assert!(old.cache_flushed_at.is_some() && old.topology_flushed_at.is_some());
+    assert_eq!(old.flushed_at(), Some(lost));
+    assert!(!old.is_live_at(lost));
+    assert!(!old.is_superseded_at(lost + Duration::from_secs(2)));
+}
