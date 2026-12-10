@@ -469,7 +469,7 @@ pub(super) fn detail_table_rows<'a>(
                 // rather than a separator filling the cell.
                 let tag_w = owner_tag_width(fit.width(source_col + 1));
                 cells.push(Cell::from(match target.owner_tag(rec) {
-                    Some(tag) if tag_w > 0 => Line::from(vec![
+                    Some(tag) if tag_w > 0 => drawn_line(vec![
                         Span::raw(head_fit(&tag, tag_w)),
                         Span::styled(" › ", Style::default().fg(Color::DarkGray)),
                         Span::raw(rdata),

@@ -240,6 +240,27 @@ fn a_narrow_rdata_column_keeps_room_for_rdata_after_the_tag() {
     }
 }
 
+/// A sound mark (`ﾞ`) draws in a cell `Span::width` leaves out (#702):
+/// the separator still starts after the tag, not over its end.
+#[test]
+fn an_owner_tag_with_sound_marks_is_drawn_whole() {
+    let srv_to = |target: &str, source: &str| {
+        let rdata = format!("0 0 80 {target}");
+        let mut srv = raw_record("Test._http._tcp.local.", rtype::SRV, "SRV", &rdata, 120);
+        srv.source = source.parse().unwrap();
+        srv
+    };
+    let marked = srv_to("ｶﾞｶﾞ-nas.local.", "192.168.1.3:5353");
+    let mut a = raw_record("ｶﾞｶﾞ-nas.local.", rtype::A, "A", "192.168.1.3", 120);
+    a.source = marked.source;
+    // The header names the last target, so the marked one is tagged.
+    let last = srv_to("other.local.", "192.168.1.4:5353");
+    let cells = rdata_cells(&service_with(&[marked, a, last]));
+    // Blanks aside: a cluster's extra cells read as spaces.
+    let row = cell(&cells, " 192.168.1.3").0.replace(' ', "");
+    assert_eq!(row, "ｶﾞｶﾞ-nas.local›192.168.1.3", "{cells:#?}");
+}
+
 #[test]
 fn an_owner_in_another_letter_case_is_tagged() {
     let aaaa = raw_record("TEST.local.", rtype::AAAA, "AAAA", "fd00::1", 120);
