@@ -71,6 +71,10 @@ impl App {
             topology_flushed_secs: rec
                 .topology_flushed_at
                 .map(|at| Instant::now().saturating_duration_since(at).as_secs()),
+            cache_flushed_secs: rec
+                .cache_flushed_at
+                .filter(|_| rec.is_superseded_at(Instant::now()))
+                .map(|at| Instant::now().saturating_duration_since(at).as_secs()),
         }
     }
 

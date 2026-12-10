@@ -380,6 +380,21 @@ terms where they exist, mex's own marked there.
   enumeration and browse send of an interface startup begun because the
   interface became usable (RFC 6762 §5.4, #533); everything else is QM.
   A QU send is never stood in for by a duplicate question.
+* Cache flush (RFC 6762 §10.2, #710): `RecordCache::insert` files a
+  record with the cache-flush bit (TTL > 0) after marking its source's
+  live rows of the same name and type with other rdata, on the same
+  ingress interface and received more than one second earlier,
+  superseded as of one second after it arrived
+  (`RawRecord::cache_flushed_at`). Scoped to the sender on purpose,
+  narrower than §10.2: other responders' rows stay live, so
+  `conflicting-answers` (#247) still sees both. Instance and host
+  stores only (reverse PTRs included); shared PTRs (PTR and subtype
+  stores) never supersede, since §10.2 forbids the bit on them and
+  `shared-flush` reports it. `RawRecord::flushed_at`, the earlier of
+  both flushes, is what every liveness and TTL accessor reads; the TTL
+  cell reads `old` (dark gray) and the dump `cache_flushed_secs` only
+  while `is_superseded_at` (the cache flush came first). A row the
+  source sends again with the same rdata is refreshed in place, live.
 * Topology-change flush (RFC 6762 §10.4, #533): an interface that
   leaves the usable set (seen at the eviction pass after an interface
   refresh, within the `-i` selection) flushes every live cached record

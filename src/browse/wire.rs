@@ -361,6 +361,7 @@ pub(super) fn record_row(
         trigger: None,
         rdata_digest: (!in_scope).then(|| opaque_digest(&rec.rdata)),
         topology_flushed_at: None,
+        cache_flushed_at: None,
     }
 }
 
@@ -403,6 +404,7 @@ pub(super) fn question_row(q: &Question<'_>, ing: Ingress<'_>) -> RawRecord {
         trigger: None,
         rdata_digest: None,
         topology_flushed_at: None,
+        cache_flushed_at: None,
     }
 }
 

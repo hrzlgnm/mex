@@ -244,7 +244,8 @@ devices, CNAME/NS targets, IPv4, link-local and unique-local addresses.
   `›`, `_printer › …`. A tag longer than 32 cells (or half a narrow rdata column) ends in `…`. Multi-pair TXT records
   expand into unlabeled child rows. Records announced by this host are
   highlighted; goodbye (TTL 0) records show `bye` (dimmed, dark gray: a clean
-  withdrawal) and expired ones `exp` (red) in TTL. Only the mDNS
+  withdrawal), records their responder replaced with a newer cache-flush
+  record `old` (dimmed too), and expired ones `exp` (red) in TTL. Only the mDNS
   answer types A, AAAA, NS, CNAME, PTR, TXT, SRV, NSEC and HINFO become
   rows; see [Out-of-scope types](#out-of-scope-types). An address family
   the service's own responder denies with an NSEC (e.g. an IPv4-only

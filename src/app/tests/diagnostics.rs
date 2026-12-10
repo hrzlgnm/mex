@@ -159,6 +159,7 @@ fn packet_diagnostics_counts_goodbyes_and_qu() {
             trigger: None,
             rdata_digest: None,
             topology_flushed_at: None,
+            cache_flushed_at: None,
         }],
         query_kas: vec![ptr_record(120)],
         query_authority: Vec::new(),

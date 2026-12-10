@@ -590,3 +590,223 @@ fn a_reverse_ptr_names_no_instance() {
         .is_empty());
     assert!(cache.instance_ptrs("host", "local").is_empty());
 }
+
+fn flushing(mut rec: browse::RawRecord) -> browse::RawRecord {
+    rec.flush_bit = true;
+    rec
+}
+
+fn txt_for(rdata: &str) -> browse::RawRecord {
+    flushing(raw_record(
+        "Test._http._tcp.local.",
+        rtype::TXT,
+        "TXT",
+        rdata,
+        4500,
+    ))
+}
+
+#[test]
+fn a_cache_flush_record_supersedes_its_sources_older_rdata_a_second_later() {
+    // RFC 6762 §10.2 (#710): the old TXT lapses one second after the new
+    // one arrived, and stays listed (#531).
+    let mut cache = RecordCache::default();
+    cache.insert(&backdated(txt_for("st=0"), 300));
+    let new = txt_for("st=1");
+    cache.insert(&new);
+    let rows = cache.instance_rows("Test._http._tcp.local.");
+    assert_eq!(rows.len(), 2);
+    let (old, current) = (rows[0], rows[1]);
+    assert_eq!(old.rdata, "st=0");
+    let at = new.received_at;
+    assert!(old.is_live_at(at), "kept through the one-second grace");
+    assert!(!old.is_live_at(at + Duration::from_millis(1001)));
+    assert!(old.is_superseded_at(at + Duration::from_millis(1001)));
+    assert!(current.is_live_at(at + Duration::from_secs(10)));
+    assert!(!current.is_superseded_at(at + Duration::from_secs(10)));
+}
+
+/// The live state, one and a half seconds after `at`, of the first row
+/// whose rdata is `rdata`.
+fn live_later(rows: &[&browse::RawRecord], rdata: &str, at: Instant) -> bool {
+    rows.iter()
+        .find(|r| r.rdata == rdata)
+        .unwrap()
+        .is_live_at(at + Duration::from_millis(1500))
+}
+
+#[test]
+fn a_cache_flush_supersedes_only_its_own_sources_rows_on_its_interface() {
+    let mut cache = RecordCache::default();
+    cache.insert(&backdated(
+        from_source(txt_for("other=source"), "192.168.1.9"),
+        300,
+    ));
+    cache.insert(&backdated(on_iface(txt_for("other=iface"), 3), 300));
+    let new = txt_for("st=1");
+    cache.insert(&new);
+    let rows = cache.instance_rows("Test._http._tcp.local.");
+    assert!(
+        live_later(&rows, "other=source", new.received_at),
+        "#247 keeps both responders"
+    );
+    assert!(
+        live_later(&rows, "other=iface", new.received_at),
+        "§10.2 is per interface"
+    );
+}
+
+#[test]
+fn records_within_the_grace_without_the_bit_or_saying_goodbye_supersede_nothing() {
+    // A burst: several AAAA of one host within a second all stay live.
+    let mut cache = RecordCache::default();
+    let aaaa = |addr: &str| flushing(raw_record("host.local.", rtype::AAAA, "AAAA", addr, 120));
+    let mut first = aaaa("fe80::1");
+    first.received_at = Instant::now() - Duration::from_millis(500);
+    cache.insert(&first);
+    let second = aaaa("fe80::2");
+    cache.insert(&second);
+    let rows = cache.host_rows("host.local");
+    assert!(
+        live_later(&rows, "fe80::1", second.received_at),
+        "within the one-second grace"
+    );
+
+    // No flush bit: nothing superseded.
+    let mut cache = RecordCache::default();
+    cache.insert(&backdated(txt_for("st=0"), 300));
+    let mut plain = txt_for("st=1");
+    plain.flush_bit = false;
+    cache.insert(&plain);
+    let rows = cache.instance_rows("Test._http._tcp.local.");
+    assert!(live_later(&rows, "st=0", plain.received_at));
+
+    // A goodbye for other rdata supersedes nothing either.
+    let mut cache = RecordCache::default();
+    cache.insert(&backdated(txt_for("st=0"), 300));
+    let mut bye = txt_for("st=1");
+    bye.ttl = 0;
+    cache.insert(&bye);
+    let rows = cache.instance_rows("Test._http._tcp.local.");
+    assert!(live_later(&rows, "st=0", bye.received_at));
+}
+
+#[test]
+fn a_re_announcement_refreshes_in_place_and_revives_a_superseded_row() {
+    let mut cache = RecordCache::default();
+    cache.insert(&backdated(txt_for("st=0"), 300));
+    cache.insert(&backdated(txt_for("st=1"), 100));
+    // The device switches back: st=0 again, which supersedes st=1 and
+    // refreshes the st=0 row in place, live again.
+    let back = txt_for("st=0");
+    cache.insert(&back);
+    let rows = cache.instance_rows("Test._http._tcp.local.");
+    assert_eq!(rows.len(), 2, "identities unchanged");
+    assert!(live_later(&rows, "st=0", back.received_at));
+    assert!(!live_later(&rows, "st=1", back.received_at));
+}
+
+#[test]
+fn unique_types_and_reverse_ptrs_are_superseded() {
+    let cases = [
+        (
+            "Test._http._tcp.local.",
+            rtype::SRV,
+            "SRV",
+            "0 0 80 old.local.",
+            "0 0 81 new.local.",
+        ),
+        (
+            "Test._http._tcp.local.",
+            rtype::NSEC,
+            "NSEC",
+            "Test._http._tcp.local. TXT SRV",
+            "Test._http._tcp.local. TXT SRV A",
+        ),
+        ("host.local.", rtype::A, "A", "192.168.1.20", "192.168.1.21"),
+        ("host.local.", rtype::AAAA, "AAAA", "fe80::1", "fe80::2"),
+        (
+            "host.local.",
+            rtype::NSEC,
+            "NSEC",
+            "host.local. A",
+            "host.local. A AAAA",
+        ),
+        (
+            "host.local.",
+            rtype::HINFO,
+            "HINFO",
+            "\"x86\" \"linux\"",
+            "\"arm\" \"linux\"",
+        ),
+        (
+            "20.1.168.192.in-addr.arpa.",
+            rtype::PTR,
+            "PTR",
+            "old.local.",
+            "new.local.",
+        ),
+    ];
+    for (name, rtype, rtype_str, old, new) in cases {
+        let mut cache = RecordCache::default();
+        cache.insert(&backdated(
+            flushing(raw_record(name, rtype, rtype_str, old, 120)),
+            30,
+        ));
+        let new_rec = flushing(raw_record(name, rtype, rtype_str, new, 120));
+        cache.insert(&new_rec);
+        let rows = if name.starts_with("Test.") {
+            cache.instance_rows(name)
+        } else {
+            cache.host_rows(name)
+        };
+        assert!(
+            !live_later(&rows, old, new_rec.received_at),
+            "{rtype_str} {name}"
+        );
+        assert!(
+            live_later(&rows, new, new_rec.received_at),
+            "{rtype_str} {name}"
+        );
+    }
+}
+
+#[test]
+fn shared_ptrs_with_the_flush_bit_supersede_nothing() {
+    // §10.2 forbids the bit on shared records; a responder setting it on
+    // several instances' PTRs must not make its own services go gone.
+    let cases = [
+        (
+            "_http._tcp.local.",
+            "One._http._tcp.local.",
+            "Two._http._tcp.local.",
+        ),
+        (
+            "_services._dns-sd._udp.local.",
+            "_http._tcp.local.",
+            "_ipp._tcp.local.",
+        ),
+        (
+            "_printer._sub._http._tcp.local.",
+            "One._http._tcp.local.",
+            "Two._http._tcp.local.",
+        ),
+    ];
+    for (owner, first, second) in cases {
+        let mut cache = RecordCache::default();
+        cache.insert(&backdated(flushing(ptr_for(owner, first, 4500)), 30));
+        let new = flushing(ptr_for(owner, second, 4500));
+        cache.insert(&new);
+        let later = new.received_at + Duration::from_millis(1500);
+        let first_row = if owner.contains("._sub.") {
+            cache.instance_ptrs("One", "_http._tcp.local")
+        } else {
+            cache.ptrs_of_type(owner)
+        }
+        .into_iter()
+        .find(|r| r.rdata == first)
+        .cloned()
+        .unwrap();
+        assert!(first_row.is_live_at(later), "{owner}");
+    }
+}

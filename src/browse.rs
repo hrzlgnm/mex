@@ -201,13 +201,40 @@ pub struct RawRecord {
     /// ingress interface went away: a topology-change flush (RFC 6762
     /// §10.4, #533). `None` for a row that lives out its TTL.
     pub topology_flushed_at: Option<Instant>,
+    /// When this row lapses, or lapsed, because the same source sent a
+    /// cache-flush record of its name and type with other rdata on the
+    /// same interface: one second after that record arrived (RFC 6762
+    /// §10.2, #710). The row was superseded; `None` for one never was.
+    pub cache_flushed_at: Option<Instant>,
 }
 
 impl RawRecord {
+    /// When the row was, or will be, flushed before its TTL ran out: the
+    /// earlier of a topology-change flush (`topology_flushed_at`) and a
+    /// cache flush by a newer record (`cache_flushed_at`). Every liveness
+    /// and TTL accessor reads this, so either flush is honoured alike.
+    pub fn flushed_at(&self) -> Option<Instant> {
+        match (self.topology_flushed_at, self.cache_flushed_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Whether the row was superseded as of `now`: its cache flush
+    /// (`cache_flushed_at`) took effect, before any topology-change flush
+    /// and before its TTL ran out, so it was replaced, not lapsed.
+    pub fn is_superseded_at(&self, now: Instant) -> bool {
+        let end = self.received_at + Duration::from_secs(u64::from(self.ttl));
+        self.ttl > 0
+            && self.cache_flushed_at.is_some_and(|at| {
+                at <= now && at <= end && self.topology_flushed_at.is_none_or(|t| at <= t)
+            })
+    }
+
     /// How many seconds of its TTL have run: its age, but the whole TTL
-    /// and more once it was flushed on a topology change
-    /// (`topology_flushed_at`), so it reads as expired while it keeps its
-    /// original TTL. Cache maintenance reads its windows from this.
+    /// and more once it was flushed (`flushed_at`), so it reads as expired
+    /// while it keeps its original TTL. Cache maintenance reads its
+    /// windows from this.
     pub fn ttl_elapsed_secs(&self) -> u32 {
         self.ttl_elapsed_secs_at(Instant::now())
     }
@@ -215,14 +242,14 @@ impl RawRecord {
     /// `ttl_elapsed_secs` as of `now`.
     pub fn ttl_elapsed_secs_at(&self, now: Instant) -> u32 {
         let age = now.saturating_duration_since(self.received_at).as_secs() as u32;
-        match self.topology_flushed_at {
+        match self.flushed_at() {
             Some(at) if at <= now => age.max(self.ttl.saturating_add(1)),
             _ => age,
         }
     }
 
     /// Whether the row is live: not a goodbye, its TTL not run out, and
-    /// not flushed on a topology change.
+    /// not flushed (`flushed_at`).
     pub fn is_live(&self) -> bool {
         self.is_live_at(Instant::now())
     }
@@ -231,24 +258,24 @@ impl RawRecord {
     /// saturates for a TTL of `u32::MAX`.
     pub fn is_live_at(&self, now: Instant) -> bool {
         self.ttl > 0
-            && self.topology_flushed_at.is_none_or(|at| at > now)
+            && self.flushed_at().is_none_or(|at| at > now)
             && self.ttl_elapsed_secs_at(now) <= self.ttl
     }
 
     /// Seconds of TTL left; 0 once expired or flushed.
     pub fn remaining_ttl(&self) -> u32 {
         let now = Instant::now();
-        if self.topology_flushed_at.is_some_and(|at| at <= now) {
+        if self.flushed_at().is_some_and(|at| at <= now) {
             return 0;
         }
         self.ttl.saturating_sub(self.ttl_elapsed_secs_at(now))
     }
 
     /// When the row expires, or expired: its TTL's end, or earlier when it
-    /// was flushed on a topology change (`topology_flushed_at`).
+    /// was flushed (`flushed_at`).
     pub fn expires_at(&self) -> Instant {
         let end = self.received_at + Duration::from_secs(u64::from(self.ttl));
-        self.topology_flushed_at.map_or(end, |at| at.min(end))
+        self.flushed_at().map_or(end, |at| at.min(end))
     }
 
     /// The responder address, suffixed with the ingress interface when
