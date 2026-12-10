@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.11.2](https://github.com/hrzlgnm/mex/compare/v3.11.1...v3.11.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* supersede a source's older record on a cache-flush update ([#711](https://github.com/hrzlgnm/mex/issues/711)) ([72cef94](https://github.com/hrzlgnm/mex/commit/72cef9409d7e1455f65373c49bca5d4203809c6b))
+
+
+### Dependencies
+
+* update taiki-e/install-action action to v2.90.19 ([#713](https://github.com/hrzlgnm/mex/issues/713)) ([fe1403a](https://github.com/hrzlgnm/mex/commit/fe1403a7cba378714f917073a726018a90a1fbe7))
+
 ## [3.11.1](https://github.com/hrzlgnm/mex/compare/v3.11.0...v3.11.1) (2026-12-10)
 
 
