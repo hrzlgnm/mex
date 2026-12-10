@@ -770,10 +770,10 @@ fn head_glyphs<'a>(spans: &'a [Span<'a>], room: usize) -> Vec<Glyph<'a>> {
 }
 
 /// Word-wrap styled spans to `first` cells on the first line and `rest`
-/// on the others (#410, #697): breaks at spaces
-/// (runs of spaces collapse, none starts a line), breaks words wider
-/// than the line between graphemes, and keeps every grapheme's style.
-/// Text that fits is returned as is. At least one line.
+/// on the others (#410, #697): breaks at spaces (runs of spaces
+/// collapse, none starts a line), breaks words wider than the line
+/// between graphemes, and keeps every grapheme's style. Text that fits
+/// the first line is returned as is. At least one line.
 fn wrap_spans(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<Line<'static>> {
     /// A word's graphemes, each with its style.
     type Word<'a> = Vec<Glyph<'a>>;
@@ -901,12 +901,12 @@ fn finding_row(
     under_parent: bool,
     fit: &FindingFit,
 ) -> (Row<'static>, u16) {
-    let (icon, lead, text_col) = if under_parent {
+    let (type_cell, lead, text_col) = if under_parent {
         // Under its record or question (#266): the parent row already
         // shows the source and carries the severity mark.
         (Cell::from(""), Vec::new(), 1)
     } else {
-        let icon = Cell::from(Line::from(vec![Span::raw("  "), level_icon(a.severity)]));
+        let type_cell = Cell::from(Line::from(vec![Span::raw("  "), level_icon(a.severity)]));
         let mut lead = vec![Span::raw(" ".repeat(fit.offset(1, source_col)))];
         let text_col = match a.source.as_deref() {
             // No parent row names the responder here (`service` / `host`
@@ -930,7 +930,7 @@ fn finding_row(
             // column.
             None => source_col,
         };
-        (icon, lead, text_col)
+        (type_cell, lead, text_col)
     };
     let mut lines = finding_lines(
         a,
@@ -944,7 +944,7 @@ fn finding_row(
     }
     let height = lines.len() as u16;
     let body = Cell::from(ratatui::text::Text::from(lines)).column_span(data_col as u16);
-    (Row::new(vec![icon, body]).height(height), height)
+    (Row::new(vec![type_cell, body]).height(height), height)
 }
 
 /// `label (Name)`, or the label alone when no device is named (#246).

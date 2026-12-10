@@ -461,7 +461,7 @@ fn selected_question_pulls_its_wrapped_finding_into_view() {
 }
 
 #[test]
-fn unsourced_block_finding_wraps_across_source_and_data() {
+fn unsourced_block_finding_starts_in_source_and_wraps_from_ttl() {
     let mut app = super::conflicting_answers::disagreeing_mesh();
     select_instance(&mut app, "Fritzel");
     let found = with_message(&app, anomalies::AnomalyKind::ConflictingAnswers, LONG);
@@ -517,8 +517,13 @@ fn host_block_finding_uses_the_empty_columns_with_and_without_sect() {
             col(&lines[1], "SOURCE")
         );
         let text = block.join(" ");
-        assert!(text.contains(LONG), "nothing lost: {lines:#?}");
-        assert!(text.ends_with(')'), "RFC suffix last: {lines:#?}");
+        // Spaces aside: a word wider than RDATA breaks without one.
+        let expected = format!("known-answer-ignored: {LONG} (RFC 6762 §7.1, MUST NOT)");
+        assert_eq!(
+            text.replace(' ', ""),
+            expected.replace(' ', ""),
+            "nothing lost: {lines:#?}"
+        );
         // RDATA alone can't hold it in as few lines.
         let rdata_width = lines[1].chars().count() - 1 - rdata;
         assert!(
@@ -535,7 +540,21 @@ fn short_block_finding_stays_one_line() {
     let lines = pane_lines(&buf, app.layout.answers_rect.get());
     let (first, block) = parentless_block(&lines, "known-answer-ignored");
     assert_eq!(block.len(), 1, "{lines:#?}");
-    assert!(block[0].contains(": short (RFC 6762"), "{lines:#?}");
+    assert_eq!(
+        block[0],
+        "known-answer-ignored: short (RFC 6762 §7.1, MUST NOT)"
+    );
+    let severity = found
+        .iter()
+        .find(|a| a.kind == anomalies::AnomalyKind::KnownAnswerIgnored)
+        .unwrap()
+        .severity;
+    assert_eq!(lines[first].chars().nth(3), Some(icon(severity)));
+    assert_eq!(
+        col(&lines[first], "192.168.1.7:5353@eth0 (host) "),
+        col(&lines[1], "SOURCE"),
+        "{lines:#?}"
+    );
     assert_eq!(
         col(&lines[first], "known-answer-ignored"),
         col(&lines[1], "RDATA"),
