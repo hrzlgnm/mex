@@ -156,3 +156,30 @@ fn the_answers_pane_marks_a_superseded_row_old() {
     let new = txt_row("st=1");
     assert!(!new.contains(" old ") && !new.contains("exp"), "{new}");
 }
+
+#[test]
+fn a_superseded_row_gets_no_cache_maintenance() {
+    // The old TXT sits at 85% of its TTL, inside its maintenance window.
+    let maintains_txt = |app: &App| {
+        app.scheduler
+            .maintenance_rows()
+            .keys()
+            .any(|r| r.1 == rtype::TXT)
+    };
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_record(4500));
+    ingest(&mut app, &aged(txt("st=0"), 3825));
+    app.maintain_expiring();
+    assert!(maintains_txt(&app), "control: the old TXT alone is due");
+
+    // Superseded by a fresh TXT: neither the old row nor the new one,
+    // far from its own 80% point, asks.
+    ingest(&mut app, &aged(txt("st=1"), 2));
+    app.maintain_expiring();
+    assert!(
+        !maintains_txt(&app),
+        "{:?}",
+        app.scheduler.maintenance_rows().keys()
+    );
+}
