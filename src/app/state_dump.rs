@@ -70,7 +70,7 @@ impl App {
             section: format!("{:?}", rec.section).to_lowercase(),
             multicast_dst: rec.dst_is_multicast,
             received_at: dump::instant_to_iso(rec.received_at),
-            age_secs: rec.received_at.elapsed().as_secs(),
+            age_secs: now.saturating_duration_since(rec.received_at).as_secs(),
             topology_flushed_secs: rec
                 .topology_flushed_at
                 .map(|at| now.saturating_duration_since(at).as_secs()),

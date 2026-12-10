@@ -582,13 +582,18 @@ impl App {
                 // `rec` itself excluded — it already filed, and this
                 // very record has not moved anything yet. The row it
                 // replaced is gone with its old self; `replaced`
-                // carries it, same target and its own liveness.
+                // carries it, same target and its own liveness. A row
+                // `rec` just superseded is still live through its
+                // one-second grace (#710) but is on its way out, and
+                // nothing would recompute the hostname once it lapses:
+                // it keeps no target.
                 let key = service_key(&instance, &service_type);
                 let live_target = |target_norm: &str| {
                     self.records.instance_rows(&key).into_iter().any(|r| {
                         !same_observation(r, rec)
                             && r.rtype == rtype::SRV
                             && r.is_live()
+                            && r.cache_flushed_at.is_none()
                             && srv_target(&r.rdata)
                                 .is_some_and(|t| t.eq_ignore_ascii_case(target_norm))
                     })

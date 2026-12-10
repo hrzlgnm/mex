@@ -183,3 +183,24 @@ fn a_superseded_row_gets_no_cache_maintenance() {
         app.scheduler.maintenance_rows().keys()
     );
 }
+
+#[test]
+fn a_superseded_srv_target_does_not_keep_the_services_hostname() {
+    // Two live SRV targets from one responder, sent together; the
+    // service groups under the newer target. The responder then sends
+    // only the older one with the flush bit: the newer is superseded,
+    // so the service moves, rather than keeping a host no live SRV will
+    // name once the grace ends.
+    let srv_to = |target: &str, secs: u64| {
+        let mut r = aged(srv_record(4500), secs);
+        r.rdata = format!("0 0 80 {target}");
+        r
+    };
+    let mut app = App::new().unwrap();
+    ingest(&mut app, &ptr_record(4500));
+    ingest(&mut app, &srv_to("first.local.", 300));
+    ingest(&mut app, &srv_to("second.local.", 300));
+    assert_eq!(test_service(&app).hostname, "second.local.");
+    ingest(&mut app, &srv_to("first.local.", 0));
+    assert_eq!(test_service(&app).hostname, "first.local.");
+}
