@@ -43,6 +43,9 @@ impl App {
 
     pub(super) fn dump_answer_row(rec: &browse::RawRecord, book: &AddressBook) -> dump::DumpAnswer {
         let device = book.resolve(rec.source.ip(), &rec.iface, rec.ifindex);
+        // One clock read for every time field, so a flush taking effect
+        // mid-row can't leave TTL left beside a flush already past.
+        let now = Instant::now();
         dump::DumpAnswer {
             source_names: device.as_ref().map(|d| d.names.clone()).unwrap_or_default(),
             source_name_inferred: device.as_ref().is_some_and(|d| d.inferred),
@@ -50,7 +53,7 @@ impl App {
             rtype: rec.rtype,
             rtype_str: rec.rtype_str.clone(),
             ttl: rec.ttl,
-            ttl_remaining: rec.remaining_ttl(),
+            ttl_remaining: rec.remaining_ttl_at(now),
             // High-entropy TXT values and public IPv6 literals are
             // redacted for safe sharing.
             rdata: if rec.rtype == rtype::TXT {
@@ -67,10 +70,14 @@ impl App {
             section: format!("{:?}", rec.section).to_lowercase(),
             multicast_dst: rec.dst_is_multicast,
             received_at: dump::instant_to_iso(rec.received_at),
-            age_secs: rec.received_at.elapsed().as_secs(),
+            age_secs: now.saturating_duration_since(rec.received_at).as_secs(),
             topology_flushed_secs: rec
                 .topology_flushed_at
-                .map(|at| Instant::now().saturating_duration_since(at).as_secs()),
+                .map(|at| now.saturating_duration_since(at).as_secs()),
+            cache_flushed_secs: rec
+                .cache_flushed_at
+                .filter(|_| rec.is_superseded_at(now))
+                .map(|at| now.saturating_duration_since(at).as_secs()),
         }
     }
 

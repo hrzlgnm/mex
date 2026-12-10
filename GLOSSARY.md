@@ -28,6 +28,19 @@ A record sent with TTL 0: its owner withdraws it (RFC 6762 §10.1
 "Goodbye Packets").
 _Avoid_: withdrawal, expiry
 
+**Superseded** (_mex_):
+A cached record its responder replaced: the same source sent its name
+and type with other rdata and the cache-flush bit on the same
+interface, so it lapses one second later (RFC 6762 §10.2 "Announcements
+to Flush Outdated Cache Entries"). Records received within that second
+stay, so an RRSet sent in a burst survives whole. mex flushes only the
+sender's own records, never another responder's (which §10.2 would), so
+disagreeing responders stay visible; shared PTRs never supersede, flush
+bit or not. The row stays listed and its TTL reads `old`.
+_Avoid_: expired, stale (for this)
+_Elsewhere_: avahi and mDNSResponder flush every record of the name and
+type on the interface, whoever sent it.
+
 **Gone** (_mex_):
 A service, unresolved instance or host that mex keeps for the session
 after it went away, with its last-known records, asking nothing for it:

@@ -26,6 +26,12 @@ pub struct DumpAnswer {
     /// Absent for a record never flushed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topology_flushed_secs: Option<u64>,
+    /// Seconds since the record was superseded: the same source sent its
+    /// name and type with other rdata and the cache-flush bit, which
+    /// flushed it one second later (RFC 6762 §10.2, #710). Absent for a
+    /// record not superseded, or one flushed or lapsed first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_flushed_secs: Option<u64>,
     pub rdata: String,
     pub source: String,
     /// Device names the source address resolves to (#246), preferred

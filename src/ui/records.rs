@@ -425,9 +425,14 @@ pub(super) fn detail_table_rows<'a>(
                 let flush = if rec.flush_bit { "flush" } else { "" };
                 let rem = rec.remaining_ttl();
                 // Gone rows name how they went: a goodbye (TTL 0,
-                // withdrawn) reads `bye`, an elapsed TTL `exp`.
+                // withdrawn) reads `bye`, a row its responder replaced
+                // with a newer cache-flush record (RFC 6762 §10.2, #710)
+                // `old`, an elapsed TTL `exp`.
+                let superseded = rec.is_superseded_at(std::time::Instant::now());
                 let ttl_str = if rec.ttl == 0 {
                     "bye".into()
+                } else if superseded {
+                    "old".into()
                 } else if rem == 0 {
                     "exp".into()
                 } else if rem >= 60 {
@@ -441,7 +446,13 @@ pub(super) fn detail_table_rows<'a>(
                 // sentinel: our sent copies are dropped by the listener.
                 let style = source_style(false, app.is_local_record(rec));
                 raw_positions.push(rows.len());
-                let ttl_style = match ttl_cell_color(rem, rec.ttl) {
+                // `old` is dimmed like `bye`: a clean update, not a fault.
+                let ttl_color = if superseded {
+                    Some(Color::DarkGray)
+                } else {
+                    ttl_cell_color(rem, rec.ttl)
+                };
+                let ttl_style = match ttl_color {
                     Some(color) => Style::default().fg(color),
                     None => Style::default(),
                 };

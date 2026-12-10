@@ -114,6 +114,7 @@ impl RecordCache {
             return self.insert_ptr(store, owner, rec);
         }
         let rows = self.store_mut(store).entry(owner.clone()).or_default();
+        supersede(rows, rec);
         let replaced = Self::push(rows, rec);
         if replaced.is_none() && rec.rtype == rtype::SRV {
             if let Some(target) = srv_target(&rec.rdata) {
@@ -507,6 +508,37 @@ impl RecordCache {
         } else {
             rows.push(rec.clone());
             None
+        }
+    }
+}
+
+/// RFC 6762 §10.2 (#710): a cache-flush record from a source flushes that
+/// source's live rows of its name and type with other rdata on the same
+/// ingress interface, received more than one second before it, as of one
+/// second after it arrived; they stay listed (#531), superseded. Scoped to
+/// the sender, narrower than §10.2's every record of the name: other
+/// responders' rows stay live for `conflicting-answers` (#247). `rows` is
+/// one owner's entry of the instances or hosts store; shared PTRs (the PTR
+/// and subtype stores) never come here, flush bit or not, since §10.2
+/// forbids the bit on them and the `shared-flush` finding reports it. A
+/// goodbye (TTL 0) supersedes nothing.
+fn supersede(rows: &mut [browse::RawRecord], rec: &browse::RawRecord) {
+    if !rec.flush_bit || rec.ttl == 0 {
+        return;
+    }
+    let grace = Duration::from_secs(1);
+    let at = rec.received_at + grace;
+    for r in rows.iter_mut() {
+        let older = rec.received_at.saturating_duration_since(r.received_at) > grace;
+        if older
+            && r.rtype == rec.rtype
+            && r.source == rec.source
+            && r.ifindex == rec.ifindex
+            && !same_observation(r, rec)
+            && r.is_live_at(rec.received_at)
+            && r.cache_flushed_at.is_none_or(|t| t > at)
+        {
+            r.cache_flushed_at = Some(at);
         }
     }
 }

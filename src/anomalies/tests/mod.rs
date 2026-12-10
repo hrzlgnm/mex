@@ -79,6 +79,7 @@ fn rec_with(
         trigger: None,
         rdata_digest: None,
         topology_flushed_at: None,
+        cache_flushed_at: None,
     }
 }
 

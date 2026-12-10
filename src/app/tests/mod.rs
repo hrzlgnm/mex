@@ -11,6 +11,7 @@ mod answers_scroll;
 mod apple_shaped;
 mod batches;
 mod cache;
+mod cache_flush;
 mod capture;
 mod capture_snapshots;
 mod conflicting_answers;
@@ -106,6 +107,7 @@ fn raw_record(name: &str, rtype: u16, rtype_str: &str, rdata: &str, ttl: u32) ->
         trigger: None,
         rdata_digest: None,
         topology_flushed_at: None,
+        cache_flushed_at: None,
     }
 }
 
@@ -386,6 +388,7 @@ fn query_event(
         trigger: None,
         rdata_digest: None,
         topology_flushed_at: None,
+        cache_flushed_at: None,
     };
     browse::Event {
         answers: Vec::new(),
