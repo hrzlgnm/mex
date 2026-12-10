@@ -4,35 +4,31 @@
 use super::*;
 
 #[test]
-fn ptr_with_short_base_ttl_is_flagged() {
-    for ttl in [60, 120] {
-        let answers = vec![rec(
-            "_http._tcp.local.",
-            rtype::PTR,
-            "PTR",
-            "X._http._tcp.local.",
-            ttl,
-            false,
-        )];
-        let found = analyze_service("X", "_http._tcp.local", "", &answers);
-        let item = found
-            .iter()
-            .find(|a| a.kind == AnomalyKind::TtlMismatch)
-            .unwrap_or_else(|| panic!("PTR@{ttl} should be flagged"));
-        assert_eq!(item.severity, Severity::Info);
+fn service_ptr_with_short_base_ttl_is_quiet() {
+    // Short TTLs are common on service PTRs: only Service Type
+    // Enumeration PTRs are held to the 4500s base (#707).
+    for name in ["_http._tcp.local.", "_printer._sub._http._tcp.local."] {
+        for ttl in [60, 120] {
+            let answers = vec![rec(
+                name,
+                rtype::PTR,
+                "PTR",
+                "X._http._tcp.local.",
+                ttl,
+                false,
+            )];
+            let found = analyze_service("X", "_http._tcp.local", "", &answers);
+            assert!(
+                !found.iter().any(|a| a.kind == AnomalyKind::TtlMismatch),
+                "{name} PTR@{ttl} should be quiet"
+            );
+        }
     }
 }
 
-#[test]
-fn enumeration_ttl_mismatch_names_type_and_source() {
-    let enum_rec = rec(
-        "_services._dns-sd._udp.local.",
-        rtype::PTR,
-        "PTR",
-        "_http._tcp.local.",
-        120,
-        false,
-    );
+/// The `ttl-mismatch` finding on an enumeration PTR owned by `name`.
+fn enumeration_mismatch(name: &str, ttl: u32) -> Option<Anomaly> {
+    let enum_rec = rec(name, rtype::PTR, "PTR", "_http._tcp.local.", ttl, false);
     let snap = Snapshot {
         services: Vec::new(),
         enum_answers: vec![&enum_rec],
@@ -44,11 +40,29 @@ fn enumeration_ttl_mismatch_names_type_and_source() {
         host_addresses: Vec::new(),
         device_names: BTreeMap::new(),
     };
-    let item = analyze(&snap)
-        .iter()
+    analyze(&snap)
+        .into_iter()
         .find(|a| a.kind == AnomalyKind::TtlMismatch)
-        .expect("expected enumeration ttl-mismatch")
-        .clone();
+}
+
+#[test]
+fn enumeration_ptr_with_short_base_ttl_is_flagged() {
+    for name in [
+        "_services._dns-sd._udp.local.",
+        "_Services._DNS-SD._udp.Local.",
+    ] {
+        for ttl in [60, 120] {
+            let item = enumeration_mismatch(name, ttl)
+                .unwrap_or_else(|| panic!("{name} PTR@{ttl} should be flagged"));
+            assert_eq!(item.severity, Severity::Info);
+        }
+    }
+}
+
+#[test]
+fn enumeration_ttl_mismatch_names_type_and_source() {
+    let item = enumeration_mismatch("_services._dns-sd._udp.local.", 120)
+        .expect("expected enumeration ttl-mismatch");
     assert_eq!(
         item.rdata.as_deref(),
         Some("_http._tcp.local."),
@@ -64,23 +78,14 @@ fn enumeration_ttl_mismatch_names_type_and_source() {
 }
 
 #[test]
-fn ptr_with_4500_base_is_quiet() {
-    let answers = vec![rec(
-        "_http._tcp.local.",
-        rtype::PTR,
-        "PTR",
-        "X._http._tcp.local.",
-        4500,
-        false,
-    )];
-    let found = analyze_service("X", "_http._tcp.local", "", &answers);
-    assert!(!found.iter().any(|a| a.kind == AnomalyKind::TtlMismatch));
+fn enumeration_ptr_with_4500_base_is_quiet() {
+    assert!(enumeration_mismatch("_services._dns-sd._udp.local.", 4500).is_none());
 }
 
 #[test]
 fn reverse_ptr_with_120_base_is_quiet() {
     // Reverse-mapping PTRs are unique with a 120s base, not the 4500s
-    // service PTR convention, so they must not flag ttl-mismatch.
+    // shared one, so they must not flag ttl-mismatch.
     for name in [
         "1.0.0.127.in-addr.arpa.",
         "2.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.",
@@ -96,7 +101,7 @@ fn reverse_ptr_with_120_base_is_quiet() {
 
 #[test]
 fn srv_with_120_base_is_quiet() {
-    // 120s is the normal SRV base; the 4500 expectation is PTR-only.
+    // 120s is the normal SRV base; the 4500 expectation is for enumeration PTRs.
     let answers = vec![rec(
         "X._http._tcp.local.",
         rtype::SRV,

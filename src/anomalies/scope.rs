@@ -118,6 +118,5 @@ pub(crate) fn visible_scope(a: &Anomaly, identity_count: &HashMap<(String, u16),
 /// enumeration finding, so views omit it and let the message carry the
 /// varying target instead.
 pub(crate) fn is_enumeration_row(service: &str, record_name: Option<&str>) -> bool {
-    service == ENUMERATION_SERVICE
-        && record_name.is_some_and(|n| n.trim_end_matches('.').eq_ignore_ascii_case(ENUM_SERVICE))
+    service == ENUMERATION_SERVICE && record_name.is_some_and(is_enum_name)
 }

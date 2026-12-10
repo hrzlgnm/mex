@@ -29,7 +29,7 @@ use simple_dns::TYPE;
 
 use crate::anomalies;
 use crate::browse;
-use crate::browse::ENUM_SERVICE;
+use crate::browse::{is_enum_name, ENUM_SERVICE};
 use crate::devices::AddressBook;
 use crate::dump;
 use crate::ui;
@@ -591,12 +591,6 @@ pub const UNATTRIBUTED_GROUP_NAME: &str = "(unattributed)";
 /// which some responders send without the bit (#438). PTR stays shared.
 fn is_unique_answer(rec: &browse::RawRecord) -> bool {
     rec.flush_bit || matches!(rec.rtype, rtype::A | rtype::TXT | rtype::AAAA | rtype::SRV)
-}
-
-/// The enumeration name (case-insensitive, trailing dot ignored).
-fn is_enum_name(name: &str) -> bool {
-    name.trim_end_matches('.')
-        .eq_ignore_ascii_case(ENUM_SERVICE)
 }
 
 fn same_ptr_target(a: &browse::RawRecord, b: &browse::RawRecord) -> bool {

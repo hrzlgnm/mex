@@ -236,11 +236,11 @@ fn tiny_panes_never_panic() {
 fn click_on_a_wrapped_line_selects_its_record() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2");
-    let found = with_message(&app, anomalies::AnomalyKind::TtlMismatch, LONG);
+    let found = with_message(&app, anomalies::AnomalyKind::TtlHigh, LONG);
     let buf = frame(&app, &found, 120, 40);
     let area = app.layout.answers_rect.get();
     let lines = pane_lines(&buf, area);
-    let (first, block) = finding_block(&lines, "ttl-mismatch");
+    let (first, block) = finding_block(&lines, "ttl-high");
     assert!(block.len() > 2, "{lines:#?}");
     let rtype = |app: &App| match app.selected_detail_entry() {
         Some(DetailEntry::Record(r)) => r.rtype,
@@ -262,7 +262,7 @@ fn page_down_moves_one_viewport_of_drawn_lines() {
     service_with_txt(&mut app, "a=1; b=2");
     // A PTR finding cut at the viewport: PTR plus it fill one page.
     let long = [LONG; 8].join(" ");
-    let found = with_message(&app, anomalies::AnomalyKind::TtlMismatch, &long);
+    let found = with_message(&app, anomalies::AnomalyKind::TtlHigh, &long);
     press(&mut app, KeyCode::Tab);
     assert_eq!(app.view_state.focus, Focus::Answers);
     press(&mut app, KeyCode::Home);
@@ -286,7 +286,7 @@ fn page_up_stops_before_a_record_a_tall_finding_pushes_past_the_page() {
     // PTR's finding is cut at the viewport: SRV is one line above TXT,
     // PTR more than a page.
     let long = [LONG; 8].join(" ");
-    let found = with_message(&app, anomalies::AnomalyKind::TtlMismatch, &long);
+    let found = with_message(&app, anomalies::AnomalyKind::TtlHigh, &long);
     press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::End);
     frame(&app, &found, 100, 24);
@@ -718,11 +718,11 @@ fn scroll_cue_counts_a_wrapped_finding_once() {
     service_with_txt(&mut app, "a=1; b=2");
     let found = with_message(&app, anomalies::AnomalyKind::NoFlush, LONG);
     // Every row in view: above the TXT record sit the `srvc` row, the
-    // PTR, its ttl-mismatch finding (wrapped over two lines here) and
+    // PTR, its ttl-high finding (wrapped over two lines here) and
     // the SRV.
     let buf = frame(&app, &found, 100, 200);
     let all = pane_lines(&buf, app.layout.answers_rect.get());
-    let (_, ttl) = finding_block(&all, "ttl-mismatch");
+    let (_, ttl) = finding_block(&all, "ttl-high");
     assert_eq!(ttl.len(), 2, "the PTR finding wraps: {all:#?}");
     // A short pane: the cursor sits on the TXT row, so its wrapped
     // finding shows in full at the end and those four rows are hidden.
@@ -730,10 +730,7 @@ fn scroll_cue_counts_a_wrapped_finding_once() {
     let lines = pane_lines(&buf, app.layout.answers_rect.get());
     let (_, shown) = finding_block(&lines, "no-flush");
     assert!(shown.join(" ").ends_with(')'), "in full: {lines:#?}");
-    assert!(
-        !lines.iter().any(|l| l.contains("ttl-mismatch")),
-        "{lines:#?}"
-    );
+    assert!(!lines.iter().any(|l| l.contains("ttl-high")), "{lines:#?}");
     assert_eq!(bottom_cue(&lines), None, "{lines:#?}");
     assert_eq!(top_cue(&lines), Some(4), "{lines:#?}");
     // The corners stay drawn around the cue.

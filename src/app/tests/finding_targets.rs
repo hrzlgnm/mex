@@ -48,17 +48,22 @@ fn record_findings_stay_per_iface_for_one_address() {
 #[test]
 fn info_ttl_base_mismatch_shows_inline() {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &ptr_record(120));
-    ingest(&mut app, &srv_record(120));
+    ingest(
+        &mut app,
+        &enum_row("_http._tcp.local.", 120, "192.168.1.3:5353", 0),
+    );
     app.evict_expired();
-    select_instance(&mut app, "Test");
+    select_host_header(&mut app, ENUM_HOST);
     let base = app
         .anomalies()
         .into_iter()
         .find(|a| a.kind == anomalies::AnomalyKind::TtlMismatch)
         .expect("base mismatch analyzed");
     assert_eq!(base.severity, anomalies::Severity::Info);
-    assert_eq!(row_kinds(&app, rtype::PTR, PTR_RDATA), ["ttl-mismatch"]);
+    assert_eq!(
+        row_kinds(&app, rtype::PTR, "_http._tcp.local."),
+        ["ttl-mismatch"]
+    );
 }
 
 #[test]
@@ -348,7 +353,7 @@ fn diagnostics_overlay_keeps_the_summary_and_lists_no_findings() {
 
 /// Park the left selection on a collapsed host header: the detail
 /// panes keep showing the last selected (sticky) target.
-fn select_host_header(app: &mut App, key: &str) {
+pub(super) fn select_host_header(app: &mut App, key: &str) {
     app.collapsed_hosts.insert(key.to_string());
     let pos = app
         .display_items()

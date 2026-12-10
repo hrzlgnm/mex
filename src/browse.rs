@@ -62,6 +62,13 @@ const MDNS_PORT: u16 = 5353;
 /// DNS-SD service type enumeration name (RFC 6763 §9), without the
 /// trailing root dot.
 pub(crate) const ENUM_SERVICE: &str = "_services._dns-sd._udp.local";
+
+/// The enumeration name (case-insensitive, trailing dot ignored).
+pub(crate) fn is_enum_name(name: &str) -> bool {
+    name.trim_end_matches('.')
+        .eq_ignore_ascii_case(ENUM_SERVICE)
+}
+
 /// How often the listener re-enumerates interfaces: picks up
 /// bridges and other interfaces that appear at runtime, drops dead ones from
 /// the transmit set, and re-joins flapped ones (replug or down/up with

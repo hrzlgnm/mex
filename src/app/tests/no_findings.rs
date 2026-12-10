@@ -7,10 +7,10 @@
 
 use super::*;
 
-/// The test service with a 120 s PTR: a `ttl-mismatch` finding at least.
+/// The test service with a 7201 s PTR: a `ttl-high` finding at least.
 fn app_with_findings() -> App {
     let mut app = App::new().unwrap();
-    ingest(&mut app, &ptr_record(120));
+    ingest(&mut app, &ptr_record(7201));
     ingest(&mut app, &srv_record(120));
     assert!(
         !app.anomalies().is_empty(),
@@ -52,7 +52,7 @@ fn findings_off_change_nothing_on_the_wire() {
         let mut app = App::new().unwrap();
         app.set_findings_enabled(findings);
         let rx = capture(&mut app);
-        ingest(&mut app, &ptr_record(120));
+        ingest(&mut app, &ptr_record(7201));
         ingest(&mut app, &srv_record(120));
         app.send_queries();
         for q in app.scheduler.continuous_mut().values_mut() {

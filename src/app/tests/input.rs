@@ -1059,7 +1059,7 @@ fn mouse_click_answers_selects_record() {
     app.layout.hex_rect.set(Rect::default());
     app.layout.detail_offset.set(0);
     // Table rows: 1 info row, then PTR/SRV/TXT in type order; the PTR
-    // carries one finding child row (info ttl-mismatch).
+    // carries one finding child row (ttl-high).
     let info = 1;
     let raws = app
         .display_detail()

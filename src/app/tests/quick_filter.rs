@@ -1461,9 +1461,9 @@ fn shifted_n_clears_an_overlay_filter() {
 }
 
 /// `two_hosts` plus a finding on every kind of owner (#669): the NAS host
-/// an unstable TTL (warning, host-owned), every service a low PTR TTL
-/// (info, service-owned), `[enum]` a low TTL on its listed type, and
-/// `(unattributed)` an out-of-scope SOA.
+/// an unstable TTL (warning, host-owned), each NAS service an out-of-scope
+/// question (info, service-owned), `[enum]` a low TTL on its listed type,
+/// and `(unattributed)` an out-of-scope SOA. The printer has none.
 fn owners_with_findings() -> App {
     let mut app = two_hosts();
     ingest(
@@ -1500,6 +1500,17 @@ fn owners_with_findings() -> App {
             4500,
         ),
     );
+    let stub: SocketAddr = "192.168.1.9:45678".parse().unwrap();
+    for name in ["NAS Web._http._tcp.local.", "NAS Share._smb._tcp.local."] {
+        app.ingest_event(&query_event(
+            name,
+            rtype::SOA,
+            "TYPE6",
+            false,
+            Vec::new(),
+            stub,
+        ));
+    }
     app.anomalies();
     app
 }
@@ -1546,24 +1557,27 @@ fn a_host_header_matches_its_own_findings_and_keeps_its_group() {
 #[test]
 fn a_service_row_matches_its_own_findings() {
     let mut app = owners_with_findings();
-    let (headers, instances) = filtered(&mut app, "ttl-mismatch");
-    assert_eq!(headers, [ENUM_HOST, "nas.local"]);
+    let (headers, instances) = filtered(&mut app, "unsupported-question");
+    assert_eq!(headers, ["nas.local"]);
     assert_eq!(instances, ["NAS Share", "NAS Web"]);
-    assert!(has_enum(&app.display_items()));
 
     let mut app = owners_with_findings();
-    let (headers, instances) = filtered(&mut app, "smb ttl-mismatch");
+    let (headers, instances) = filtered(&mut app, "smb unsupported-question");
     assert_eq!(headers, ["nas.local"]);
     assert_eq!(instances, ["NAS Share"]);
 }
 
 #[test]
 fn the_enumeration_row_matches_its_findings() {
-    let mut app = owners_with_findings();
-    filtered(&mut app, "enumeration ttl-mismatch");
-    let items = app.display_items();
-    assert!(has_enum(&items));
-    assert!(instances(&app).is_empty());
+    // The NAS services' PTRs are at 120 s too, but only enumeration
+    // PTRs are held to 4500 s (#707).
+    for term in ["ttl-mismatch", "enumeration ttl-mismatch"] {
+        let mut app = owners_with_findings();
+        filtered(&mut app, term);
+        let items = app.display_items();
+        assert!(has_enum(&items), "{term}");
+        assert!(instances(&app).is_empty(), "{term}");
+    }
 }
 
 #[test]
@@ -1594,9 +1608,11 @@ fn only_the_findings_the_badges_show_match() {
     let mut app = owners_with_findings();
     app.set_min_severity(anomalies::Severity::Warning);
     app.anomalies();
-    let (headers, instances) = filtered(&mut app, "ttl-mismatch");
-    assert!(headers.is_empty(), "{headers:?}");
-    assert!(instances.is_empty(), "{instances:?}");
+    for term in ["ttl-mismatch", "unsupported-question"] {
+        let (headers, instances) = filtered(&mut app, term);
+        assert!(headers.is_empty(), "{term}: {headers:?}");
+        assert!(instances.is_empty(), "{term}: {instances:?}");
+    }
 }
 
 #[test]
@@ -1635,7 +1651,7 @@ fn a_row_follows_the_next_analysis() {
 fn the_cursor_stays_on_a_row_that_matches_by_its_findings() {
     let mut app = owners_with_findings();
     select_instance(&mut app, "NAS Share");
-    filtered(&mut app, "smb ttl-mismatch");
+    filtered(&mut app, "smb unsupported-question");
     assert!(matches!(
         selected(&app),
         Some(DisplayItem::Instance { index }) if app.services[index].instance == "NAS Share"
@@ -1675,16 +1691,20 @@ fn the_enumeration_row_matches_its_findings_on_its_own() {
 #[test]
 fn a_gone_service_matches_its_name_but_not_a_lapsed_finding() {
     let mut app = owners_with_findings();
-    ingest(
-        &mut app,
-        &raw_record(
+    let ptr = |ttl| {
+        raw_record(
             "_ipp._tcp.local.",
             rtype::PTR,
             "PTR",
             "Office Printer._ipp._tcp.local.",
-            0,
-        ),
-    );
+            ttl,
+        )
+    };
+    ingest(&mut app, &ptr(7201));
+    app.anomalies();
+    let (_, instances) = filtered(&mut app, "printer ttl-high");
+    assert_eq!(instances, ["Office Printer"]);
+    ingest(&mut app, &ptr(0));
     app.evict_expired();
     app.anomalies();
     assert!(app
@@ -1693,8 +1713,8 @@ fn a_gone_service_matches_its_name_but_not_a_lapsed_finding() {
         .any(|s| s.instance == "Office Printer" && !s.is_active));
     let (_, instances) = filtered(&mut app, "printer");
     assert_eq!(instances, ["Office Printer"]);
-    // Its low-TTL PTR lapsed with it; only rate findings outlive a row.
-    let (_, instances) = filtered(&mut app, "printer ttl-mismatch");
+    // Its high-TTL PTR lapsed with it; only rate findings outlive a row.
+    let (_, instances) = filtered(&mut app, "printer ttl-high");
     assert!(instances.is_empty(), "{instances:?}");
 }
 
