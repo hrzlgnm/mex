@@ -189,7 +189,8 @@ fn txt_record(rdata: &str) -> browse::RawRecord {
 }
 
 fn service_with_txt(app: &mut App, rdata: &str) {
-    ingest(app, &ptr_record(120));
+    // Above the TTL band: the PTR carries a `ttl-high` finding.
+    ingest(app, &ptr_record(7201));
     ingest(app, &txt_record(rdata));
     ingest(app, &srv_record(120));
     // Settle the cursors onto the instance row like the main loop does,

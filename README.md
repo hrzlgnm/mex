@@ -363,8 +363,8 @@ reports each deviation as a finding with a severity:
   cache-flush bit set.
 - **warning**: a likely problem, or a violation mex can't fully confirm,
   e.g. a subtype listed in service enumeration.
-- **info**: a SHOULD-level deviation or an observation, e.g. a PTR
-  announced with a 120 s TTL instead of 4500 s.
+- **info**: a SHOULD-level deviation or an observation, e.g. an
+  enumeration PTR announced with a 120 s TTL instead of 4500 s.
 
 Findings sit next to what they're about:
 
@@ -407,7 +407,7 @@ state dump lists every finding.
 | `misplaced-known-answer` | warning | query carrying known answers in its Additional section instead of its Answer section, so responders answer anyway ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1)) |
 | `known-answer-ignored` | warning | responder multicast a record that every query on that link in the second before listed as a known answer ([RFC 6762 §7.1](https://www.rfc-editor.org/rfc/rfc6762#section-7.1), MUST NOT) |
 | `ttl-low` / `ttl-high` | warning | TTL below 10 s or above 7200 s. Known answers, which carry the querier's remaining TTL, aren't checked ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
-| `ttl-mismatch` | info | service PTR at 120 s or less instead of 4500 s ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
+| `ttl-mismatch` | info | enumeration PTR at 120 s or less instead of 4500 s ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10), SHOULD) |
 | `ttl-unstable` | warning | same name and type announced with different original TTLs ([RFC 6762 §10](https://www.rfc-editor.org/rfc/rfc6762#section-10)) |
 | `srv-target` | warning when malformed, else info | SRV target malformed, outside mDNS, or `.` (service not available) ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)) |
 | `srv-priority-weight` | info | a service's only SRV with non-zero priority or weight ([RFC 6763 §5](https://www.rfc-editor.org/rfc/rfc6763#section-5), SHOULD) |

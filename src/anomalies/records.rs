@@ -302,32 +302,24 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         });
     }
 
-    // PTR base TTL: service and enumeration PTRs conventionally use
-    // 4500s (75 min). A PTR arriving at 120s/60s was usually re-announced
-    // with the generic 120s default instead. TXT is deliberately excluded:
-    // stacks (e.g. avahi) publish TXT at 120s by default, so flagging it
-    // would be noise, not signal. Reverse-mapping PTRs are excluded too:
-    // they are unique with a 120s base, not the 4500s shared convention.
-    // This is a SHOULD-level deviation (RFC 6762 §10), not a violation:
-    // Info, since 60/120s values are common in real implementations and
-    // only increase cache-maintenance traffic.
-    if !ttl_is_remaining && rec.rtype == rtype::PTR && rec.ttl <= 120 && !is_reverse_ptr(&rec.name)
-    {
+    // PTR base TTL: Service Type Enumeration PTRs only, by owner name.
+    // RFC 6762 §10 recommends 4500s (75 min) for service and subtype PTRs
+    // and TXT too, but many stacks announce those at 120s or 60s, so
+    // flagging them would be noise, not signal (#707). Reverse-mapping
+    // PTRs are unique with a 120s base. This is a SHOULD-level deviation,
+    // not a violation: Info, since it only increases cache-maintenance
+    // traffic.
+    if !ttl_is_remaining && rec.rtype == rtype::PTR && rec.ttl <= 120 && is_enum_name(&rec.name) {
         // Enumeration rows all share the owner name, so name the
         // enumerated type: otherwise every finding reads identically.
         // The announcer is appended centrally below.
-        // The row shows the TTL and target; the message repeats the
-        // observed TTL (the overlay has no record columns) and, for
-        // enumeration rows, the target that tells identical rows apart.
-        let message = if service_id == ENUMERATION_SERVICE {
-            format!(
-                "PTR {} TTL {}s; want 4500s",
-                rec.rdata.trim_end_matches('.'),
-                rec.ttl
-            )
-        } else {
-            format!("PTR base TTL {}s; want 4500s", rec.ttl)
-        };
+        // The row shows the TTL and target; the message repeats both:
+        // the overlay has no record columns.
+        let message = format!(
+            "PTR {} TTL {}s; want 4500s",
+            rec.rdata.trim_end_matches('.'),
+            rec.ttl
+        );
         out.push(Anomaly {
             host: None,
             kind: AnomalyKind::TtlMismatch,

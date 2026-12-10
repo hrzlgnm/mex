@@ -38,14 +38,19 @@ fn record_finding_sits_under_its_row_marked_once() {
 #[test]
 fn ttl_finding_marks_the_ttl_cell_and_info_shows_inline() {
     let mut app = App::new().unwrap();
-    service_with_txt(&mut app, "a=1; b=2");
+    ingest(
+        &mut app,
+        &enum_row("_http._tcp.local.", 120, "192.168.1.3:5353", 0),
+    );
+    app.evict_expired();
+    super::finding_targets::select_host_header(&mut app, ENUM_HOST);
     let mismatch = finding(&app, anomalies::AnomalyKind::TtlMismatch);
     assert_eq!(mismatch.severity, anomalies::Severity::Info);
     let info = icon(anomalies::Severity::Info);
     let lines = answers_text(&app);
     let ptr = lines
         .iter()
-        .position(|l| l.contains("PTR ") && l.contains("Test._http._tcp.local."))
+        .position(|l| l.contains("PTR ") && l.contains("_http._tcp.local"))
         .expect("PTR row");
     assert!(
         lines[ptr].contains(&format!("s {info}")),
@@ -149,7 +154,7 @@ fn cursor_skips_finding_rows() {
     };
     app.handle_key(&key(KeyCode::Tab));
     let _ = answers_text(&app);
-    // TXT -> SRV, then PTR (with its ttl-mismatch child) -> SRV: one
+    // TXT -> SRV, then PTR (with its ttl-high child) -> SRV: one
     // step each way.
     app.handle_key(&key(KeyCode::Char('k')));
     match app.selected_detail_entry() {
@@ -321,7 +326,18 @@ fn badges_count_info_and_enumeration_findings() {
         Vec::new(),
         stub,
     ));
+    app.ingest_event(&query_event(
+        "Test._http._tcp.local.",
+        rtype::SOA,
+        "TYPE6",
+        false,
+        Vec::new(),
+        stub,
+    ));
     let found = app.anomalies();
+    assert!(found.iter().any(|a| {
+        a.service == "Test._http._tcp.local" && a.severity == anomalies::Severity::Info
+    }));
     let own = found
         .iter()
         .filter(|a| a.service == "Test._http._tcp.local")
@@ -558,12 +574,12 @@ fn answers_click_hits_the_row_as_drawn() {
     let mut app = App::new().unwrap();
     service_with_txt(&mut app, "a=1; b=2");
     app.layout.detail_offset.set(0);
-    // Draw a frame without the PTR's ttl-mismatch child: SRV sits on
+    // Draw a frame without the PTR's ttl-high child: SRV sits on
     // table row 2 (srvc, PTR, SRV).
     let drawn: Vec<anomalies::Anomaly> = app
         .anomalies()
         .into_iter()
-        .filter(|a| a.kind != anomalies::AnomalyKind::TtlMismatch)
+        .filter(|a| a.kind != anomalies::AnomalyKind::TtlHigh)
         .collect();
     let backend = ratatui::backend::TestBackend::new(160, 40);
     let mut term = ratatui::Terminal::new(backend).unwrap();
