@@ -773,19 +773,15 @@ fn head_glyphs<'a>(spans: &'a [Span<'a>], room: usize) -> Vec<Glyph<'a>> {
 /// on the others (#410, #697): breaks at spaces (runs of spaces
 /// collapse, none starts a line), breaks words wider than the line
 /// between graphemes, and keeps every grapheme's style. Text that fits
-/// the first line is returned as is. At least one line.
+/// the first line keeps its spaces. Control characters, never drawn, are
+/// left out. At least one line.
 fn wrap_spans(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<Line<'static>> {
     /// A word's graphemes, each with its style.
     type Word<'a> = Vec<Glyph<'a>>;
     let (first, rest) = (first.max(1), rest.max(1));
-    // Text that fits stays exactly as it is, spaces included.
-    if spans.iter().map(Span::width).sum::<usize>() <= first {
-        return vec![Line::from(
-            spans
-                .iter()
-                .map(|s| Span::styled(s.content.to_string(), s.style))
-                .collect::<Vec<_>>(),
-        )];
+    // Text that fits keeps its spaces as they are.
+    if glyphs(spans).map(|(g, _)| glyph_width(g)).sum::<usize>() <= first {
+        return vec![styled_line(glyphs(spans).collect())];
     }
     // Words, each with the style of the space before it.
     let mut words: Vec<(Option<Style>, Word)> = Vec::new();
@@ -857,6 +853,20 @@ fn styled_line(glyphs: Vec<Glyph<'_>>) -> Line<'static> {
     Line::from(spans)
 }
 
+/// `spans` as a line that draws each one whole and measures as wide as
+/// it draws (#702). `Span::width`, which places the next span and sizes a
+/// title, leaves out sound marks ([`name_width`]): spaces after a span
+/// make up for its marks, and whatever follows covers the rest.
+fn padded_line(mut spans: Vec<Span<'_>>) -> Line<'_> {
+    for span in &mut spans {
+        let missing = name_width(&span.content).saturating_sub(span.width());
+        if missing > 0 {
+            span.content.to_mut().push_str(&" ".repeat(missing));
+        }
+    }
+    Line::from(spans)
+}
+
 /// The finding text wrapped to `first` cells on the first line and `rest`
 /// on the others, at most `max_lines` lines; a cut finding ends in `…` so
 /// the clip shows.
@@ -915,16 +925,12 @@ fn finding_row(
                 let source = [Span::raw(named(src.to_string(), book.resolve_label(src)))];
                 // Cut at the column's edge, as its own cell would be.
                 let source = styled_line(head_glyphs(&source, fit.width(source_col)));
-                // One span with its padding: the next span starts where
-                // `Span::width` ends this one, which leaves out sound
-                // marks (`name_width`), so it may only cover padding.
+                let source = source.to_string();
                 let pad = fit
                     .offset(source_col, data_col)
-                    .saturating_sub(source.width());
-                lead.push(Span::styled(
-                    format!("{source}{}", " ".repeat(pad)),
-                    Style::default().fg(Color::Gray),
-                ));
+                    .saturating_sub(name_width(&source));
+                lead.push(Span::styled(source, Style::default().fg(Color::Gray)));
+                lead.push(Span::raw(" ".repeat(pad)));
                 data_col
             }
             // Unsourced findings (e.g. `conflicting-answers`, whose
@@ -944,6 +950,7 @@ fn finding_row(
     if let Some(first) = lines.first_mut() {
         first.spans.splice(0..0, lead);
     }
+    let lines: Vec<Line> = lines.into_iter().map(|l| padded_line(l.spans)).collect();
     let height = lines.len() as u16;
     let body = Cell::from(ratatui::text::Text::from(lines)).column_span(data_col as u16);
     (Row::new(vec![type_cell, body]).height(height), height)

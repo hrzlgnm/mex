@@ -134,7 +134,8 @@ pub(super) fn draw_records_tab(
     };
     let mut title_spans = vec![Span::raw(format!(" {block_title} "))];
     title_spans.extend(title_count_spans(shown));
-    let title_width = Line::from(title_spans.clone()).width();
+    let title = padded_line(title_spans);
+    let title_width = title.width();
     app.layout().record_viewport.set(viewport);
 
     let border_style = border_color(
@@ -153,7 +154,7 @@ pub(super) fn draw_records_tab(
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(pane_border_type(app.view_state().focus == Focus::Answers))
-                .title(Line::from(title_spans))
+                .title(title)
                 .border_style(border_style),
         )
         // The hex pane follows the record cursor whatever holds focus, so
@@ -469,7 +470,7 @@ pub(super) fn detail_table_rows<'a>(
                 // rather than a separator filling the cell.
                 let tag_w = owner_tag_width(fit.width(source_col + 1));
                 cells.push(Cell::from(match target.owner_tag(rec) {
-                    Some(tag) if tag_w > 0 => Line::from(vec![
+                    Some(tag) if tag_w > 0 => padded_line(vec![
                         Span::raw(head_fit(&tag, tag_w)),
                         Span::styled(" › ", Style::default().fg(Color::DarkGray)),
                         Span::raw(rdata),

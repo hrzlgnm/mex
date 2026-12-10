@@ -85,7 +85,7 @@ pub(super) fn draw_service_list(
                     if label != crate::app::ENUM_HOST {
                         spans.extend(badge_spans(anomaly_counts.get(owner)));
                     }
-                    ListItem::new(Line::from(spans))
+                    ListItem::new(padded_line(spans))
                 }
                 DisplayItem::Instance { index } => {
                     let svc = &app.services()[*index];
@@ -108,7 +108,7 @@ pub(super) fn draw_service_list(
                     spans.extend(badge_spans(anomaly_counts.get(
                         &crate::anomalies::service_id(&svc.instance, &svc.service_type),
                     )));
-                    ListItem::new(Line::from(spans))
+                    ListItem::new(padded_line(spans))
                 }
                 DisplayItem::Enum { index } => {
                     let entry = &app.enum_entries()[*index];
@@ -121,7 +121,7 @@ pub(super) fn draw_service_list(
                     spans.extend(badge_spans(
                         anomaly_counts.get(crate::anomalies::ENUMERATION_SERVICE),
                     ));
-                    ListItem::new(Line::from(spans))
+                    ListItem::new(padded_line(spans))
                 }
                 DisplayItem::Unattributed => {
                     ListItem::new(Line::from(Span::raw("└─ ● findings without an owner")))
@@ -157,7 +157,7 @@ pub(super) fn draw_service_list(
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(pane_border_type(app.view_state().focus == Focus::Services))
-                .title(title)
+                .title(padded_line(vec![Span::raw(title)]))
                 .border_style(border_color(
                     app.view_state().focus == Focus::Services,
                     app.resize_active(DragMode::Vertical),

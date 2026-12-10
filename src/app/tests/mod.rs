@@ -63,6 +63,7 @@ mod scheduler_overlay;
 mod scroll_cues;
 mod service_identity;
 mod shown_rows;
+mod sound_marks;
 mod srv_target;
 mod state_dump;
 mod transmit_state;
