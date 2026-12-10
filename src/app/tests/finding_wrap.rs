@@ -533,6 +533,55 @@ fn host_block_finding_uses_the_empty_columns_with_and_without_sect() {
     }
 }
 
+/// A halfwidth sound mark (`ﾞ`) draws in a cell of its own, which
+/// `Span::width` leaves out: the source still shows whole, and one wider
+/// than SOURCE is cut at the column's edge.
+#[test]
+fn source_that_draws_wider_than_it_measures_stays_whole() {
+    const SOURCE: &str = "192.168.178.50:5353";
+    for (marks, cut) in [(3, false), (20, true)] {
+        let device = "ｶﾞ".repeat(marks);
+        let mut app = fritz_mesh();
+        let host = format!("{device}.fritz.box.");
+        ingest(
+            &mut app,
+            &from(
+                raw_record(&host, rtype::A, "A", "192.168.178.50", 120),
+                SOURCE,
+            ),
+        );
+        ingest(
+            &mut app,
+            &from(
+                raw_record("fritz.box.", rtype::SOA, "TYPE6", "rdlength=49", 4500),
+                SOURCE,
+            ),
+        );
+        select_instance(&mut app, "Fritzel");
+        let found = with_message(&app, anomalies::AnomalyKind::UnicastStyleResponse, LONG);
+        let buf = frame(&app, &found, 200, 60);
+        let area = app.layout.answers_rect.get();
+        let lines = pane_lines(&buf, area);
+        let row = lines
+            .iter()
+            .position(|l| l.contains("unicast-style-response"))
+            .expect("the finding");
+        // Cell by cell: a cluster is one cell's symbol, blanks after it.
+        let cells = |from: usize, to: usize| -> String {
+            (from..to)
+                .map(|x| buf[(area.x + x as u16, area.y + row as u16)].symbol())
+                .collect()
+        };
+        let (source, rdata) = (col(&lines[1], "SOURCE"), col(&lines[1], "RDATA"));
+        let drawn = cells(source, rdata);
+        assert!(drawn.starts_with(&format!("{SOURCE} (ｶﾞ")), "{lines:#?}");
+        assert_eq!(drawn.trim_end().ends_with(')'), !cut, "{lines:#?}");
+        assert!(drawn.ends_with(' '), "a gap before RDATA: {lines:#?}");
+        let head = "unicast-style-response";
+        assert_eq!(cells(rdata, rdata + head.len()), head, "{lines:#?}");
+    }
+}
+
 #[test]
 fn short_block_finding_stays_one_line() {
     let (app, found) = ignored_known_answer("short");

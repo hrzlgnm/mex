@@ -754,7 +754,7 @@ fn glyphs<'a>(spans: &'a [Span<'a>]) -> impl Iterator<Item = Glyph<'a>> {
 
 /// Display width of one grapheme in terminal cells, as ratatui draws it.
 fn glyph_width(g: &str) -> usize {
-    Span::raw(g).width()
+    name_width(g)
 }
 
 /// The longest head of `spans` that fits `room` cells, whole graphemes
@@ -912,17 +912,19 @@ fn finding_row(
             // No parent row names the responder here (`service` / `host`
             // blocks, `(unattributed)`): name it, device included (#246).
             Some(src) => {
-                let source = Span::styled(
-                    named(src.to_string(), book.resolve_label(src)),
-                    Style::default().fg(Color::Gray),
-                );
+                let source = [Span::raw(named(src.to_string(), book.resolve_label(src)))];
                 // Cut at the column's edge, as its own cell would be.
-                let source = styled_line(head_glyphs(&[source], fit.width(source_col)));
-                let gap = fit
+                let source = styled_line(head_glyphs(&source, fit.width(source_col)));
+                // One span with its padding: the next span starts where
+                // `Span::width` ends this one, which leaves out sound
+                // marks (`name_width`), so it may only cover padding.
+                let pad = fit
                     .offset(source_col, data_col)
                     .saturating_sub(source.width());
-                lead.extend(source.spans);
-                lead.push(Span::raw(" ".repeat(gap)));
+                lead.push(Span::styled(
+                    format!("{source}{}", " ".repeat(pad)),
+                    Style::default().fg(Color::Gray),
+                ));
                 data_col
             }
             // Unsourced findings (e.g. `conflicting-answers`, whose
