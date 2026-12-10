@@ -313,8 +313,6 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         // Enumeration rows all share the owner name, so name the
         // enumerated type: otherwise every finding reads identically.
         // The announcer is appended centrally below.
-        // The row shows the TTL and target; the message repeats both:
-        // the overlay has no record columns.
         let message = format!(
             "PTR {} TTL {}s; want 4500s",
             rec.rdata.trim_end_matches('.'),

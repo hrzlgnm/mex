@@ -1461,9 +1461,9 @@ fn shifted_n_clears_an_overlay_filter() {
 }
 
 /// `two_hosts` plus a finding on every kind of owner (#669): the NAS host
-/// an unstable TTL (warning, host-owned), every service a low PTR TTL
-/// (info, service-owned), `[enum]` a low TTL on its listed type, and
-/// `(unattributed)` an out-of-scope SOA.
+/// an unstable TTL (warning, host-owned), each NAS service an out-of-scope
+/// question (info, service-owned), `[enum]` a low TTL on its listed type,
+/// and `(unattributed)` an out-of-scope SOA. The printer has none.
 fn owners_with_findings() -> App {
     let mut app = two_hosts();
     ingest(
@@ -1500,7 +1500,6 @@ fn owners_with_findings() -> App {
             4500,
         ),
     );
-    // An info finding on each NAS service, none on the printer's.
     let stub: SocketAddr = "192.168.1.9:45678".parse().unwrap();
     for name in ["NAS Web._http._tcp.local.", "NAS Share._smb._tcp.local."] {
         app.ingest_event(&query_event(
