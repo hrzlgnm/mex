@@ -81,7 +81,8 @@ fn the_popup_lists_the_bindings_and_hints_only_real_moves() {
     assert!(app.view_state.show_help, "help opens in passive mode");
 
     let tall = screen(&app, 200, 80).join("\n");
-    assert!(tall.contains(" Help ("), "{tall}");
+    assert!(tall.contains(" Help "), "{tall}");
+    assert!(tall.contains(env!("CARGO_PKG_VERSION")), "{tall}");
     assert!(tall.contains("?/Esc close"), "{tall}");
     for section in [
         "Global",
@@ -105,6 +106,40 @@ fn the_popup_lists_the_bindings_and_hints_only_real_moves() {
     // The visible-line range shows only while the list scrolls.
     assert!(small.contains(" · 1-"), "{small}");
     assert!(!tall.contains(" · 1-"), "{tall}");
+}
+
+/// The help overlay names the running mex version (from Cargo metadata),
+/// in every mode, without displacing the close hint on a narrow terminal.
+#[test]
+fn the_help_overlay_shows_the_version() {
+    let ver = env!("CARGO_PKG_VERSION");
+    for passive in [false, true] {
+        let mut app = App::new_with(passive, None).unwrap();
+        press(&mut app, KeyCode::Char('?'));
+        let wide = screen(&app, 200, 80).join("\n");
+        let title = wide
+            .lines()
+            .find(|l| l.contains("Help") && l.contains("?/Esc close"))
+            .unwrap_or_else(|| panic!("no help title:\n{wide}"));
+        assert!(title.contains(ver), "version missing:\n{wide}");
+        assert!(title.contains("?/Esc close"), "close hint missing:\n{wide}");
+
+        let narrow = screen(&app, 90, 20).join("\n");
+        let narrow_title = narrow
+            .lines()
+            .find(|l| l.contains("Help") && l.contains("?/Esc close"))
+            .unwrap_or_else(|| panic!("no help title:\n{narrow}"));
+        assert!(
+            narrow_title.contains("?/Esc close"),
+            "close hint displaced:\n{narrow}"
+        );
+        // Version is shown when there is room (this width has plenty).
+        assert!(
+            narrow_title.contains(ver),
+            "version missing on narrow:\n{narrow}"
+        );
+        press(&mut app, KeyCode::Esc);
+    }
 }
 
 /// Scrolling and panning clamp at the content's end, and the wheels

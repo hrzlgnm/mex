@@ -61,7 +61,7 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App, body: Rect) {
         );
     }
 
-    let mut title = String::from(" Help");
+    let mut title = format!(" Help {}", env!("CARGO_PKG_VERSION"));
     if viewport > 0 && total > viewport {
         let last = (offset + viewport).min(total);
         title.push_str(&format!(" · {}-{} of {}", offset + 1, last, total));
