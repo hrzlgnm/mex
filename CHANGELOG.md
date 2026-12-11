@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.12.0](https://github.com/hrzlgnm/mex/compare/v3.11.2...v3.12.0) (2026-12-11)
+
+
+### Features
+
+* show version in help overlay ([#715](https://github.com/hrzlgnm/mex/issues/715)) ([9b864d2](https://github.com/hrzlgnm/mex/commit/9b864d28f762cc4324e82dbaafad20c8b710e82a))
+
+
+### Dependencies
+
+* lock file maintenance ([#717](https://github.com/hrzlgnm/mex/issues/717)) ([1394055](https://github.com/hrzlgnm/mex/commit/1394055809f930e88a2a5c8326e3c00bb271c446))
+
 ## [3.11.2](https://github.com/hrzlgnm/mex/compare/v3.11.1...v3.11.2) (2026-12-10)
 
 
