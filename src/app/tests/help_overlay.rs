@@ -138,6 +138,20 @@ fn the_help_overlay_shows_the_version() {
             narrow_title.contains(ver),
             "version missing on narrow:\n{narrow}"
         );
+
+        let tiny = screen(&app, 48, 20).join("\n");
+        let tiny_title = tiny
+            .lines()
+            .find(|l| l.contains("Help") && l.contains("?/Esc close"))
+            .unwrap_or_else(|| panic!("no help title:\n{tiny}"));
+        assert!(
+            tiny_title.contains("?/Esc close"),
+            "close hint displaced at 48x20:\n{tiny}"
+        );
+        assert!(
+            !tiny_title.contains(ver),
+            "version should give way at 48x20:\n{tiny}"
+        );
         press(&mut app, KeyCode::Esc);
     }
 }
