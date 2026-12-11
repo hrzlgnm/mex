@@ -61,11 +61,6 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App, body: Rect) {
         );
     }
 
-    let mut title = String::from(" Help");
-    if viewport > 0 && total > viewport {
-        let last = (offset + viewport).min(total);
-        title.push_str(&format!(" · {}-{} of {}", offset + 1, last, total));
-    }
     // Hints only for what the layout can actually do.
     let mut hints = vec!["?/Esc close"];
     if viewport > 0 && total > viewport {
@@ -74,7 +69,19 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App, body: Rect) {
     if viewport > 0 && max_pan > 0 {
         hints.push("h/l ↔");
     }
-    title.push_str(&format!(" ({}) ", hints.join(" · ")));
+    let range = if viewport > 0 && total > viewport {
+        let last = (offset + viewport).min(total);
+        format!(" · {}-{} of {}", offset + 1, last, total)
+    } else {
+        String::new()
+    };
+    let suffix = format!("{range} ({}) ", hints.join(" · "));
+    let ver = env!("CARGO_PKG_VERSION");
+    let mut title = format!(" Help · {ver}{suffix}");
+    // Keep hints/range visible on a narrow popup: drop the version first.
+    if name_width(&title) > area.width.saturating_sub(2) as usize {
+        title = format!(" Help{suffix}");
+    }
 
     let table = Table::new(body, [Constraint::Length(keys_w), Constraint::Min(0)]).block(
         Block::default()
