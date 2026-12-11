@@ -77,7 +77,7 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, app: &App, body: Rect) {
     };
     let suffix = format!("{range} ({}) ", hints.join(" · "));
     let ver = env!("CARGO_PKG_VERSION");
-    let mut title = format!(" Help {ver}{suffix}");
+    let mut title = format!(" Help · {ver}{suffix}");
     // Keep hints/range visible on a narrow popup: drop the version first.
     if name_width(&title) > area.width.saturating_sub(2) as usize {
         title = format!(" Help{suffix}");
