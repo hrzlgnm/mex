@@ -3,7 +3,7 @@
 
 [package]
 name = "mex"
-version = "3.11.2"
+version = "3.12.0"
 edition = "2021"
 license = "MIT"
 description = "Terminal UI to browse and debug mDNS/DNS-SD on the local link — live services, records, queries, raw packets, and anomaly detection"
