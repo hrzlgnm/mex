@@ -32,6 +32,12 @@ pub struct DumpAnswer {
     /// record not superseded, or one flushed or lapsed first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_flushed_secs: Option<u64>,
+    /// Seconds since the record was POOF-flushed: other hosts' queries it
+    /// should have answered went unanswered (RFC 6762 §10.5, #723).
+    /// Absent for a record not POOF-flushed, or one flushed or lapsed
+    /// first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poof_flushed_secs: Option<u64>,
     pub rdata: String,
     pub source: String,
     /// Device names the source address resolves to (#246), preferred

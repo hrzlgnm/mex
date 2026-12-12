@@ -119,6 +119,7 @@ fn strip_timing(v: &mut serde_json::Value) {
                 "ttl_remaining",
                 "ttl_remaining_secs",
                 "gone_for_secs",
+                "poof_flushed_secs",
             ] {
                 map.remove(key);
             }

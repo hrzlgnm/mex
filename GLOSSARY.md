@@ -227,6 +227,23 @@ _Elsewhere_: no direct equivalent. avahi and mDNSResponder keep a
 schedule per interface; mex keeps one per question and adds an
 interface startup where an interface needs a fresh start.
 
+**POOF** (Passive Observation Of Failures):
+Flushing a cached record, before its TTL runs out, after four queries
+from other hosts that should have drawn it as a multicast answer each
+went ten seconds without one (RFC 6762 §10.5 asks for at least two;
+mDNSResponder waits for four, avahi five). A query counts only when it
+is QM, from port 5353, neither a probe nor truncated, and does not list
+the record as a known answer, and only for records of 1024 bytes or
+less heard over its address family from another host; queries less
+than a second apart count once, and ANY expects no NSEC. Failures
+don't lapse: only the record arriving again by multicast, from any
+sender, starts the count over; a unicast answer does not. Every
+source's copy of that record on the query's interface and family goes;
+mex sends nothing to confirm. The row stays listed, its TTL reads
+`poof`, and it comes back to life when the record arrives again.
+_Avoid_: unanswered expiry, failure flush
+_Elsewhere_: mDNSResponder and avahi implement §10.5 as well.
+
 **Topology-change flush**:
 Expiring at once every record that arrived on an interface that went
 away, instead of waiting for their TTLs (RFC 6762 §10.3 "Cache Flush on

@@ -134,6 +134,13 @@ impl App {
         // (RFC 6762 §7.2). Tracked before the records are filed, since it
         // only concerns the packet's known answers.
         let continuation = self.known_answer_chains.observe(ev);
+        // Passive Observation Of Failures (RFC 6762 §10.5, #723) reads
+        // the packet before its records file: queries overdue by now
+        // flush, a response answers what waited on its records, and a
+        // query waits on what it should draw.
+        if self.records.poof_observe(ev) {
+            self.touch();
+        }
         // Denials first: the filing gate then keeps this packet's own
         // address additionals off a denying service, with no side effects
         // (e.g. cache-flush damping) for rows it never keeps.

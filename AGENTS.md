@@ -414,6 +414,26 @@ terms where they exist, mex's own marked there.
   hears those types again, while other interfaces keep theirs. Out-of-scope sightings and Questions rows keep their own
   lifetimes. One info line names the interface and how many services,
   unresolved instances and hosts went gone.
+* POOF (RFC 6762 §10.5, #723): `RecordCache::poof_observe` reads
+  every packet at ingest before its records file (`app::cache::poof`
+  holds the state): a counting query (another host's multicast QM
+  question from port 5353, no probe, not truncated, not ignored) waits
+  on each live row of at most 1024 bytes it should draw on its ingress
+  interface and address family (its type, every type but NSEC for ANY,
+  a CNAME), minus rows the querier itself sent, the query's known
+  answers and rows multicast there within the last second (§6); a
+  multicast response's records answer what waits on them, whoever sent
+  them (a unicast reply answers nothing). Unanswered after 10 s (judged
+  at the next packet, or at an eviction pass 1 s behind the clock for
+  answers still in the channel, by packet receive time in a capture
+  replay) is one failure; queries within a second of the last failure
+  count once; failures never lapse. Four (mDNSResponder's count; the
+  RFC's minimum is two) set `RawRecord::poof_flushed_at` on every live
+  row of that record (name, type, rdata, family) heard on that
+  interface, any source, every store. The TTL cell reads `poof` (red)
+  when it came first (`is_poof_flushed_at`), the dump
+  `poof_flushed_secs`. Mex sends no query to confirm. State capped at
+  `POOF_CAP` records.
 * A/AAAA are never continuous questions (#550): the network hands
   addresses over unprompted — any response carrying one SHOULD carry
   the sibling family too (RFC 6762 §6.2), DNS-SD SRV answers carry the

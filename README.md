@@ -245,7 +245,9 @@ devices, CNAME/NS targets, IPv4, link-local and unique-local addresses.
   expand into unlabeled child rows. Records announced by this host are
   highlighted; goodbye (TTL 0) records show `bye` (dimmed, dark gray: a clean
   withdrawal), records their responder replaced with a newer cache-flush
-  record `old` (dimmed too), and expired ones `exp` (red) in TTL. Only the mDNS
+  record `old` (dimmed too), records flushed because other hosts' queries for
+  them went unanswered `poof` (red, [RFC 6762 §10.5](https://www.rfc-editor.org/rfc/rfc6762#section-10.5)),
+  and expired ones `exp` (red) in TTL. Only the mDNS
   answer types A, AAAA, NS, CNAME, PTR, TXT, SRV, NSEC and HINFO become
   rows; see [Out-of-scope types](#out-of-scope-types). An address family
   the service's own responder denies with an NSEC (e.g. an IPv4-only

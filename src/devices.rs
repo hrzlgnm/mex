@@ -1088,6 +1088,7 @@ mod tests {
             rdata_digest: None,
             topology_flushed_at: None,
             cache_flushed_at: None,
+            poof_flushed_at: None,
         }
     }
 }
