@@ -199,7 +199,7 @@ pub struct RawRecord {
     pub rdata_digest: Option<u64>,
     /// When this row was flushed before its TTL ran out because its
     /// ingress interface went away: a topology-change flush (RFC 6762
-    /// §10.4, #533). `None` for a row that lives out its TTL.
+    /// §10.3, #533). `None` for a row that lives out its TTL.
     pub topology_flushed_at: Option<Instant>,
     /// When this row lapses, or lapsed, because the same source sent a
     /// cache-flush record of its name and type with other rdata on the

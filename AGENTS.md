@@ -395,7 +395,7 @@ terms where they exist, mex's own marked there.
   cell reads `old` (dark gray) and the dump `cache_flushed_secs` only
   while `is_superseded_at` (the cache flush came first). A row the
   source sends again with the same rdata is refreshed in place, live.
-* Topology-change flush (RFC 6762 §10.4, #533): an interface that
+* Topology-change flush (RFC 6762 §10.3, #533): an interface that
   leaves the usable set (seen at the eviction pass after an interface
   refresh, within the `-i` selection) flushes every live cached record
   that arrived on it (`RecordCache::flush_on_topology_change`, setting

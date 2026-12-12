@@ -22,7 +22,7 @@ pub struct DumpAnswer {
     pub ttl: u32,
     pub ttl_remaining: u32,
     /// Seconds since the record was flushed because its interface went
-    /// away: a cache flush on topology change (RFC 6762 §10.4, #533).
+    /// away: a cache flush on topology change (RFC 6762 §10.3, #533).
     /// Absent for a record never flushed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topology_flushed_secs: Option<u64>,

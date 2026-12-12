@@ -815,7 +815,7 @@ fn shared_ptrs_with_the_flush_bit_supersede_nothing() {
 fn an_interface_lost_within_the_grace_flushes_first_and_the_row_reads_expired() {
     // The old TXT is due to be superseded one second after the update,
     // but its interface goes away half a second in: the earlier flush
-    // wins, so it lapsed by topology change (§10.4), not replaced.
+    // wins, so it lapsed by topology change (§10.3), not replaced.
     let mut cache = RecordCache::default();
     let mut old = backdated(txt_for("st=0"), 300);
     old.iface = "wlan0".to_string();
