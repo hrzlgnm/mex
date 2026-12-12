@@ -426,8 +426,8 @@ terms where they exist, mex's own marked there.
   them (a unicast reply answers nothing). Unanswered after 10 s (judged
   at the next packet, or at an eviction pass 1 s behind the clock for
   answers still in the channel, by packet receive time in a capture
-  replay) is one failure; queries within a second of the last failure
-  count once; failures never lapse. Four (mDNSResponder's count; the
+  replay) is one failure; queries less than a second apart wait as
+  one; failures never lapse. Four (mDNSResponder's count; the
   RFC's minimum is two) set `RawRecord::poof_flushed_at` on every live
   row of that record (name, type, rdata, family) heard on that
   interface, any source, every store. The TTL cell reads `poof` (red)

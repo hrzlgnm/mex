@@ -63,23 +63,13 @@ pub(super) struct RecordKey {
 
 impl RecordKey {
     pub(super) fn of(rec: &browse::RawRecord) -> Self {
-        let rdata = if rec.rtype == rtype::PTR {
-            match &rec.ptr_target_labels {
-                // Escaped as the cache renders names, so a dot inside a
-                // label (RFC 6763 §4.1.1) keeps its label boundary.
-                Some(labels) => labels
-                    .iter()
-                    .map(|l| browse::escape_label(&String::from_utf8_lossy(l)).to_ascii_lowercase())
-                    .collect::<Vec<_>>()
-                    .join("."),
-                None => rec.rdata.to_ascii_lowercase(),
-            }
-        } else if matches!(
+        // Names inside the rdata (presentation form, a dot inside a label
+        // escaped) compare ASCII case-insensitively (RFC 6762 §16), as the
+        // cache's identity and a known answer listing one must.
+        let rdata = if matches!(
             rec.rtype,
-            rtype::SRV | rtype::CNAME | rtype::NS | rtype::NSEC
+            rtype::PTR | rtype::SRV | rtype::CNAME | rtype::NS | rtype::NSEC
         ) {
-            // Names inside the rdata compare ASCII case-insensitively
-            // (RFC 6762 §16), as a known answer listing one must.
             rec.rdata.to_ascii_lowercase()
         } else {
             rec.rdata.clone()
@@ -108,8 +98,6 @@ struct Watch {
     /// are one entry, so a flood of queries can't grow it.
     pending: Vec<Instant>,
     failures: u8,
-    /// Arrival time of the query behind the last failure counted.
-    last_failure: Option<Instant>,
     /// When the record last arrived by multicast, whichever row now
     /// holds it (a later unicast copy may have replaced that row).
     last_multicast: Option<Instant>,
@@ -136,7 +124,8 @@ impl Poof {
     /// A counting query that arrived `at` expects `key`, unless the
     /// record arrived by multicast within the last second (§6: the
     /// responder may not multicast it again yet) or another query did
-    /// within a second (one failure at most, as `judge` counts them).
+    /// less than a second before: one failure at most, so a dual-stack
+    /// querier's IPv4 and IPv6 copies or a burst count once.
     pub(super) fn expect(&mut self, key: RecordKey, at: Instant) {
         if !self.watches.contains_key(&key) && self.watches.len() >= POOF_CAP {
             return;
@@ -184,16 +173,6 @@ impl Poof {
                 .take_while(|at| now.saturating_duration_since(**at) > ANSWER_WINDOW)
                 .count();
             for at in watch.pending.drain(..overdue) {
-                // Queries within a second of the last failed one are one
-                // failure: a dual-stack querier's IPv4 and IPv6 copies, or
-                // a burst, a responder may answer once (§6).
-                if watch
-                    .last_failure
-                    .is_some_and(|last| at.saturating_duration_since(last) < MULTICAST_RATE)
-                {
-                    continue;
-                }
-                watch.last_failure = Some(at);
                 watch.failures = watch.failures.saturating_add(1);
                 if watch.failures >= FAILURES_TO_FLUSH {
                     flush.push((key.clone(), at + ANSWER_WINDOW));

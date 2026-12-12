@@ -784,3 +784,84 @@ fn queries_exactly_a_second_apart_each_count() {
     feed(&mut app, &events);
     assert!(ptr_poofed(&app));
 }
+
+#[test]
+fn a_record_beyond_the_tracking_cap_is_never_flushed() {
+    // POOF tracks at most 4096 records at once: one arriving once the
+    // cap is full is neither answered nor expected, so it lives out its
+    // TTL as before POOF.
+    let mut app = App::new().unwrap();
+    let mut fill = response(&ptr_at(60), test_source());
+    fill.answers = (0..4096)
+        .map(|i| {
+            let mut r = raw_record(
+                "_filler._tcp.local.",
+                rtype::PTR,
+                "PTR",
+                &format!("f{i}._filler._tcp.local."),
+                4500,
+            );
+            r.received_at = at(60);
+            r.ptr_target_labels = Some(wire_labels(&r.rdata));
+            r
+        })
+        .collect();
+    app.ingest_event(&fill);
+    app.ingest_event(&response(&ptr_at(60), test_source()));
+    feed(
+        &mut app,
+        &[
+            browse_query(other_querier(), 55, Vec::new()),
+            browse_query(remote_source(), 40, Vec::new()),
+            browse_query(other_querier(), 25, Vec::new()),
+            browse_query(remote_source(), 12, Vec::new()),
+        ],
+    );
+    assert!(ptr_live(&app));
+}
+
+#[test]
+fn a_poof_flush_before_a_cache_flush_takes_effect_reads_poof() {
+    // A cache flush takes effect a second after its record arrives
+    // (§10.2): a POOF flush landing in that second came first.
+    let instance = "Test._http._tcp.local.";
+    let mut app = heard_service();
+    let txt = |rdata: &str, received: Instant| {
+        let mut r = raw_record(instance, rtype::TXT, "TXT", rdata, 4500);
+        r.flush_bit = true;
+        r.received_at = received;
+        response(&r, test_source())
+    };
+    let ask_txt = |source, secs| {
+        let mut ev = browse_query(source, secs, Vec::new());
+        ev.questions[0].name = instance.to_string();
+        ev.questions[0].rtype = rtype::TXT;
+        ev.questions[0].rtype_str = "TXT".to_string();
+        ev
+    };
+    // The fourth query 20 s ago runs out 10 s ago; st=1 arrives 10.5 s
+    // ago, so its cache flush of st=0 takes effect 9.5 s ago.
+    feed(
+        &mut app,
+        &[
+            txt("st=0", at(120)),
+            ask_txt(other_querier(), 65),
+            ask_txt(remote_source(), 50),
+            ask_txt(other_querier(), 35),
+            ask_txt(remote_source(), 20),
+            txt("st=1", at(10) - Duration::from_millis(500)),
+        ],
+    );
+    let old = app
+        .records
+        .rows_named(instance)
+        .into_iter()
+        .map(|(_, r)| r)
+        .find(|r| r.rtype == rtype::TXT && r.rdata == "st=0")
+        .cloned()
+        .expect("st=0");
+    let now = Instant::now();
+    assert!(old.cache_flushed_at.is_some(), "{old:#?}");
+    assert!(old.is_poof_flushed_at(now), "{old:#?}");
+    assert!(!old.is_superseded_at(now), "{old:#?}");
+}
