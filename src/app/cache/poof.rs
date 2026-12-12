@@ -119,6 +119,10 @@ impl Watch {
 #[derive(Debug, Default)]
 pub(super) struct Poof {
     watches: HashMap<RecordKey, Watch>,
+    /// The latest multicast arrival `answered` could not record because
+    /// the cap was full: for a second after it, `expect` starts no new
+    /// watch, since that record's §6 window is unknown.
+    dropped_multicast: Option<Instant>,
 }
 
 impl Poof {
@@ -128,7 +132,12 @@ impl Poof {
     /// less than a second before: one failure at most, so a dual-stack
     /// querier's IPv4 and IPv6 copies or a burst count once.
     pub(super) fn expect(&mut self, key: RecordKey, at: Instant) {
-        if !self.watches.contains_key(&key) && self.watches.len() >= POOF_CAP {
+        if !self.watches.contains_key(&key)
+            && (self.watches.len() >= POOF_CAP
+                || self
+                    .dropped_multicast
+                    .is_some_and(|t| at.saturating_duration_since(t) <= MULTICAST_RATE))
+        {
             return;
         }
         let watch = self.watches.entry(key).or_default();
@@ -153,6 +162,7 @@ impl Poof {
     /// is answered, and its failures start over.
     pub(super) fn answered(&mut self, key: RecordKey, at: Instant) {
         if !self.watches.contains_key(&key) && self.watches.len() >= POOF_CAP {
+            self.dropped_multicast = Some(self.dropped_multicast.map_or(at, |t| t.max(at)));
             return;
         }
         *self.watches.entry(key).or_default() = Watch {

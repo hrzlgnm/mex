@@ -906,3 +906,50 @@ fn the_eviction_pass_judges_one_second_behind_the_clock() {
     feed(&mut app, &events);
     assert!(ptr_poofed(&app));
 }
+
+#[test]
+fn a_multicast_arrival_dropped_at_the_cap_still_holds_off_queries() {
+    // The cap is full when the PTR arrives by multicast, so its arrival
+    // goes unrecorded; a unicast copy then replaces the row and the
+    // fillers' slots free up. A query within the multicast's second may
+    // go unanswered (§6) and must not count.
+    let mut app = App::new().unwrap();
+    let mut fill = response(&ptr_at(100), test_source());
+    fill.answers = (0..4096)
+        .map(|i| {
+            let mut r = raw_record(
+                "_filler._tcp.local.",
+                rtype::PTR,
+                "PTR",
+                &format!("f{i}._filler._tcp.local."),
+                4500,
+            );
+            r.received_at = at(100);
+            r.ptr_target_labels = Some(wire_labels(&r.rdata));
+            r
+        })
+        .collect();
+    app.ingest_event(&fill);
+    let arrival = at(50);
+    let mut multicast = ptr_at(50);
+    multicast.received_at = arrival;
+    app.ingest_event(&response(&multicast, test_source()));
+    let mut unicast = multicast.clone();
+    unicast.received_at = arrival + Duration::from_millis(200);
+    unicast.dst_is_multicast = false;
+    app.ingest_event(&response(&unicast, test_source()));
+    app.evict_expired();
+    let mut first = browse_query(other_querier(), 50, Vec::new());
+    first.received_at = arrival + Duration::from_millis(600);
+    first.questions[0].received_at = first.received_at;
+    feed(
+        &mut app,
+        &[
+            first,
+            browse_query(remote_source(), 40, Vec::new()),
+            browse_query(other_querier(), 25, Vec::new()),
+            browse_query(remote_source(), 12, Vec::new()),
+        ],
+    );
+    assert!(ptr_live(&app));
+}
