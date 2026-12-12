@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.13.1](https://github.com/hrzlgnm/mex/compare/v3.13.0...v3.13.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* name AUR signature source .sig so makepkg verifies it ([#727](https://github.com/hrzlgnm/mex/issues/727)) ([053692c](https://github.com/hrzlgnm/mex/commit/053692cb06469fcbbf00f0f98c630844b40d0346))
+
+
+### Dependencies
+
+* update taiki-e/install-action action to v2.91.1 ([#729](https://github.com/hrzlgnm/mex/issues/729)) ([13a8353](https://github.com/hrzlgnm/mex/commit/13a83533c07088f30712f79684a2513e246ae3ba))
+
 ## [3.13.0](https://github.com/hrzlgnm/mex/compare/v3.12.0...v3.13.0) (2026-12-12)
 
 
