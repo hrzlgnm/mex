@@ -279,7 +279,7 @@ impl AddressDenials {
     /// Drop the denials whose NSEC arrived on the interface `name` (by its
     /// name, or its IPv6 `index` when the name was unresolved), which went
     /// away (#533): they go with the records flushed on that topology
-    /// change (RFC 6762 §10.4).
+    /// change (RFC 6762 §10.3).
     pub(super) fn flush_on_topology_change(&mut self, name: &str, index: Option<u32>) {
         self.denials.retain(|d| {
             !(d.iface == name || (d.iface.is_empty() && d.ifindex != 0 && index == Some(d.ifindex)))

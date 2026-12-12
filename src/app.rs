@@ -1914,7 +1914,7 @@ impl App {
     }
 
     /// Flush the records of every interface that went away since the last
-    /// pass (#533; RFC 6762 §10.4, cache flush on topology change): left
+    /// pass (#533; RFC 6762 §10.3, cache flush on topology change): left
     /// the usable set, within the `-i` selection, at an interface refresh.
     /// What was only heard there goes gone by the usual rules (#531);
     /// copies heard on other interfaces stay live. Its address denials go

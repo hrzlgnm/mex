@@ -370,7 +370,7 @@ impl RecordCache {
 
     /// Flush, as of `at`, every live record that arrived on the interface
     /// `name`, which went away: a cache flush on topology change (RFC
-    /// 6762 §10.4, #533). A record matches by its interface name, or by
+    /// 6762 §10.3, #533). A record matches by its interface name, or by
     /// the IPv6 `index` when its name was unresolved (`None` when that
     /// index is still in use). Goodbyes and records already expired or
     /// flushed stay as they are.

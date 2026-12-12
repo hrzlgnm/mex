@@ -229,7 +229,7 @@ interface startup where an interface needs a fresh start.
 
 **Topology-change flush**:
 Expiring at once every record that arrived on an interface that went
-away, instead of waiting for their TTLs (RFC 6762 §10.4 "Cache Flush on
+away, instead of waiting for their TTLs (RFC 6762 §10.3 "Cache Flush on
 Topology Change"). The records keep their original TTL and read as
 expired; what was only heard there is gone, copies heard on other
 interfaces stay live. When the interface comes back, discovery on it
