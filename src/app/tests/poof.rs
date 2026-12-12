@@ -669,3 +669,99 @@ fn an_any_question_expects_no_nsec() {
     assert!(!nsecs.is_empty());
     assert!(nsecs.iter().all(browse::RawRecord::is_live), "{nsecs:#?}");
 }
+
+#[test]
+fn a_unicast_copy_keeps_the_last_multicast_arrival() {
+    // The multicast PTR arrives 50 s ago, a unicast copy from the same
+    // responder replaces its row 0.2 s later: a query 0.5 s after the
+    // multicast still falls within §6's second and expects nothing.
+    let mut app = App::new().unwrap();
+    let mut multicast = response(&ptr_at(50), test_source());
+    let mut unicast_rec = ptr_at(50);
+    unicast_rec.received_at += Duration::from_millis(200);
+    unicast_rec.dst_is_multicast = false;
+    let unicast = response(&unicast_rec, test_source());
+    multicast.answers[0].dst_is_multicast = true;
+    let mut q = browse_query(remote_source(), 50, Vec::new());
+    q.received_at += Duration::from_millis(500);
+    feed(
+        &mut app,
+        &[
+            multicast,
+            unicast,
+            q,
+            browse_query(other_querier(), 40, Vec::new()),
+            browse_query(remote_source(), 25, Vec::new()),
+            browse_query(other_querier(), 12, Vec::new()),
+        ],
+    );
+    assert!(ptr_live(&app));
+}
+
+#[test]
+fn a_dot_inside_a_ptr_targets_label_keeps_the_targets_apart() {
+    // `a\.b._http._tcp.local.` (one label `a.b`) and `a.b._http._tcp.local.`
+    // are two records: listing one as known answer keeps nothing of the other.
+    let mut app = App::new().unwrap();
+    let target = |labels: &[&str], rdata: &str| {
+        let mut rec = ptr_at(60);
+        let mut all: Vec<Vec<u8>> = labels.iter().map(|l| l.as_bytes().to_vec()).collect();
+        all.extend(wire_labels("_http._tcp.local."));
+        rec.ptr_target_labels = Some(all);
+        rec.rdata = rdata.to_string();
+        rec
+    };
+    let escaped = target(&["a.b"], "a\\.b._http._tcp.local.");
+    let plain = target(&["a", "b"], "a.b._http._tcp.local.");
+    app.ingest_event(&response(&escaped, test_source()));
+    app.ingest_event(&response(&plain, test_source()));
+    let asks: Vec<_> = [55, 40, 25, 12]
+        .into_iter()
+        .enumerate()
+        .map(|(i, secs)| {
+            let source = if i % 2 == 0 {
+                other_querier()
+            } else {
+                remote_source()
+            };
+            browse_query(source, secs, vec![plain.clone()])
+        })
+        .collect();
+    feed(&mut app, &asks);
+    assert!(!type_ptrs(&app, &escaped.rdata)
+        .iter()
+        .any(browse::RawRecord::is_live));
+    assert!(type_ptrs(&app, &plain.rdata)
+        .iter()
+        .all(browse::RawRecord::is_live));
+}
+
+#[test]
+fn a_known_srv_matches_whatever_the_case_of_its_target() {
+    // RFC 6762 §16: `HOST.LOCAL.` and `test.local.` fold alike.
+    let instance = "Test._http._tcp.local.";
+    let mut app = heard_service();
+    let mut known = srv_record(120);
+    known.rdata = known.rdata.to_ascii_uppercase();
+    let ask_srv = |source, secs| {
+        let mut ev = browse_query(source, secs, vec![known.clone()]);
+        ev.questions[0].name = instance.to_string();
+        ev.questions[0].rtype = rtype::SRV;
+        ev.questions[0].rtype_str = "SRV".to_string();
+        ev
+    };
+    feed(
+        &mut app,
+        &[
+            ask_srv(other_querier(), 55),
+            ask_srv(remote_source(), 40),
+            ask_srv(other_querier(), 25),
+            ask_srv(remote_source(), 12),
+        ],
+    );
+    assert!(app
+        .records
+        .rows_named(instance)
+        .into_iter()
+        .any(|(_, r)| r.rtype == rtype::SRV && r.is_live()));
+}

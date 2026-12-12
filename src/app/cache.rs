@@ -425,7 +425,7 @@ impl RecordCache {
                 .iter()
                 .filter(|r| r.dst_is_multicast && anomalies::is_mdns_answer_type(r.rtype))
             {
-                self.poof.answered(&poof::RecordKey::of(rec));
+                self.poof.answered(poof::RecordKey::of(rec), now);
             }
             return flushed;
         }
@@ -472,7 +472,7 @@ impl RecordCache {
             }
         }
         for key in expected.into_iter().filter(|k| !recent.contains(k)) {
-            self.poof.expect(key, now, ev.source.ip());
+            self.poof.expect(key, now);
         }
         flushed
     }
@@ -492,7 +492,7 @@ impl RecordCache {
         };
         let flushed = self.poof_flush_due(now);
         let stores = [&self.ptr, &self.subtypes, &self.instances, &self.hosts];
-        self.poof.retain(|key| {
+        self.poof.retain(now, |key| {
             stores
                 .iter()
                 .filter_map(|store| store.get(&key.name))

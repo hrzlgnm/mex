@@ -12,7 +12,6 @@
 //! stores (`RecordCache::poof_observe`, `RecordCache::poof_judge`).
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use crate::anomalies;
@@ -66,13 +65,22 @@ impl RecordKey {
     pub(super) fn of(rec: &browse::RawRecord) -> Self {
         let rdata = if rec.rtype == rtype::PTR {
             match &rec.ptr_target_labels {
+                // Escaped as the cache renders names, so a dot inside a
+                // label (RFC 6763 §4.1.1) keeps its label boundary.
                 Some(labels) => labels
                     .iter()
-                    .map(|l| String::from_utf8_lossy(l).to_ascii_lowercase())
+                    .map(|l| browse::escape_label(&String::from_utf8_lossy(l)).to_ascii_lowercase())
                     .collect::<Vec<_>>()
                     .join("."),
                 None => rec.rdata.to_ascii_lowercase(),
             }
+        } else if matches!(
+            rec.rtype,
+            rtype::SRV | rtype::CNAME | rtype::NS | rtype::NSEC
+        ) {
+            // Names inside the rdata compare ASCII case-insensitively
+            // (RFC 6762 §16), as a known answer listing one must.
+            rec.rdata.to_ascii_lowercase()
         } else {
             rec.rdata.clone()
         };
@@ -95,12 +103,27 @@ impl RecordKey {
 /// The queries waiting on one record and the failures it has had.
 #[derive(Debug, Default)]
 struct Watch {
-    /// Arrival time and querier of each query still waiting for an
-    /// answer, in arrival order.
-    pending: Vec<(Instant, IpAddr)>,
+    /// Arrival time of each query still waiting for an answer, in
+    /// arrival order; queries within `MULTICAST_RATE` of the last one
+    /// are one entry, so a flood of queries can't grow it.
+    pending: Vec<Instant>,
     failures: u8,
     /// Arrival time of the query behind the last failure counted.
     last_failure: Option<Instant>,
+    /// When the record last arrived by multicast, whichever row now
+    /// holds it (a later unicast copy may have replaced that row).
+    last_multicast: Option<Instant>,
+}
+
+impl Watch {
+    /// Whether the watch holds nothing worth keeping as of `now`.
+    fn is_idle(&self, now: Instant) -> bool {
+        self.pending.is_empty()
+            && self.failures == 0
+            && self
+                .last_multicast
+                .is_none_or(|at| now.saturating_duration_since(at) > MULTICAST_RATE)
+    }
 }
 
 /// Pending queries and failure counts per record (`RecordKey`).
@@ -110,22 +133,34 @@ pub(super) struct Poof {
 }
 
 impl Poof {
-    /// A counting query that arrived `at` from `querier` expects `key`.
-    pub(super) fn expect(&mut self, key: RecordKey, at: Instant, querier: IpAddr) {
+    /// A counting query that arrived `at` expects `key`, unless the
+    /// record arrived by multicast within the last second (§6: the
+    /// responder may not multicast it again yet) or another query did
+    /// within a second (one failure at most, as `judge` counts them).
+    pub(super) fn expect(&mut self, key: RecordKey, at: Instant) {
         if !self.watches.contains_key(&key) && self.watches.len() >= POOF_CAP {
             return;
         }
-        self.watches
-            .entry(key)
-            .or_default()
-            .pending
-            .push((at, querier));
+        let watch = self.watches.entry(key).or_default();
+        let within = |t: Instant| at.saturating_duration_since(t) <= MULTICAST_RATE;
+        if watch.last_multicast.is_some_and(within)
+            || watch.pending.last().copied().is_some_and(within)
+        {
+            return;
+        }
+        watch.pending.push(at);
     }
 
-    /// The record `key` arrived: whatever waited on it is answered, and
-    /// its failures start over.
-    pub(super) fn answered(&mut self, key: &RecordKey) {
-        self.watches.remove(key);
+    /// The record `key` arrived by multicast `at`: whatever waited on it
+    /// is answered, and its failures start over.
+    pub(super) fn answered(&mut self, key: RecordKey, at: Instant) {
+        if !self.watches.contains_key(&key) && self.watches.len() >= POOF_CAP {
+            return;
+        }
+        *self.watches.entry(key).or_default() = Watch {
+            last_multicast: Some(at),
+            ..Watch::default()
+        };
     }
 
     /// Count every query left unanswered past its window as of `now`, and
@@ -138,9 +173,9 @@ impl Poof {
             let overdue = watch
                 .pending
                 .iter()
-                .take_while(|(at, _)| now.saturating_duration_since(*at) > ANSWER_WINDOW)
+                .take_while(|at| now.saturating_duration_since(**at) > ANSWER_WINDOW)
                 .count();
-            for (at, _) in watch.pending.drain(..overdue) {
+            for at in watch.pending.drain(..overdue) {
                 // Queries within a second of the last failed one are one
                 // failure: a dual-stack querier's IPv4 and IPv6 copies, or
                 // a burst, a responder may answer once (§6).
@@ -162,9 +197,11 @@ impl Poof {
         flush
     }
 
-    /// Keep only the records `keep` says still have a live row: an
-    /// expired, flushed or withdrawn record has nothing left to flush.
-    pub(super) fn retain(&mut self, mut keep: impl FnMut(&RecordKey) -> bool) {
-        self.watches.retain(|key, _| keep(key));
+    /// Keep only the records `keep` says still have a live row (an
+    /// expired, flushed or withdrawn record has nothing left to flush)
+    /// and that still hold something as of `now`.
+    pub(super) fn retain(&mut self, now: Instant, mut keep: impl FnMut(&RecordKey) -> bool) {
+        self.watches
+            .retain(|key, watch| !watch.is_idle(now) && keep(key));
     }
 }
