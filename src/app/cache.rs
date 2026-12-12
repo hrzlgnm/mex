@@ -494,7 +494,7 @@ impl RecordCache {
         else {
             return false;
         };
-        let flushed = self.poof_flush_due(now.checked_sub(poof::JUDGE_GRACE).unwrap_or(now));
+        let flushed = self.poof_flush_due(now);
         let stores = [&self.ptr, &self.subtypes, &self.instances, &self.hosts];
         self.poof.retain(now, |key| {
             stores

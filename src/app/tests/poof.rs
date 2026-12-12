@@ -891,3 +891,18 @@ fn an_answer_stamped_just_after_a_later_packet_still_counts() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn the_eviction_pass_judges_one_second_behind_the_clock() {
+    // The fourth query's window ran out 1.5 s ago: past the eviction
+    // pass's one-second grace, so it flushes now.
+    let mut app = heard_service();
+    let mut events = three_failures();
+    let mut q = browse_query(remote_source(), 0, Vec::new());
+    let t = Instant::now() - Duration::from_millis(11_500);
+    q.received_at = t;
+    q.questions[0].received_at = t;
+    events.push(q);
+    feed(&mut app, &events);
+    assert!(ptr_poofed(&app));
+}
