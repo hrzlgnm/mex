@@ -865,3 +865,29 @@ fn a_poof_flush_before_a_cache_flush_takes_effect_reads_poof() {
     assert!(old.is_poof_flushed_at(now), "{old:#?}");
     assert!(!old.is_superseded_at(now), "{old:#?}");
 }
+
+#[test]
+fn an_answer_stamped_just_after_a_later_packet_still_counts() {
+    // The listener drains its sockets in turns: an answer read 10.2 s
+    // after the fourth query, right after an unrelated packet stamped
+    // 10.1 s after it, was still in time on the wire.
+    let mut app = heard_service();
+    let fourth = at(20);
+    let mut events = three_failures();
+    let mut q = browse_query(remote_source(), 30, Vec::new());
+    q.received_at = fourth;
+    q.questions[0].received_at = fourth;
+    events.push(q);
+    let mut unrelated = response(&srv_record(120), test_source());
+    unrelated.received_at = fourth + Duration::from_millis(10_100);
+    events.push(unrelated);
+    let mut answer = ptr_at(0);
+    answer.received_at = fourth + Duration::from_millis(10_200);
+    events.push(response(&answer, proxy_source()));
+    feed(&mut app, &events);
+    let rows = ptr_rows(&app);
+    assert!(
+        rows.iter().all(|r| r.poof_flushed_at.is_none()),
+        "{rows:#?}"
+    );
+}

@@ -405,7 +405,8 @@ impl RecordCache {
 
     /// Feed one packet to Passive Observation Of Failures (RFC 6762
     /// §10.5, #723), before its records are filed. First, every query
-    /// left unanswered for ten seconds as of this packet counts as a
+    /// left unanswered for ten seconds as of a second before this packet
+    /// counts as a
     /// failure, and a record with four is flushed. Then a response's
     /// records answer what waited on them; and a counting query (`counts_for_poof`) waits on every live
     /// row its questions should draw on its ingress interface, except the
@@ -416,7 +417,10 @@ impl RecordCache {
     pub(super) fn poof_observe(&mut self, ev: &browse::Event) -> bool {
         let now = ev.received_at;
         self.poof_clock = Some(self.poof_clock.map_or(now, |c| c.max(now)));
-        let flushed = self.poof_flush_due(now);
+        // Judged `JUDGE_GRACE` behind this packet: the listener drains
+        // its sockets in turns, so a timely answer may be read, and
+        // stamped, after a later packet on the other socket.
+        let flushed = self.poof_flush_due(now.checked_sub(poof::JUDGE_GRACE).unwrap_or(now));
         if ev.rcode.is_some() {
             // §10.5 asks for a multicast answer: a unicast reply reached
             // one querier, not the others waiting.
@@ -490,7 +494,7 @@ impl RecordCache {
         else {
             return false;
         };
-        let flushed = self.poof_flush_due(now);
+        let flushed = self.poof_flush_due(now.checked_sub(poof::JUDGE_GRACE).unwrap_or(now));
         let stores = [&self.ptr, &self.subtypes, &self.instances, &self.hosts];
         self.poof.retain(now, |key| {
             stores

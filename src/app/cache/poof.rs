@@ -36,8 +36,9 @@ pub(super) const LARGE_RECORD: usize = 1024;
 /// that soon after the record was multicast expects no answer.
 pub(super) const MULTICAST_RATE: Duration = Duration::from_secs(1);
 
-/// How far behind the wall clock a live eviction pass judges: packets
-/// the listener read in that time may not be drained yet.
+/// How far behind the wall clock or the packet at hand POOF judges: the
+/// listener drains its sockets in turns, so a timely answer may be read,
+/// stamped and drained after a later packet or the eviction pass.
 pub(super) const JUDGE_GRACE: Duration = Duration::from_secs(1);
 
 /// Records with pending queries or failures at once: bounds the state
