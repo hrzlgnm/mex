@@ -78,6 +78,10 @@ impl App {
                 .cache_flushed_at
                 .filter(|_| rec.is_superseded_at(now))
                 .map(|at| now.saturating_duration_since(at).as_secs()),
+            poof_flushed_secs: rec
+                .poof_flushed_at
+                .filter(|_| rec.is_poof_flushed_at(now))
+                .map(|at| now.saturating_duration_since(at).as_secs()),
         }
     }
 

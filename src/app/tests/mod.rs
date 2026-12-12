@@ -51,6 +51,7 @@ mod per_iface;
 mod per_iface_copies;
 mod per_nic_answers;
 mod pointer;
+mod poof;
 mod querier_inference;
 mod question_window;
 mod questions;
@@ -108,6 +109,7 @@ fn raw_record(name: &str, rtype: u16, rtype_str: &str, rdata: &str, ttl: u32) ->
         rdata_digest: None,
         topology_flushed_at: None,
         cache_flushed_at: None,
+        poof_flushed_at: None,
     }
 }
 
@@ -389,6 +391,7 @@ fn query_event(
         rdata_digest: None,
         topology_flushed_at: None,
         cache_flushed_at: None,
+        poof_flushed_at: None,
     };
     browse::Event {
         answers: Vec::new(),

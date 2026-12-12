@@ -427,12 +427,16 @@ pub(super) fn detail_table_rows<'a>(
                 // Gone rows name how they went: a goodbye (TTL 0,
                 // withdrawn) reads `bye`, a row its responder replaced
                 // with a newer cache-flush record (RFC 6762 §10.2, #710)
-                // `old`, an elapsed TTL `exp`.
-                let superseded = rec.is_superseded_at(std::time::Instant::now());
+                // `old`, one other hosts' queries found unanswered
+                // (§10.5, #723) `poof`, an elapsed TTL `exp`.
+                let now = std::time::Instant::now();
+                let superseded = rec.is_superseded_at(now);
                 let ttl_str = if rec.ttl == 0 {
                     "bye".into()
                 } else if superseded {
                     "old".into()
+                } else if rec.is_poof_flushed_at(now) {
+                    "poof".into()
                 } else if rem == 0 {
                     "exp".into()
                 } else if rem >= 60 {

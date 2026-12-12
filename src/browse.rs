@@ -57,7 +57,7 @@ use wire::*;
 
 const MDNS_V4: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const MDNS_V6: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb);
-const MDNS_PORT: u16 = 5353;
+pub(crate) const MDNS_PORT: u16 = 5353;
 
 /// DNS-SD service type enumeration name (RFC 6763 §9), without the
 /// trailing root dot.
@@ -206,28 +206,55 @@ pub struct RawRecord {
     /// same interface: one second after that record arrived (RFC 6762
     /// §10.2, #710). The row was superseded; `None` for one never was.
     pub cache_flushed_at: Option<Instant>,
+    /// When this row was flushed before its TTL ran out because other
+    /// hosts' queries it should have answered went unanswered: Passive
+    /// Observation Of Failures (RFC 6762 §10.5, #723). `None` for a row
+    /// never POOF-flushed.
+    pub poof_flushed_at: Option<Instant>,
 }
 
 impl RawRecord {
     /// When the row was, or will be, flushed before its TTL ran out: the
-    /// earlier of a topology-change flush (`topology_flushed_at`) and a
-    /// cache flush by a newer record (`cache_flushed_at`). Every liveness
-    /// and TTL accessor reads this, so either flush is honoured alike.
+    /// earliest of a topology-change flush (`topology_flushed_at`), a
+    /// cache flush by a newer record (`cache_flushed_at`) and a POOF
+    /// flush (`poof_flushed_at`). Every liveness and TTL accessor reads
+    /// this, so every flush is honoured alike.
     pub fn flushed_at(&self) -> Option<Instant> {
-        match (self.topology_flushed_at, self.cache_flushed_at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [
+            self.topology_flushed_at,
+            self.cache_flushed_at,
+            self.poof_flushed_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Whether the row was superseded as of `now`: its cache flush
-    /// (`cache_flushed_at`) took effect, before any topology-change flush
-    /// and before its TTL ran out, so it was replaced, not lapsed.
+    /// (`cache_flushed_at`) took effect, before any other flush and
+    /// before its TTL ran out, so it was replaced, not lapsed.
     pub fn is_superseded_at(&self, now: Instant) -> bool {
+        self.first_flush_at(self.cache_flushed_at, now)
+    }
+
+    /// Whether the row was POOF-flushed as of `now` (RFC 6762 §10.5,
+    /// #723): its POOF flush (`poof_flushed_at`) took effect, before any
+    /// other flush and before its TTL ran out, so it went unanswered,
+    /// not lapsed. A cache flush at the same instant wins.
+    pub fn is_poof_flushed_at(&self, now: Instant) -> bool {
+        self.first_flush_at(self.poof_flushed_at, now)
+            && self
+                .cache_flushed_at
+                .is_none_or(|c| self.poof_flushed_at < Some(c))
+    }
+
+    /// Whether `flush` took effect by `now`, within the row's TTL, and no
+    /// other flush came before it: the flush that ended the row.
+    fn first_flush_at(&self, flush: Option<Instant>, now: Instant) -> bool {
         let end = self.received_at + Duration::from_secs(u64::from(self.ttl));
         self.ttl > 0
-            && self.cache_flushed_at.is_some_and(|at| {
-                at <= now && at <= end && self.topology_flushed_at.is_none_or(|t| at <= t)
+            && flush.is_some_and(|at| {
+                at <= now && at <= end && self.flushed_at().is_none_or(|first| at <= first)
             })
     }
 

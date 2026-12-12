@@ -20,6 +20,8 @@
 use super::*;
 use crate::browse::rtype;
 
+mod poof;
+
 /// One store of the [`RecordCache`], named for readers that list the
 /// cache as filed (the state dump, #473).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +83,12 @@ pub(super) struct RecordCache {
     /// is: an SRV's identity includes its target, so a replacement names
     /// the same host, and rows are never removed (#531).
     srvs_by_host: HashMap<String, HashSet<String>>,
+    /// Passive Observation Of Failures (RFC 6762 §10.5, #723): the
+    /// queries waiting on each record and its failures.
+    poof: poof::Poof,
+    /// The latest packet receive time seen, the clock POOF judges a
+    /// capture replay by.
+    poof_clock: Option<Instant>,
 }
 
 /// One indexed PTR row: its store (`Store::Ptr` or `Store::Subtypes`),
@@ -395,6 +403,132 @@ impl RecordCache {
         }
     }
 
+    /// Feed one packet to Passive Observation Of Failures (RFC 6762
+    /// §10.5, #723), before its records are filed. First, every query
+    /// left unanswered for ten seconds as of a second before this packet
+    /// counts as a
+    /// failure, and a record with four is flushed. Then a response's
+    /// records answer what waited on them; and a counting query (`counts_for_poof`) waits on every live
+    /// row its questions should draw on its ingress interface, except the
+    /// ones it lists as known answers and the ones multicast there within
+    /// the last second, which a responder may not multicast again yet
+    /// (§6).
+    /// Returns whether a record was flushed.
+    pub(super) fn poof_observe(&mut self, ev: &browse::Event) -> bool {
+        let now = ev.received_at;
+        self.poof_clock = Some(self.poof_clock.map_or(now, |c| c.max(now)));
+        // Judged `JUDGE_GRACE` behind this packet: the listener drains
+        // its sockets in turns, so a timely answer may be read, and
+        // stamped, after a later packet on the other socket.
+        let flushed = self.poof_flush_due(now.checked_sub(poof::JUDGE_GRACE).unwrap_or(now));
+        if ev.rcode.is_some() {
+            // §10.5 asks for a multicast answer: a unicast reply reached
+            // one querier, not the others waiting.
+            for rec in ev
+                .answers
+                .iter()
+                .filter(|r| r.dst_is_multicast && anomalies::is_mdns_answer_type(r.rtype))
+            {
+                self.poof.answered(poof::RecordKey::of(rec), now);
+            }
+            return flushed;
+        }
+        if !counts_for_poof(ev) {
+            return flushed;
+        }
+        let known: HashSet<poof::RecordKey> =
+            ev.query_kas.iter().map(poof::RecordKey::of).collect();
+        let mut expected = HashSet::new();
+        let mut recent = HashSet::new();
+        for q in ev
+            .questions
+            .iter()
+            .filter(|q| !q.qu && q.dst_is_multicast && anomalies::is_mdns_question_type(q.rtype))
+        {
+            for (_, r) in self.rows_named(&q.name).into_iter().filter(|(_, r)| {
+                // RFC 6762 §6: a question draws its own type, every
+                // type for ANY (§6.5) but NSEC, which responders send as
+                // a negative answer in the Additional section (§6.1), and
+                // a CNAME of its name. Only rows heard on the query's
+                // interface and family, and not the querier's own: a
+                // responder doesn't multicast answers to its own query.
+                let draws = match q.rtype {
+                    rtype::ANY => r.rtype != rtype::NSEC,
+                    t => r.rtype == t || r.rtype == rtype::CNAME,
+                };
+                draws
+                    && r.iface == q.iface
+                    && r.ifindex == q.ifindex
+                    && r.source.is_ipv6() == ev.source.is_ipv6()
+                    && r.source.ip() != ev.source.ip()
+                    && r.ttl > 0
+                    && record_rdlength(r) <= poof::LARGE_RECORD
+            }) {
+                let key = poof::RecordKey::of(r);
+                if r.dst_is_multicast
+                    && now.saturating_duration_since(r.received_at) <= poof::MULTICAST_RATE
+                {
+                    recent.insert(key.clone());
+                }
+                if r.is_live_at(now) && !known.contains(&key) {
+                    expected.insert(key);
+                }
+            }
+        }
+        for key in expected.into_iter().filter(|k| !recent.contains(k)) {
+            self.poof.expect(key, now);
+        }
+        flushed
+    }
+
+    /// Judge Passive Observation Of Failures (RFC 6762 §10.5, #723) as of
+    /// `now` less `poof::JUDGE_GRACE` (an answer the listener read just
+    /// before may still wait in the channel), or, for a capture replay
+    /// (`None`), as of the latest packet received, and forget what waits
+    /// on records no longer live.
+    /// Returns whether a record was flushed.
+    pub(super) fn poof_judge(&mut self, now: Option<Instant>) -> bool {
+        let Some(now) = now
+            .map(|n| n.checked_sub(poof::JUDGE_GRACE).unwrap_or(n))
+            .or(self.poof_clock)
+        else {
+            return false;
+        };
+        let flushed = self.poof_flush_due(now);
+        let stores = [&self.ptr, &self.subtypes, &self.instances, &self.hosts];
+        self.poof.retain(now, |key| {
+            stores
+                .iter()
+                .filter_map(|store| store.get(&key.name))
+                .flatten()
+                .any(|r| key.matches(r) && r.is_live_at(now))
+        });
+        flushed
+    }
+
+    /// POOF-flush, as of the instant each reached its failures, every
+    /// record judged failed by `now`: every live row of it heard on that
+    /// interface, whichever source sent it. Returns whether any was.
+    fn poof_flush_due(&mut self, now: Instant) -> bool {
+        let mut flushed = false;
+        for (key, at) in self.poof.judge(now) {
+            for store in [
+                &mut self.ptr,
+                &mut self.subtypes,
+                &mut self.instances,
+                &mut self.hosts,
+            ] {
+                for r in store.get_mut(&key.name).into_iter().flatten() {
+                    if key.matches(r) && r.is_live_at(at) {
+                        r.poof_flushed_at = Some(at);
+                        flushed = true;
+                    }
+                }
+            }
+        }
+        flushed
+    }
+
     /// When the instance `(instance, service_type)` went gone (#531): the
     /// latest lapse of its rows, its PTR and subtype PTR rows and its own
     /// (a TXT or NSEC ahead of its SRV), once none of them is live; `None`
@@ -541,6 +675,31 @@ fn supersede(rows: &mut [browse::RawRecord], rec: &browse::RawRecord) {
             r.cache_flushed_at = Some(at);
         }
     }
+}
+
+/// Whether a query counts for Passive Observation Of Failures (RFC 6762
+/// §10.5, #723): a multicast question-carrying query from port 5353 that
+/// is no probe and not truncated. A legacy one-shot query (another port)
+/// gets a unicast reply mex can't hear, a probe asks whether a name is
+/// free, not for an answer, and a truncated query's continuations may
+/// still list what it seems to expect (§7.2; mDNSResponder skips them
+/// too). Its QU questions and unicast-destined ones are left out
+/// per question. Mex's own sends never reach ingest as queries.
+fn counts_for_poof(ev: &browse::Event) -> bool {
+    ev.rcode.is_none()
+        && !ev.questions.is_empty()
+        && ev.source.port() == crate::browse::MDNS_PORT
+        && !ev.is_probe()
+        && !ev.is_truncated_query()
+}
+
+/// The RDLENGTH of a cached row, read from its wire encoding (owner
+/// name, then type, class, TTL and RDLENGTH); 0 when unknown.
+fn record_rdlength(r: &browse::RawRecord) -> usize {
+    let name_len = r.owner_labels.iter().map(|l| l.len() + 1).sum::<usize>() + 1;
+    r.wire
+        .get(name_len + 8..name_len + 10)
+        .map_or(0, |b| usize::from(u16::from_be_bytes([b[0], b[1]])))
 }
 
 /// The observation identity `push_record` replaced by: ASCII-folded

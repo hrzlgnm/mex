@@ -2174,6 +2174,12 @@ impl App {
     fn evict_expired(&mut self) {
         let now = Instant::now();
         let lost = self.follow_lost_interfaces(now);
+        // A capture replay judges POOF by its packets' receive times
+        // alone: an answer still in the channel may yet arrive in time.
+        let poof_now = self.capture.is_none().then_some(now);
+        if self.records.poof_judge(poof_now) {
+            self.touch();
+        }
         // Nothing seen is deleted (#531): the cache keeps every row as
         // its owner's last-known observation, and a service whose PTRs
         // all lapsed or said goodbye goes gone and stays for the session.
