@@ -150,6 +150,89 @@ fn known_answers_in_the_answer_section_stay_quiet() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
+/// A record the same query also lists in its Answer section suppresses
+/// there (RFC 6762 §7.1), so its Additional twin is not misplaced (#722).
+#[test]
+fn a_record_in_both_sections_stays_quiet() {
+    let q = question(NAME, rtype::SRV, "SRV", querier());
+    let mut ev = packet(vec![q.clone()], vec![misplaced_srv()]);
+    ev.query_kas = vec![carried(NAME, rtype::SRV, "SRV", RecordSection::KnownAnswer)];
+    let found = findings(vec![row(SERVICE, &q)], &[ev]);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Only the twin is excused: a second answering record carried in
+/// Additional alone is still flagged, named and counted (#722).
+#[test]
+fn an_answer_copy_excuses_only_its_twin() {
+    let q = question(NAME, rtype::ANY, "ANY", querier());
+    let mut ev = packet(
+        vec![q.clone()],
+        vec![
+            misplaced_srv(),
+            carried(NAME, rtype::TXT, "TXT", RecordSection::Additional),
+        ],
+    );
+    ev.query_kas = vec![carried(NAME, rtype::SRV, "SRV", RecordSection::KnownAnswer)];
+    let found = findings(vec![row(SERVICE, &q)], &[ev]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(
+        found[0].message,
+        format!("known answer {NAME} TXT in the Additional section of 1 query{SUFFIX}")
+    );
+}
+
+/// The Answer-section copy matches its twin ASCII-case-insensitively, in
+/// the owner name and in name-valued rdata (#722).
+#[test]
+fn a_case_variant_answer_copy_excuses_its_twin() {
+    let q = question(NAME, rtype::SRV, "SRV", querier());
+    let mut upper = carried(
+        "FRITZ-BOX._igd2._tcp.local.",
+        rtype::SRV,
+        "SRV",
+        RecordSection::KnownAnswer,
+    );
+    upper.rdata = "0 0 49000 FRITZ-BOX.fritz.box.".to_string();
+    let mut ev = packet(vec![q.clone()], vec![misplaced_srv()]);
+    ev.query_kas = vec![upper];
+    let found = findings(vec![row(SERVICE, &q)], &[ev]);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The same name and type with different content in the Answer section
+/// does not excuse the Additional record (#722).
+#[test]
+fn a_different_record_in_the_answer_section_does_not_excuse() {
+    let q = question(NAME, rtype::SRV, "SRV", querier());
+    let mut other = carried(NAME, rtype::SRV, "SRV", RecordSection::KnownAnswer);
+    other.rdata = "0 0 49000 fritz-box-2.fritz.box.".to_string();
+    let mut ev = packet(vec![q.clone()], vec![misplaced_srv()]);
+    ev.query_kas = vec![other];
+    let found = findings(vec![row(SERVICE, &q)], &[ev]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(
+        found[0].message,
+        format!("known answer {NAME} SRV in the Additional section of 1 query{SUFFIX}")
+    );
+}
+
+/// Only the same packet's Answer section excuses: a copy listed there by
+/// an earlier query does not (#722).
+#[test]
+fn an_answer_copy_in_another_packet_does_not_excuse() {
+    let q = question(NAME, rtype::SRV, "SRV", querier());
+    let mut earlier = packet(vec![q.clone()], Vec::new());
+    earlier.query_kas = vec![carried(NAME, rtype::SRV, "SRV", RecordSection::KnownAnswer)];
+    let later = packet(vec![q.clone()], vec![misplaced_srv()]);
+    let found = findings(vec![row(SERVICE, &q)], &[earlier, later]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(
+        found[0].message,
+        format!("known answer {NAME} SRV in the Additional section of 1 query{SUFFIX}")
+    );
+}
+
 #[test]
 fn probes_stay_quiet() {
     let q = question(NAME, rtype::ANY, "ANY", querier());
