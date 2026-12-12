@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.13.0](https://github.com/hrzlgnm/mex/compare/v3.12.0...v3.13.0) (2026-12-12)
+
+
+### Features
+
+* flush records other hosts' queries find unanswered (RFC 6762 §10.5 POOF) ([#725](https://github.com/hrzlgnm/mex/issues/725)) ([d039b82](https://github.com/hrzlgnm/mex/commit/d039b825a6939aac6fc88040607c4fe6ad95ab6b))
+
+
+### Dependencies
+
+* lock file maintenance ([#726](https://github.com/hrzlgnm/mex/issues/726)) ([0551666](https://github.com/hrzlgnm/mex/commit/055166689fb296a5bbec54bc48c6eaf78e0e7cef))
+* update rust crate mio to v1.2.6 ([#718](https://github.com/hrzlgnm/mex/issues/718)) ([f167267](https://github.com/hrzlgnm/mex/commit/f167267561a61dc0cc05bf03b163f388081fb3ea))
+* update rust crate socket2 to v0.6.7 ([#719](https://github.com/hrzlgnm/mex/issues/719)) ([49be628](https://github.com/hrzlgnm/mex/commit/49be628f5d6332729a9e6fa50c8222101fb9476d))
+* update taiki-e/install-action action to v2.91.0 ([#721](https://github.com/hrzlgnm/mex/issues/721)) ([ac925b0](https://github.com/hrzlgnm/mex/commit/ac925b051dfbd4d0ac4c5d270245cf7fdd2bb31a))
+
+
+### Documentation
+
+* cite RFC 6762 §10.3 for the topology-change flush ([#724](https://github.com/hrzlgnm/mex/issues/724)) ([19ca893](https://github.com/hrzlgnm/mex/commit/19ca893b69fe6b3426a63e5101a1f9203843513e))
+
 ## [3.12.0](https://github.com/hrzlgnm/mex/compare/v3.11.2...v3.12.0) (2026-12-11)
 
 
