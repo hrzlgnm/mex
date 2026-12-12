@@ -142,9 +142,17 @@ impl Poof {
             return;
         }
         let watch = self.watches.entry(key).or_default();
-        let within = |t: Instant| at.saturating_duration_since(t) <= MULTICAST_RATE;
-        if watch.last_multicast.is_some_and(within)
-            || watch.pending.last().copied().is_some_and(within)
+        let since = |t: Instant| at.saturating_duration_since(t);
+        // Inclusive for the multicast arrival, as the cache's own §6
+        // check; exclusive for the last pending query, matching how
+        // `judge` counts failures, so queries a second apart stay two.
+        if watch
+            .last_multicast
+            .is_some_and(|t| since(t) <= MULTICAST_RATE)
+            || watch
+                .pending
+                .last()
+                .is_some_and(|&t| since(t) < MULTICAST_RATE)
         {
             return;
         }

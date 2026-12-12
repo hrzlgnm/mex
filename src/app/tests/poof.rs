@@ -765,3 +765,22 @@ fn a_known_srv_matches_whatever_the_case_of_its_target() {
         .into_iter()
         .any(|(_, r)| r.rtype == rtype::SRV && r.is_live()));
 }
+
+#[test]
+fn queries_exactly_a_second_apart_each_count() {
+    let mut app = heard_service();
+    let base = at(30);
+    let events: Vec<_> = (0..4u64)
+        .map(|i| {
+            let mut ev = browse_query(other_querier(), 30, Vec::new());
+            let t = base + Duration::from_secs(i);
+            ev.received_at = t;
+            for q in &mut ev.questions {
+                q.received_at = t;
+            }
+            ev
+        })
+        .collect();
+    feed(&mut app, &events);
+    assert!(ptr_poofed(&app));
+}
