@@ -759,15 +759,11 @@ impl App {
         // if no row for this key is still inside its 80%-TTL window —
         // read off the host's own rows, the one copy there is.
         let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
-        let still_expiring = self.records.host_rows(&host).into_iter().any(|r| {
-            if r.ttl == 0 || r.rtype != rec.rtype {
-                return false;
-            }
-            let elapsed = r.ttl_elapsed_secs();
-            r.name.trim_end_matches('.') == key.0.as_str()
-                && r.is_live()
-                && in_maintenance_window(elapsed, r.ttl)
-        });
+        let still_expiring = self
+            .records
+            .host_rows(&host)
+            .into_iter()
+            .any(|r| row_in_maintenance_window(r, &key));
         if !still_expiring {
             self.scheduler.maintenance_answered(&key);
         }
@@ -813,15 +809,11 @@ impl App {
         // key, not per service). A host-owned row is never NSEC-denied.
         if rec.ttl > 0 && !hits.is_empty() {
             let key = (rec.name.trim_end_matches('.').to_string(), rec.rtype);
-            let still_expiring = self.records.host_rows(&name).into_iter().any(|r| {
-                if r.ttl == 0 || r.rtype != rec.rtype {
-                    return false;
-                }
-                let elapsed = r.ttl_elapsed_secs();
-                r.name.trim_end_matches('.') == key.0.as_str()
-                    && r.is_live()
-                    && in_maintenance_window(elapsed, r.ttl)
-            });
+            let still_expiring = self
+                .records
+                .host_rows(&name)
+                .into_iter()
+                .any(|r| row_in_maintenance_window(r, &key));
             if !still_expiring {
                 self.scheduler.maintenance_answered(&key);
             }

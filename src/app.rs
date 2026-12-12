@@ -291,6 +291,22 @@ pub struct QuestionRow {
     pub ifindex: u32,
 }
 
+/// `rows` sorted by type, then newest first — mirroring how answers
+/// sort by type. Reverse age keeps the freshest query for each type on
+/// top while the cursor identity (name/type/source) stays stable.
+fn ordered_questions(rows: &[QuestionRow]) -> Vec<&QuestionRow> {
+    let mut out: Vec<_> = rows.iter().collect();
+    out.sort_by(|a, b| {
+        (&a.rtype_str, std::cmp::Reverse(a.at), a.source, &a.name).cmp(&(
+            &b.rtype_str,
+            std::cmp::Reverse(b.at),
+            b.source,
+            &b.name,
+        ))
+    });
+    out
+}
+
 /// What the latest query activity for an interest was: we transmitted
 /// it on schedule, the user sent it by hand (`r`, #394), §7.3
 /// suppression stood in for it, or a remote querier asked it.
@@ -1355,20 +1371,8 @@ impl ServiceEntry {
         self.gone_since = None;
     }
 
-    /// Questions sorted by type, then newest first — mirroring how answers
-    /// sort by type. Reverse age keeps the freshest query for each type on
-    /// top while the cursor identity (name/type/source) stays stable.
     pub fn ordered_questions(&self) -> Vec<&QuestionRow> {
-        let mut out: Vec<_> = self.questions.iter().collect();
-        out.sort_by(|a, b| {
-            (&a.rtype_str, std::cmp::Reverse(a.at), a.source, &a.name).cmp(&(
-                &b.rtype_str,
-                std::cmp::Reverse(b.at),
-                b.source,
-                &b.name,
-            ))
-        });
-        out
+        ordered_questions(&self.questions)
     }
 }
 
@@ -1388,16 +1392,7 @@ pub struct EnumEntry {
 
 impl EnumEntry {
     pub fn ordered_questions(&self) -> Vec<&QuestionRow> {
-        let mut out: Vec<_> = self.questions.iter().collect();
-        out.sort_by(|a, b| {
-            (&a.rtype_str, std::cmp::Reverse(a.at), a.source, &a.name).cmp(&(
-                &b.rtype_str,
-                std::cmp::Reverse(b.at),
-                b.source,
-                &b.name,
-            ))
-        });
-        out
+        ordered_questions(&self.questions)
     }
 
     pub fn pane_ident(&self) -> String {
