@@ -1000,5 +1000,8 @@ fn row_in_maintenance_window(r: &browse::RawRecord, key: &(String, u16)) -> bool
     if r.ttl == 0 || r.name.trim_end_matches('.') != key.0.as_str() || r.rtype != key.1 {
         return false;
     }
-    r.is_live() && in_maintenance_window(r.ttl_elapsed_secs(), r.ttl)
+    // One `now` for both reads, so a flush landing between them cannot
+    // pass as live.
+    let now = Instant::now();
+    r.is_live_at(now) && in_maintenance_window(r.ttl_elapsed_secs_at(now), r.ttl)
 }
