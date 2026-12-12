@@ -20,7 +20,7 @@ struct Misplaced {
     /// Their identities: the name folded ASCII-only (RFC 6762 §16), the
     /// type and the content as `record_content` compares it, so two
     /// addresses of one name stay two and a target's case doesn't split one.
-    seen: HashSet<(String, u16, String)>,
+    seen: HashSet<RecordIdentity>,
 }
 
 /// Whether `r` answers the question `q`: the same name (ASCII case
@@ -29,6 +29,16 @@ struct Misplaced {
 /// either section.
 fn answers(r: &RawRecord, q: &RawRecord) -> bool {
     r.name.eq_ignore_ascii_case(&q.name) && (q.rtype == rtype::ANY || r.rtype == q.rtype)
+}
+
+/// One record's identity: its name folded ASCII-only (RFC 6762 §16),
+/// its type and its content as `record_content` compares it.
+type RecordIdentity = (String, u16, String);
+
+/// A record's `RecordIdentity`, for matching an Additional record
+/// against its Answer-section twin.
+fn identity(r: &RawRecord) -> RecordIdentity {
+    (r.name.to_ascii_lowercase(), r.rtype, record_content(r))
 }
 
 /// `misplaced-known-answer` (#424): a querier listing the answers it
@@ -41,7 +51,8 @@ fn answers(r: &RawRecord, q: &RawRecord) -> bool {
 /// rows its misplaced records answer. Each finding goes on the querier's
 /// Questions row of every service the question files under, naming the
 /// misplaced record and counting the queries per interface as `QuestionTally`
-/// says.
+/// says. An Answer-section copy suppresses, so its Additional twin is
+/// not misplaced (#722).
 pub(super) fn check_misplaced_known_answers(
     questions: &[QuestionView<'_>],
     events: &[Event],
@@ -53,12 +64,18 @@ pub(super) fn check_misplaced_known_answers(
     }
     let mut tally = QuestionTally::<Misplaced>::new();
     for ev in events.iter().filter(carries_misplaced) {
+        // The packet's own Answer-section known answers: an Additional
+        // record listed there too is not misplaced (#722).
+        let answer_ids: HashSet<_> = ev.query_kas.iter().map(identity).collect();
         tally.add_packet(ev, |m, q| {
             let mut carried = false;
             for r in ev.query_additional.iter().filter(|r| answers(r, q)) {
+                let this = identity(r);
+                if answer_ids.contains(&this) {
+                    continue;
+                }
                 carried = true;
-                let identity = (r.name.to_ascii_lowercase(), r.rtype, record_content(r));
-                if m.seen.insert(identity) {
+                if m.seen.insert(this) {
                     m.records.push(format!("{} {}", r.name, r.rtype_str));
                 }
             }
