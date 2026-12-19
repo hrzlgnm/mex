@@ -1,5 +1,36 @@
 # Changelog
 
+## [3.13.2](https://github.com/hrzlgnm/mex/compare/v3.13.1...v3.13.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* don't flag a known answer the query also lists in its Answer section ([#730](https://github.com/hrzlgnm/mex/issues/730)) ([187e14d](https://github.com/hrzlgnm/mex/commit/187e14d9203af948290186be95a6cd1910d3e4fd))
+
+
+### Dependencies
+
+* lock file maintenance ([#733](https://github.com/hrzlgnm/mex/issues/733)) ([aebb83e](https://github.com/hrzlgnm/mex/commit/aebb83eb429247d7bc2d7ec93bd4c784a920055f))
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to a42e92a ([#736](https://github.com/hrzlgnm/mex/issues/736)) ([67b84e7](https://github.com/hrzlgnm/mex/commit/67b84e7beb23e557c0be79a0035cfd199f6b0d13))
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to b774611 ([#738](https://github.com/hrzlgnm/mex/issues/738)) ([9d2eda5](https://github.com/hrzlgnm/mex/commit/9d2eda56053e373f3ab0e18b1d5445935521f8ce))
+* update googleapis/release-please-action digest to 27f1e90 ([#741](https://github.com/hrzlgnm/mex/issues/741)) ([3b41318](https://github.com/hrzlgnm/mex/commit/3b4131872342443f4f6f67ceee379193b414de50))
+* update googleapis/release-please-action digest to 551209b ([#735](https://github.com/hrzlgnm/mex/issues/735)) ([4643d45](https://github.com/hrzlgnm/mex/commit/4643d456f11854eefdb1eb8ca2dfbc173987b771))
+* update taiki-e/install-action action to v2.91.2 ([#739](https://github.com/hrzlgnm/mex/issues/739)) ([9901108](https://github.com/hrzlgnm/mex/commit/9901108ade8477c8b63a2baa91950f52e074db11))
+* update taiki-e/install-action action to v2.91.3 ([#740](https://github.com/hrzlgnm/mex/issues/740)) ([714967d](https://github.com/hrzlgnm/mex/commit/714967d69783fe4411fcb493f27884bfcdee3227))
+* update taiki-e/install-action action to v2.91.4 ([#742](https://github.com/hrzlgnm/mex/issues/742)) ([536f9fa](https://github.com/hrzlgnm/mex/commit/536f9fa62c756690ddc244b7e4f4bfd9b787f9e8))
+* update taiki-e/install-action action to v2.91.5 ([#743](https://github.com/hrzlgnm/mex/issues/743)) ([d0a2ec2](https://github.com/hrzlgnm/mex/commit/d0a2ec204f5a9e44e903b2a095ca0f70f23107ab))
+
+
+### Code Refactoring
+
+* share ordered_questions and the still-expiring check ([#732](https://github.com/hrzlgnm/mex/issues/732)) ([6277213](https://github.com/hrzlgnm/mex/commit/6277213ccab3a54352aa5885d7a5a93185965192))
+
+
+### Continuous Integration
+
+* add PR title check workflow ([#737](https://github.com/hrzlgnm/mex/issues/737)) ([7c2208d](https://github.com/hrzlgnm/mex/commit/7c2208d00f39ffe04144ba47f53015a74ff897cc))
+* key the PR concurrency group on the base commit too ([#734](https://github.com/hrzlgnm/mex/issues/734)) ([6815d4d](https://github.com/hrzlgnm/mex/commit/6815d4dc6fefa77ddbc716463a24a8cdb2168e01))
+
 ## [3.13.1](https://github.com/hrzlgnm/mex/compare/v3.13.0...v3.13.1) (2026-12-12)
 
 
