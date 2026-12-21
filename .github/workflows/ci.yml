@@ -443,7 +443,10 @@ jobs:
       - lockfile-fresh
       - typos
       - gpg-sign-smoke
-    if: always()
+    # Not `always()`: a run cancelled by a newer push must not leave a failed
+    # aggregate on the commit, which would block the PR beside the surviving
+    # run's green one. `!cancelled()` still runs on failed or skipped needs.
+    if: ${{ !cancelled() }}
     steps:
       - name: Check whether all jobs succeeded
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
