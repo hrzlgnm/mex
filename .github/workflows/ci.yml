@@ -91,6 +91,7 @@ jobs:
               - 'Cargo.lock'
               - '.github/actions/sbom/**'
             code:
+              - '.config/nextest.toml'
               - '.github/actions/setup-*/**'
               - '.github/actions/sbom/**'
               - '.github/workflows/build-reusable.yml'
@@ -205,6 +206,9 @@ jobs:
       - changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # Needed to checkout code
+      checks: write # Needed for the JUnit report's check run
     steps:
       - name: 🔄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -219,9 +223,24 @@ jobs:
       - name: ⚡ Setup sccache
         uses: ./.github/actions/setup-sccache
 
+      - name: 🧰 Install cargo-nextest
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-nextest@0.9.154
+
       - name: 🧪 Test
         shell: bash
-        run: cargo test --locked
+        run: cargo nextest run --locked --profile ci
+
+      - name: 📋 JUnit report
+        if: ${{ !cancelled() }}
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6
+        with:
+          report_paths: target/nextest/ci/junit.xml
+          fail_on_parse_error: true
+          require_tests: true
+          include_passed: true
+          check_name: "🧪 JUnit Report"
 
   # Informational only: not part of CI Status and no threshold, so the
   # coverage tooling never blocks a merge. Kept apart from `test` and
