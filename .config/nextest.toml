@@ -1,0 +1,14 @@
+# Copyright 2026 hrzlgnm
+# SPDX-License-Identifier: MIT
+
+[profile.ci]
+# One push reveals every broken test, not just the first.
+fail-fast = false
+# A hung test is killed after 3 periods, so it can't block the job.
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# CI reports it on the pull request.
+[profile.ci.junit]
+path = "junit.xml"
+store-success-output = false
+store-failure-output = true

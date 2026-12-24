@@ -4,10 +4,16 @@
 
 ```sh
 cargo build
-cargo test
+cargo nextest run
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
+
+Tests run on [cargo-nextest](https://nexte.st/), each in its own process.
+CI adds `--locked --profile ci` (`.config/nextest.toml`), which keeps going
+after a failure, kills hung tests and writes the JUnit report shown on the
+pull request. Plain `cargo test` works too. Never add retries for a flaky
+test: fix it.
 
 Test coverage (CI's informational `📊 Coverage` job does the same and
 attaches `lcov.info` plus an HTML report to the run):
