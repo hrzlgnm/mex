@@ -357,6 +357,8 @@ fn tui_loop_ticks_and_draws_before_handling_quit() {
 #[test]
 fn tui_loop_gates_redraws_until_something_changes() {
     let mut app = App::new().unwrap();
+    let (_tx, rx) = mpsc::channel();
+    app.rx = rx;
     let mut io = FakeTuiLoop::new(5);
     io.polls.push_back(Ok(false)); // idle pass, then quit on the next one
     io.polls.push_back(Ok(true));
@@ -371,6 +373,8 @@ fn tui_loop_gates_redraws_until_something_changes() {
 #[test]
 fn tui_loop_filters_key_releases_and_marks_input_for_redraw() {
     let mut app = App::new().unwrap();
+    let (_tx, rx) = mpsc::channel();
+    app.rx = rx;
     let mut io = FakeTuiLoop::new(0);
     io.polls.push_back(Ok(true));
     io.events.push_back(Ok(key(
@@ -399,6 +403,8 @@ fn tui_loop_handles_suspend_requests_and_exit() {
     );
 
     let mut app = App::new().unwrap();
+    let (_tx, rx) = mpsc::channel();
+    app.rx = rx;
     let mut io = FakeTuiLoop::new(0);
     io.polls.push_back(Ok(true));
     io.events.push_back(Ok(ctrl_z.clone()));

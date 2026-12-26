@@ -29,6 +29,8 @@ The CRAP report reads the same production scope (test modules, the help key
 table and `build.rs`) from `.cargo-crap.toml`:
 
 ```sh
+cargo install --locked cargo-crap --version 0.12.0     # once, for the CRAP report
+mkdir -p coverage
 cargo llvm-cov report --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --lcov --output-path coverage/lcov.info
 cargo crap --lcov coverage/lcov.info --summary
 ```
