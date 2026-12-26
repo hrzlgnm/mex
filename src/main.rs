@@ -305,26 +305,55 @@ fn parse_log_level(value: &str) -> Result<log::LevelFilter, String> {
     log::LevelFilter::from_str(value).map_err(|_| format!("invalid log level: {value}"))
 }
 
+/// `--dump-state`: log to the file and stderr, write the dump and print the
+/// replay summary.
+fn run_capture_dump_mode(args: &Args) -> Result<()> {
+    init_logging(args.log_file.as_deref(), false, args.log_level)?;
+    let summary = run_capture_dump(args, &mut std::io::stdout().lock())?;
+    eprintln!("mex: {summary}");
+    Ok(())
+}
+
+fn select_interfaces(args: &Args) -> Result<Option<HashSet<String>>> {
+    match args.interfaces.as_ref() {
+        Some(ifs) => Ok(Some(browse::validate_selection(
+            ifs,
+            &browse::available_interfaces(),
+        )?)),
+        None => Ok(None),
+    }
+}
+
+/// Build the app for the selected mode: capture replay, passive live
+/// browsing, an interface-restricted live session, or the default live one.
+fn build_app(
+    args: &Args,
+    replay: Option<capture::Replay>,
+    interfaces: Option<HashSet<String>>,
+) -> Result<app::App> {
+    if let Some(replay) = replay {
+        log::info!("mex: replaying capture {}", replay.info.source);
+        app::App::from_capture(replay)
+    } else if args.passive {
+        app::App::new_with(true, interfaces)
+    } else if let Some(sel) = interfaces {
+        app::App::new_with(false, Some(sel))
+    } else {
+        app::App::new()
+    }
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     // Batch replay: no TUI, logs to the file and stderr, the dump to its
     // target, the summary to stderr.
     if args.dump_state.is_some() {
-        init_logging(args.log_file.as_deref(), false, args.log_level)?;
-        let summary = run_capture_dump(&args, &mut std::io::stdout().lock())?;
-        eprintln!("mex: {summary}");
-        return Ok(());
+        return run_capture_dump_mode(&args);
     }
     // Opened before the TUI starts, so a bad capture fails on a sane
     // terminal.
     let replay = open_capture(&args)?;
-    let interfaces = match args.interfaces.as_ref() {
-        Some(ifs) => Some(browse::validate_selection(
-            ifs,
-            &browse::available_interfaces(),
-        )?),
-        None => None,
-    };
+    let interfaces = select_interfaces(&args)?;
     let mut terminal = ui::try_init()?;
     let has_tui = terminal.is_some();
     if let Err(e) = init_logging(args.log_file.as_deref(), has_tui, args.log_level) {
@@ -340,18 +369,8 @@ fn main() -> Result<()> {
     if has_tui {
         log::info!("mex: starting in TUI mode");
     }
-    let built = if let Some(replay) = replay {
-        log::info!("mex: replaying capture {}", replay.info.source);
-        app::App::from_capture(replay)
-    } else if args.passive {
-        app::App::new_with(true, interfaces)
-    } else if let Some(sel) = interfaces {
-        app::App::new_with(false, Some(sel))
-    } else {
-        app::App::new()
-    };
     // The TUI is up by now: give the terminal back before failing.
-    let mut app = match built {
+    let mut app = match build_app(&args, replay, interfaces) {
         Ok(app) => app,
         Err(e) => {
             ui::try_restore(has_tui)?;

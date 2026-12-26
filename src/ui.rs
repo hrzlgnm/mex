@@ -200,13 +200,10 @@ fn suspend_pid(group: nix::unistd::Pid, session: Option<nix::unistd::Pid>) -> ni
 /// Ctrl+Z arrives as a key event (raw mode disables ISIG), so the event
 /// loop calls this instead of relying on SIGTSTP. Returns false when the
 /// terminal is gone and the app should exit instead. Unix only.
+/// Restore the terminal, stop the foreground job and re-enter the TUI on
+/// resume. Returns None when the terminal is gone.
 #[cfg(unix)]
-pub fn suspend(term: &mut Terminal) -> io::Result<bool> {
-    // The draw loop hides the cursor and never shows it (mex sets no cursor
-    // position), so reveal it explicitly: the surviving shell needs a cursor
-    // while we're stopped. Ratatui hides it again on the next draw, and its
-    // Drop handler stays consistent via the tracked flag.
-    let _ = term.show_cursor();
+fn reenter_after_suspend() -> io::Result<Option<Terminal>> {
     try_restore(true)?;
     // Stop the whole foreground job (see suspend_target), not just
     // ourselves. Use SIGSTOP, which cannot be caught, ignored, or blocked.
@@ -215,7 +212,17 @@ pub fn suspend(term: &mut Terminal) -> io::Result<bool> {
     if let Err(e) = stopped {
         eprintln!("mex: failed to suspend: {e}");
     }
-    let Some(restored) = try_init()? else {
+    try_init()
+}
+
+#[cfg(unix)]
+pub fn suspend(term: &mut Terminal) -> io::Result<bool> {
+    // The draw loop hides the cursor and never shows it (mex sets no cursor
+    // position), so reveal it explicitly: the surviving shell needs a cursor
+    // while we're stopped. Ratatui hides it again on the next draw, and its
+    // Drop handler stays consistent via the tracked flag.
+    let _ = term.show_cursor();
+    let Some(restored) = reenter_after_suspend()? else {
         return Ok(false);
     };
     *term = restored;

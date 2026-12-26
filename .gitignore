@@ -3,3 +3,5 @@
 
 /target/
 *-mex-*.json
+/coverage/
+lcov.info

@@ -25,6 +25,14 @@ cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app
 cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --open
 ```
 
+The CRAP report reads the same production scope (test modules, the help key
+table and `build.rs`) from `.cargo-crap.toml`:
+
+```sh
+cargo llvm-cov report --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --lcov --output-path coverage/lcov.info
+cargo crap --lcov coverage/lcov.info
+```
+
 No codegen, no external commands. Multicast sockets need no root.
 Headless run (no TTY) logs to stderr.
 Every finding kind is reported by default; `--no-<kind>` (generated from

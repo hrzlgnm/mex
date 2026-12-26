@@ -6,6 +6,7 @@
 
 use super::*;
 use crossterm::event::{KeyCode, KeyEventKind, KeyEventState, KeyModifiers};
+use std::collections::VecDeque;
 
 fn key(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> Event {
     Event::Key(KeyEvent {
@@ -252,4 +253,192 @@ fn log_failures_show_in_the_status_line() {
         app.status_msg.as_ref().map(|(m, _)| m.as_str()),
         Some("log file: disk full")
     );
+}
+
+/// A scripted TUI loop environment: fake polls, events, draws, pointer
+/// updates and suspend results, so loop tests need no terminal, TTY or
+/// sleeping.
+struct FakeTuiLoop {
+    now: u64,
+    polls: VecDeque<anyhow::Result<bool>>,
+    events: VecDeque<anyhow::Result<Event>>,
+    draw_results: VecDeque<anyhow::Result<()>>,
+    draws: usize,
+    pointer_shapes: Vec<PointerShape>,
+    suspends: VecDeque<anyhow::Result<bool>>,
+    suspend_calls: usize,
+}
+
+impl FakeTuiLoop {
+    fn new(now: u64) -> Self {
+        Self {
+            now,
+            polls: VecDeque::new(),
+            events: VecDeque::new(),
+            draw_results: VecDeque::new(),
+            draws: 0,
+            pointer_shapes: Vec::new(),
+            suspends: VecDeque::new(),
+            suspend_calls: 0,
+        }
+    }
+}
+
+impl TuiLoop for FakeTuiLoop {
+    fn now_secs(&self) -> u64 {
+        self.now
+    }
+
+    fn poll_event(&mut self, _timeout: Duration) -> anyhow::Result<bool> {
+        self.polls.pop_front().unwrap_or(Ok(false))
+    }
+
+    fn read_event(&mut self) -> anyhow::Result<Event> {
+        self.events
+            .pop_front()
+            .unwrap_or_else(|| Err(anyhow::anyhow!("no scripted event")))
+    }
+
+    fn draw(&mut self, _app: &App, _found: &[anomalies::Anomaly]) -> anyhow::Result<()> {
+        self.draws += 1;
+        self.draw_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    fn sync_pointer(&mut self, shape: PointerShape) {
+        self.pointer_shapes.push(shape);
+    }
+
+    fn suspend(&mut self) -> anyhow::Result<bool> {
+        self.suspend_calls += 1;
+        self.suspends.pop_front().unwrap_or(Ok(true))
+    }
+}
+
+#[test]
+fn tui_loop_ticks_and_draws_before_handling_quit() {
+    let mut app = App::new().unwrap();
+    let (tx, rx) = mpsc::channel();
+    app.rx = rx;
+    tx.send(event_for(&ptr_record(120))).unwrap();
+    let mut io = FakeTuiLoop::new(0);
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Ok(press(KeyCode::Char('q'))));
+    io.polls.push_back(Ok(false));
+
+    app.run_tui_loop(&mut io).unwrap();
+
+    assert_eq!(
+        app.packet_count, 1,
+        "the loop ticked and drained the packet"
+    );
+    assert_eq!(io.draws, 1);
+    assert_eq!(io.pointer_shapes.len(), 1);
+    assert!(!app.running, "q quits");
+}
+
+#[test]
+fn tui_loop_gates_redraws_until_something_changes() {
+    let mut app = App::new().unwrap();
+    let mut io = FakeTuiLoop::new(5);
+    io.polls.push_back(Ok(false)); // idle pass, then quit on the next one
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Ok(press(KeyCode::Char('q'))));
+    io.polls.push_back(Ok(false));
+
+    app.run_tui_loop(&mut io).unwrap();
+
+    assert_eq!(io.draws, 1, "an idle pass in the same second draws nothing");
+}
+
+#[test]
+fn tui_loop_filters_key_releases_and_marks_input_for_redraw() {
+    let mut app = App::new().unwrap();
+    let mut io = FakeTuiLoop::new(0);
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Ok(key(
+        KeyCode::Char('q'),
+        KeyModifiers::empty(),
+        KeyEventKind::Release,
+    )));
+    io.polls.push_back(Ok(false));
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Ok(press(KeyCode::Char('q'))));
+    io.polls.push_back(Ok(false));
+
+    app.run_tui_loop(&mut io).unwrap();
+
+    assert_eq!(io.draws, 2, "input marks the next pass for redraw");
+    assert!(!app.running, "only the press quits");
+}
+
+#[cfg(unix)]
+#[test]
+fn tui_loop_handles_suspend_requests_and_exit() {
+    let ctrl_z = key(
+        KeyCode::Char('z'),
+        KeyModifiers::CONTROL,
+        KeyEventKind::Press,
+    );
+
+    let mut app = App::new().unwrap();
+    let mut io = FakeTuiLoop::new(0);
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Ok(ctrl_z.clone()));
+    io.suspends.push_back(Ok(true));
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Ok(press(KeyCode::Char('q'))));
+    io.polls.push_back(Ok(false));
+    app.run_tui_loop(&mut io).unwrap();
+    assert_eq!(io.suspend_calls, 1);
+    assert_eq!(io.draws, 2, "resume redraws immediately");
+    assert!(!app.running);
+
+    let mut app = App::new().unwrap();
+    let mut io = FakeTuiLoop::new(0);
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Ok(ctrl_z.clone()));
+    io.suspends.push_back(Ok(false));
+    app.run_tui_loop(&mut io).unwrap();
+    assert_eq!(io.suspend_calls, 1);
+    assert!(!app.running, "a lost terminal ends the loop");
+}
+
+#[test]
+fn tui_loop_propagates_environment_errors() {
+    let mut app = App::new().unwrap();
+    let mut io = FakeTuiLoop::new(0);
+    io.draw_results
+        .push_back(Err(anyhow::anyhow!("draw failed")));
+    let err = app.run_tui_loop(&mut io).unwrap_err();
+    assert!(err.to_string().contains("draw failed"));
+
+    let mut app = App::new().unwrap();
+    let mut io = FakeTuiLoop::new(0);
+    io.polls.push_back(Err(anyhow::anyhow!("poll failed")));
+    let err = app.run_tui_loop(&mut io).unwrap_err();
+    assert!(err.to_string().contains("poll failed"));
+
+    let mut app = App::new().unwrap();
+    let mut io = FakeTuiLoop::new(0);
+    io.polls.push_back(Ok(true));
+    io.events.push_back(Err(anyhow::anyhow!("read failed")));
+    let err = app.run_tui_loop(&mut io).unwrap_err();
+    assert!(err.to_string().contains("read failed"));
+
+    #[cfg(unix)]
+    {
+        let ctrl_z = key(
+            KeyCode::Char('z'),
+            KeyModifiers::CONTROL,
+            KeyEventKind::Press,
+        );
+        let mut app = App::new().unwrap();
+        let mut io = FakeTuiLoop::new(0);
+        io.polls.push_back(Ok(true));
+        io.events.push_back(Ok(ctrl_z));
+        io.suspends
+            .push_back(Err(anyhow::anyhow!("suspend failed")));
+        let err = app.run_tui_loop(&mut io).unwrap_err();
+        assert!(err.to_string().contains("suspend failed"));
+    }
 }

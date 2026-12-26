@@ -320,6 +320,25 @@ fn a_missing_capture_file_fails_before_starting() {
 }
 
 #[test]
+fn an_invalid_capture_file_fails_before_starting() {
+    let dir = Scratch::new("invalid-capture");
+    let log = dir.join("mex.log");
+    let input = dir.join("not-a-capture.pcap");
+    std::fs::write(&input, [0u8; 24]).unwrap();
+    let output = mex(&[
+        "--capture",
+        input.to_str().unwrap(),
+        "--log-file",
+        log.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    let err = stderr(&output);
+    assert!(err.contains("cannot replay capture"), "{err}");
+    assert!(err.contains("not a pcap capture"), "{err}");
+    assert!(!log.exists(), "logging starts only after the capture opens");
+}
+
+#[test]
 fn an_unknown_interface_is_rejected_before_starting() {
     let dir = Scratch::new("bad-interface");
     let log = dir.join("mex.log");
