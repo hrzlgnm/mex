@@ -313,6 +313,30 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+  # Gates the functions this branch changes with cargo-crap: a changed
+  # function above the threshold fails, as does any score regression
+  # against the pull request's base commit.
+  crap:
+    name: "📉 CRAP"
+    needs:
+      - changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # Needed to checkout code
+      pull-requests: write # Needed to post or update the CRAP report comment
+    steps:
+      - name: 🔄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: 📉 Score with cargo-crap
+        uses: minikin/cargo-crap@e55e6649091d7972392d11032a0ed9366610cefa # v1
+        with:
+          fail-changed: true
+          fail-regression: true
+
   build:
     name: "🔨 Build"
     needs:
@@ -457,6 +481,7 @@ jobs:
       - fmt
       - lint
       - test
+      - crap
       - build
       - aur
       - lockfile-fresh
@@ -477,6 +502,7 @@ jobs:
             fmt,
             lint,
             test,
+            crap,
             build,
             aur,
             lockfile-fresh
