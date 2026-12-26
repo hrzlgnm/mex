@@ -79,17 +79,36 @@ impl App {
 
     pub(super) fn handle_key(&mut self, key: &KeyEvent) {
         self.touch();
+        let no_ctrl_alt = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if self.handle_global_key(key, no_ctrl_alt) {
+            return;
+        }
+        if self.handle_overlay_key(key, no_ctrl_alt) {
+            return;
+        }
+        if self.handle_focus_key(key) {
+            return;
+        }
+        self.handle_main_key(key);
+    }
+
+    /// Global controls that work from anywhere: quit, filter editing,
+    /// state dump, status dismissal and the findings toggle. Returns true
+    /// when the key was consumed.
+    fn handle_global_key(&mut self, key: &KeyEvent, no_ctrl_alt: bool) -> bool {
         // Ctrl+C quits: raw mode turns it into a key event (no SIGINT).
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.running = false;
-            return;
+            return true;
         }
         // The `/` filter input (#618) takes every other key while it
         // edits (the caller takes Ctrl+Z first): the overlay toggles,
         // `q`, `F` and the pane keys are text.
         if self.view_state.filter_editing {
             self.handle_filter_key(key);
-            return;
+            return true;
         }
         // Experimental dump of mex's own browse state (Ctrl+J).
         // This takes Ctrl+J away from detail scrolling (Ctrl+K still
@@ -101,7 +120,7 @@ impl App {
             // confirmation popup drawn over the plan. Close the overlay
             // first (or `s`/`d`) to dump.
             if self.overlay_open() {
-                return;
+                return true;
             }
             let msg = match self.save_state_dump() {
                 Ok(json) => {
@@ -114,13 +133,10 @@ impl App {
                 }
             };
             self.status_msg = Some((msg, Instant::now()));
-            return;
+            return true;
         }
         // Any other key dismisses a visible confirmation popup.
         self.status_msg = None;
-        let no_ctrl_alt = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         // `F` turns every finding off or back on from anywhere, the
         // diagnostics overlay included: the runtime counterpart of
         // `--no-findings` (#537). Some terminals report Shift+f as `f`
@@ -133,8 +149,14 @@ impl App {
             let state = if on { "on" } else { "off" };
             log::info!("mex: findings {state} (F)");
             self.status_msg = Some((format!("Findings {state}"), Instant::now()));
-            return;
+            return true;
         }
+        false
+    }
+
+    /// Overlay toggles and local keys, collapse-all and the main view's
+    /// quick filter. Returns true when the key was consumed.
+    fn handle_overlay_key(&mut self, key: &KeyEvent, no_ctrl_alt: bool) -> bool {
         // The overlay toggles work from anywhere, an open overlay
         // included: opening one closes the others, since each owns all
         // input while open (#548, #575, #606).
@@ -144,7 +166,7 @@ impl App {
                 // The scheduler overlay schedules nothing in passive mode
                 // (#548): `s` does nothing there, an open overlay stays.
                 KeyCode::Char('s') | KeyCode::Char('S') if self.passive => {
-                    return;
+                    return true;
                 }
                 KeyCode::Char('s') | KeyCode::Char('S') => Some(Overlay::Scheduler),
                 // The address book is built from heard traffic (#575), so
@@ -156,7 +178,7 @@ impl App {
             };
             if let Some(overlay) = toggled {
                 self.toggle_overlay(overlay);
-                return;
+                return true;
             }
         }
         // While an overlay is open it owns every key not handled above
@@ -173,22 +195,33 @@ impl App {
                 KeyCode::Char('n') | KeyCode::Char('N') if no_ctrl_alt => self.clear_filter(),
                 _ => overlay.offsets(&self.layout).navigate(key),
             }
-            return;
+            return true;
         }
         // `*` folds/unfolds all host groups from any pane.
         if no_ctrl_alt && matches!(key.code, KeyCode::Char('*')) {
             self.toggle_collapse_all();
-            return;
+            return true;
         }
         // The main view's quick filter (#618), from any pane: `/` edits
         // it, `n` clears it.
         if no_ctrl_alt {
             match key.code {
-                KeyCode::Char('/') => return self.start_filter(),
-                KeyCode::Char('n') | KeyCode::Char('N') => return self.clear_filter(),
+                KeyCode::Char('/') => {
+                    self.start_filter();
+                    return true;
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.clear_filter();
+                    return true;
+                }
                 _ => {}
             }
         }
+        false
+    }
+
+    /// Tab/BackTab pane cycling. Returns true when the key was consumed.
+    fn handle_focus_key(&mut self, key: &KeyEvent) -> bool {
         // Tab cycles pane focus in both directions.
         match key.code {
             KeyCode::Tab => {
@@ -199,7 +232,7 @@ impl App {
                     Focus::Hex => Focus::Services,
                 };
                 self.snap_detail_to_focus();
-                return;
+                true
             }
             KeyCode::BackTab => {
                 self.view_state.focus = match self.view_state.focus {
@@ -209,10 +242,14 @@ impl App {
                     Focus::Hex => Focus::Questions,
                 };
                 self.snap_detail_to_focus();
-                return;
+                true
             }
-            _ => {}
+            _ => false,
         }
+    }
+
+    /// Quit keys, detail scrolling and the focused-pane fallback.
+    fn handle_main_key(&mut self, key: &KeyEvent) {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.running = false,
             // Detail viewport scroll works from either pane: the Answers
@@ -675,73 +712,90 @@ impl App {
     /// and j/k navigate inside the focused pane.
     pub(super) fn handle_focused_key(&mut self, key: &KeyEvent) {
         match self.view_state.focus {
-            Focus::Services => match key.code {
-                KeyCode::Up => self.move_selection(-1),
-                KeyCode::Down => self.move_selection(1),
-                KeyCode::Char('k') => self.move_selection(-1),
-                KeyCode::Char('j') => self.move_selection(1),
-                // Jump between host groups.
-                KeyCode::Char('h') | KeyCode::Left => self.jump_group(-1),
-                KeyCode::Char('l') | KeyCode::Right => self.jump_group(1),
-                // Shift jumps to the first/last group (uppercase from Shift).
-                KeyCode::Char('H') => self.jump_group_edge(true),
-                KeyCode::Char('L') => self.jump_group_edge(false),
-                KeyCode::Home => self.select_edge(true),
-                KeyCode::End => self.select_edge(false),
-                KeyCode::PageUp | KeyCode::Char('b') => self.page_selection(-1),
-                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => {
-                    self.page_selection(1)
-                }
-                // Enter folds the host like +/- does.
-                KeyCode::Enter => self.toggle_collapse(),
-                KeyCode::Char('+') | KeyCode::Char('-') => self.toggle_collapse(),
-                _ => {}
-            },
-            Focus::Answers => match key.code {
-                KeyCode::Up => self.move_detail_cursor(-1),
-                KeyCode::Down => self.move_detail_cursor(1),
-                KeyCode::Char('k') => self.move_detail_cursor(-1),
-                KeyCode::Char('j') => self.move_detail_cursor(1),
-                KeyCode::Home => self.move_detail_edge(true),
-                KeyCode::End => self.move_detail_edge(false),
-                KeyCode::PageUp | KeyCode::Char('b') => self.page_detail(-1),
-                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => self.page_detail(1),
-                // Enter folds/unfolds the TXT record under the cursor.
-                KeyCode::Enter => {
-                    self.toggle_txt_expanded();
-                }
-                _ => {}
-            },
-            Focus::Questions => match key.code {
-                KeyCode::Up => self.move_detail_cursor(-1),
-                KeyCode::Down => self.move_detail_cursor(1),
-                KeyCode::Char('k') => self.move_detail_cursor(-1),
-                KeyCode::Char('j') => self.move_detail_cursor(1),
-                KeyCode::Home => self.move_detail_edge(true),
-                KeyCode::End => self.move_detail_edge(false),
-                KeyCode::PageUp | KeyCode::Char('b') => self.page_detail(-1),
-                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => self.page_detail(1),
-                // Ask the selected `self` question now (#394).
-                KeyCode::Char('r')
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                {
-                    self.manual_query_selected()
-                }
-                _ => {}
-            },
-            // The hex pane has no cursor; its keys scroll the dump, which
-            // follows the record cursor.
-            Focus::Hex => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => self.scroll_hex(-1),
-                KeyCode::Down | KeyCode::Char('j') => self.scroll_hex(1),
-                KeyCode::Home => self.scroll_hex_edge(true),
-                KeyCode::End => self.scroll_hex_edge(false),
-                KeyCode::PageUp | KeyCode::Char('b') => self.page_hex(-1),
-                KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => self.page_hex(1),
-                _ => {}
-            },
+            Focus::Services => self.handle_services_key(key),
+            Focus::Answers => self.handle_answers_key(key),
+            Focus::Questions => self.handle_questions_key(key),
+            Focus::Hex => self.handle_hex_key(key),
+        }
+    }
+
+    /// Keys for the Services pane.
+    fn handle_services_key(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Up => self.move_selection(-1),
+            KeyCode::Down => self.move_selection(1),
+            KeyCode::Char('k') => self.move_selection(-1),
+            KeyCode::Char('j') => self.move_selection(1),
+            // Jump between host groups.
+            KeyCode::Char('h') | KeyCode::Left => self.jump_group(-1),
+            KeyCode::Char('l') | KeyCode::Right => self.jump_group(1),
+            // Shift jumps to the first/last group (uppercase from Shift).
+            KeyCode::Char('H') => self.jump_group_edge(true),
+            KeyCode::Char('L') => self.jump_group_edge(false),
+            KeyCode::Home => self.select_edge(true),
+            KeyCode::End => self.select_edge(false),
+            KeyCode::PageUp | KeyCode::Char('b') => self.page_selection(-1),
+            KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => self.page_selection(1),
+            // Enter folds the host like +/- does.
+            KeyCode::Enter => self.toggle_collapse(),
+            KeyCode::Char('+') | KeyCode::Char('-') => self.toggle_collapse(),
+            _ => {}
+        }
+    }
+
+    /// Keys for the Answers pane.
+    fn handle_answers_key(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Up => self.move_detail_cursor(-1),
+            KeyCode::Down => self.move_detail_cursor(1),
+            KeyCode::Char('k') => self.move_detail_cursor(-1),
+            KeyCode::Char('j') => self.move_detail_cursor(1),
+            KeyCode::Home => self.move_detail_edge(true),
+            KeyCode::End => self.move_detail_edge(false),
+            KeyCode::PageUp | KeyCode::Char('b') => self.page_detail(-1),
+            KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => self.page_detail(1),
+            // Enter folds/unfolds the TXT record under the cursor.
+            KeyCode::Enter => {
+                self.toggle_txt_expanded();
+            }
+            _ => {}
+        }
+    }
+
+    /// Keys for the Questions pane.
+    fn handle_questions_key(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Up => self.move_detail_cursor(-1),
+            KeyCode::Down => self.move_detail_cursor(1),
+            KeyCode::Char('k') => self.move_detail_cursor(-1),
+            KeyCode::Char('j') => self.move_detail_cursor(1),
+            KeyCode::Home => self.move_detail_edge(true),
+            KeyCode::End => self.move_detail_edge(false),
+            KeyCode::PageUp | KeyCode::Char('b') => self.page_detail(-1),
+            KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => self.page_detail(1),
+            // Ask the selected `self` question now (#394).
+            KeyCode::Char('r')
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.manual_query_selected()
+            }
+            _ => {}
+        }
+    }
+
+    /// Keys for the Hex pane: it has no cursor; its keys scroll the dump,
+    /// which follows the record cursor.
+    fn handle_hex_key(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.scroll_hex(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.scroll_hex(1),
+            KeyCode::Home => self.scroll_hex_edge(true),
+            KeyCode::End => self.scroll_hex_edge(false),
+            KeyCode::PageUp | KeyCode::Char('b') => self.page_hex(-1),
+            KeyCode::PageDown | KeyCode::Char('f') | KeyCode::Char(' ') => self.page_hex(1),
+            _ => {}
         }
     }
 

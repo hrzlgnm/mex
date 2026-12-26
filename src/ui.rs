@@ -196,6 +196,21 @@ fn suspend_pid(group: nix::unistd::Pid, session: Option<nix::unistd::Pid>) -> ni
     }
 }
 
+/// Restore the terminal, stop the foreground job and re-enter the TUI on
+/// resume. Returns None when the terminal is gone.
+#[cfg(unix)]
+fn reenter_after_suspend() -> io::Result<Option<Terminal>> {
+    try_restore(true)?;
+    // Stop the whole foreground job (see suspend_target), not just
+    // ourselves. Use SIGSTOP, which cannot be caught, ignored, or blocked.
+    let stopped = nix::sys::signal::kill(suspend_target(), nix::sys::signal::Signal::SIGSTOP);
+    // Execution resumes here after `fg` (or immediately if SIGSTOP failed).
+    if let Err(e) = stopped {
+        eprintln!("mex: failed to suspend: {e}");
+    }
+    try_init()
+}
+
 /// Leave the terminal, suspend the process, and re-enter on resume:
 /// Ctrl+Z arrives as a key event (raw mode disables ISIG), so the event
 /// loop calls this instead of relying on SIGTSTP. Returns false when the
@@ -207,15 +222,7 @@ pub fn suspend(term: &mut Terminal) -> io::Result<bool> {
     // while we're stopped. Ratatui hides it again on the next draw, and its
     // Drop handler stays consistent via the tracked flag.
     let _ = term.show_cursor();
-    try_restore(true)?;
-    // Stop the whole foreground job (see suspend_target), not just
-    // ourselves. Use SIGSTOP, which cannot be caught, ignored, or blocked.
-    let stopped = nix::sys::signal::kill(suspend_target(), nix::sys::signal::Signal::SIGSTOP);
-    // Execution resumes here after `fg` (or immediately if SIGSTOP failed).
-    if let Err(e) = stopped {
-        eprintln!("mex: failed to suspend: {e}");
-    }
-    let Some(restored) = try_init()? else {
+    let Some(restored) = reenter_after_suspend()? else {
         return Ok(false);
     };
     *term = restored;

@@ -1073,6 +1073,54 @@ impl App {
         let mut lines = Vec::new();
         let id = Self::detail_service_id(target);
         let own: Vec<&anomalies::Anomaly> = found.iter().filter(|a| a.service == id).collect();
+        if matches!(target, DetailTarget::Unattributed) {
+            self.append_unattributed_findings(&mut lines, &own);
+            return lines;
+        }
+        self.append_target_header_rows(&mut lines, target);
+
+        let answers = self.detail_ordered_answers(target);
+        let questions = target.ordered_questions();
+        let mut placed = vec![false; own.len()];
+        // Findings about one of the hosts this service shows (#478): the
+        // host rows shown here carry them too, so each sibling service
+        // marks the row; the rest stay in the host block below. A
+        // host-owned finding is placed by the host it is about (`host`,
+        // #489), whichever header counts it, so it shows only where that
+        // host is shown; a finding without one by its owner.
+        let host_ids = match target {
+            DetailTarget::Service(svc) => self.service_hosts(svc),
+            _ => Vec::new(),
+        };
+        let pane_host = |a: &anomalies::Anomaly| -> Option<String> {
+            let host = a.host.as_ref().unwrap_or(&a.service);
+            host_ids.contains(host).then(|| host.clone())
+        };
+        // An SRV naming its own instance gives a host id equal to the
+        // service id: such findings are the service's, placed above.
+        let (host_owned, host_of): (Vec<&anomalies::Anomaly>, Vec<String>) = found
+            .iter()
+            .filter(|a| a.service != id)
+            .filter_map(|a| pane_host(a).map(|host| (a, host)))
+            .unzip();
+        let mut host_placed = vec![false; host_owned.len()];
+        let mut row_findings =
+            self.place_record_findings(&answers, &own, &host_owned, &mut placed, &mut host_placed);
+        for q in &questions {
+            for (j, a) in own.iter().enumerate() {
+                if finding_matches_question(a, &q.name, &q.rtype_str, &q.source) {
+                    placed[j] = true;
+                }
+            }
+        }
+        self.append_rowless_findings(&mut lines, target, &own, &placed);
+        self.append_host_findings(&mut lines, &host_ids, &host_owned, &host_of, &host_placed);
+        self.append_answer_rows(&mut lines, &answers, &mut row_findings);
+        lines
+    }
+
+    /// Appends the target's header rows (Service and Enum targets).
+    fn append_target_header_rows(&self, lines: &mut Vec<AnswerLine>, target: &DetailTarget<'_>) {
         match target {
             DetailTarget::Service(svc) => {
                 lines.push(AnswerLine::Info {
@@ -1100,78 +1148,72 @@ impl App {
                     });
                 }
             }
-            DetailTarget::Enum(entry) => lines.push(AnswerLine::Info {
-                label: "enum",
-                text: entry.name.clone(),
-                live: true,
-            }),
-            DetailTarget::Unattributed => {
-                let mut names: Vec<String> = Vec::new();
-                for a in &own {
-                    let name = a.record_name.clone().unwrap_or_default();
-                    if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                        names.push(name);
-                    }
-                }
-                names.sort_by_key(|n| n.to_lowercase());
-                for name in names {
-                    // Nameless findings (storms, known answers) have no
-                    // sub-block of their own: list them directly instead
-                    // of under an empty heading.
-                    if name.is_empty() {
-                        for a in own
-                            .iter()
-                            .filter(|a| a.record_name.as_deref().unwrap_or_default().is_empty())
-                        {
-                            lines.push(AnswerLine::Finding {
-                                anomaly: Box::new((*a).clone()),
-                                record: None,
-                            });
-                        }
-                        continue;
-                    }
-                    lines.push(AnswerLine::Block(name.clone()));
-                    for a in own.iter().filter(|a| {
-                        a.record_name
-                            .as_deref()
-                            .unwrap_or_default()
-                            .eq_ignore_ascii_case(&name)
-                    }) {
-                        lines.push(AnswerLine::Finding {
-                            anomaly: Box::new((*a).clone()),
-                            record: None,
-                        });
-                    }
-                }
-                return lines;
+            DetailTarget::Enum(entry) => {
+                lines.push(AnswerLine::Info {
+                    label: "enum",
+                    text: entry.name.clone(),
+                    live: true,
+                });
+            }
+            DetailTarget::Unattributed => {}
+        }
+    }
+
+    /// Rowless and grouped findings belonging to an Unattributed target.
+    fn append_unattributed_findings(
+        &self,
+        lines: &mut Vec<AnswerLine>,
+        own: &[&anomalies::Anomaly],
+    ) {
+        let mut names: Vec<String> = Vec::new();
+        for a in own {
+            let name = a.record_name.clone().unwrap_or_default();
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                names.push(name);
             }
         }
+        names.sort_by_key(|n| n.to_lowercase());
+        for name in names {
+            // Nameless findings (storms, known answers) have no
+            // sub-block of their own: list them directly instead
+            // of under an empty heading.
+            if name.is_empty() {
+                for a in own
+                    .iter()
+                    .filter(|a| a.record_name.as_deref().unwrap_or_default().is_empty())
+                {
+                    lines.push(AnswerLine::Finding {
+                        anomaly: Box::new((*a).clone()),
+                        record: None,
+                    });
+                }
+                continue;
+            }
+            lines.push(AnswerLine::Block(name.clone()));
+            for a in own.iter().filter(|a| {
+                a.record_name
+                    .as_deref()
+                    .unwrap_or_default()
+                    .eq_ignore_ascii_case(&name)
+            }) {
+                lines.push(AnswerLine::Finding {
+                    anomaly: Box::new((*a).clone()),
+                    record: None,
+                });
+            }
+        }
+    }
 
-        let answers = self.detail_ordered_answers(target);
-        let questions = target.ordered_questions();
-        let mut placed = vec![false; own.len()];
-        // Findings about one of the hosts this service shows (#478): the
-        // host rows shown here carry them too, so each sibling service
-        // marks the row; the rest stay in the host block below. A
-        // host-owned finding is placed by the host it is about (`host`,
-        // #489), whichever header counts it, so it shows only where that
-        // host is shown; a finding without one by its owner.
-        let host_ids = match target {
-            DetailTarget::Service(svc) => self.service_hosts(svc),
-            _ => Vec::new(),
-        };
-        let pane_host = |a: &anomalies::Anomaly| -> Option<String> {
-            let host = a.host.as_ref().unwrap_or(&a.service);
-            host_ids.contains(host).then(|| host.clone())
-        };
-        // An SRV naming its own instance gives a host id equal to the
-        // service id: such findings are the service's, placed above.
-        let (host_owned, host_of): (Vec<&anomalies::Anomaly>, Vec<String>) = found
-            .iter()
-            .filter(|a| a.service != id)
-            .filter_map(|a| pane_host(a).map(|host| (a, host)))
-            .unzip();
-        let mut host_placed = vec![false; host_owned.len()];
+    /// Places findings attached to specific record rows and marks them as
+    /// placed in `placed` / `host_placed`.
+    fn place_record_findings(
+        &self,
+        answers: &[&browse::RawRecord],
+        own: &[&anomalies::Anomaly],
+        host_owned: &[&anomalies::Anomaly],
+        placed: &mut [bool],
+        host_placed: &mut [bool],
+    ) -> Vec<Vec<anomalies::Anomaly>> {
         let mut row_findings: Vec<Vec<anomalies::Anomaly>> = vec![Vec::new(); answers.len()];
         for (i, rec) in answers.iter().enumerate() {
             // Every verdict is about the live record.
@@ -1192,16 +1234,20 @@ impl App {
                 }
             }
         }
-        for q in &questions {
-            for (j, a) in own.iter().enumerate() {
-                if finding_matches_question(a, &q.name, &q.rtype_str, &q.source) {
-                    placed[j] = true;
-                }
-            }
-        }
+        row_findings
+    }
+
+    /// Appends findings that belong to the target but no record row.
+    fn append_rowless_findings(
+        &self,
+        lines: &mut Vec<AnswerLine>,
+        target: &DetailTarget<'_>,
+        own: &[&anomalies::Anomaly],
+        placed: &[bool],
+    ) {
         let rowless: Vec<&anomalies::Anomaly> = own
             .iter()
-            .zip(&placed)
+            .zip(placed)
             .filter(|(_, placed)| !**placed)
             .map(|(a, _)| *a)
             .collect();
@@ -1216,14 +1262,25 @@ impl App {
                 record: None,
             }));
         }
+    }
+
+    /// Appends host-owned findings under each host block the service shows.
+    fn append_host_findings(
+        &self,
+        lines: &mut Vec<AnswerLine>,
+        host_ids: &[String],
+        host_owned: &[&anomalies::Anomaly],
+        host_of: &[String],
+        host_placed: &[bool],
+    ) {
         // The hosts whose rows this service shows: its live SRV targets
         // and its last-known hostname, so a device gone quiet keeps its
         // host findings in the pane along with its rows (#484).
-        for host in &host_ids {
+        for host in host_ids {
             let host_findings: Vec<&anomalies::Anomaly> = host_owned
                 .iter()
-                .zip(&host_of)
-                .zip(&host_placed)
+                .zip(host_of)
+                .zip(host_placed)
                 .filter(|((_, of), placed)| *of == host && !**placed)
                 .map(|((a, _), _)| *a)
                 .collect();
@@ -1239,6 +1296,16 @@ impl App {
                 record: None,
             }));
         }
+    }
+
+    /// Appends each record row, its attached findings and its expanded TXT
+    /// pair rows.
+    fn append_answer_rows(
+        &self,
+        lines: &mut Vec<AnswerLine>,
+        answers: &[&browse::RawRecord],
+        row_findings: &mut [Vec<anomalies::Anomaly>],
+    ) {
         for (i, rec) in answers.iter().enumerate() {
             lines.push(AnswerLine::Record(i));
             lines.extend(
@@ -1249,37 +1316,45 @@ impl App {
                         record: Some(i),
                     }),
             );
-            // Multi-pair TXT children only while expanded (a lone pair
-            // is already the parent's rdata).
-            if !(Self::is_expandable_txt(rec) && self.is_txt_expanded(rec)) {
-                continue;
-            }
-            let mut seen_pair = HashSet::new();
-            let mut pairs: Vec<&str> = rec
-                .rdata
-                .split("; ")
-                .filter(|pair| !pair.is_empty() && seen_pair.insert(*pair))
-                .collect();
-            pairs.sort_by(|a, b| {
-                let ka = a.split('=').next().unwrap_or(a);
-                let kb = b.split('=').next().unwrap_or(b);
-                ka.to_lowercase()
-                    .cmp(&kb.to_lowercase())
-                    .then_with(|| ka.cmp(kb))
-                    .then_with(|| a.cmp(b))
-            });
-            if pairs.len() > 1 {
-                let n = pairs.len();
-                for (k, pair) in pairs.into_iter().enumerate() {
-                    lines.push(AnswerLine::TxtPair {
-                        record: i,
-                        pair: pair.to_string(),
-                        last: k + 1 == n,
-                    });
-                }
+            self.append_txt_pair_rows(lines, i, rec);
+        }
+    }
+
+    /// Appends expanded TXT pair rows for a record while its multi-pair TXT
+    /// is expanded (a lone pair is already the parent's rdata).
+    fn append_txt_pair_rows(
+        &self,
+        lines: &mut Vec<AnswerLine>,
+        record: usize,
+        rec: &browse::RawRecord,
+    ) {
+        if !(Self::is_expandable_txt(rec) && self.is_txt_expanded(rec)) {
+            return;
+        }
+        let mut seen_pair = HashSet::new();
+        let mut pairs: Vec<&str> = rec
+            .rdata
+            .split("; ")
+            .filter(|pair| !pair.is_empty() && seen_pair.insert(*pair))
+            .collect();
+        pairs.sort_by(|a, b| {
+            let ka = a.split('=').next().unwrap_or(a);
+            let kb = b.split('=').next().unwrap_or(b);
+            ka.to_lowercase()
+                .cmp(&kb.to_lowercase())
+                .then_with(|| ka.cmp(kb))
+                .then_with(|| a.cmp(b))
+        });
+        if pairs.len() > 1 {
+            let n = pairs.len();
+            for (k, pair) in pairs.into_iter().enumerate() {
+                lines.push(AnswerLine::TxtPair {
+                    record,
+                    pair: pair.to_string(),
+                    last: k + 1 == n,
+                });
             }
         }
-        lines
     }
 
     /// Service id owning a detail target, matching `Anomaly.service`.

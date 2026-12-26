@@ -50,6 +50,29 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
     let rdata = rec.rdata.clone();
     let src = rec.source_label();
 
+    check_non_utf8(service_id, rec, &name, &rdata, &src, out);
+    check_response_scope(service_id, rec, &name, &rdata, out);
+    check_nsec_inverted_bitmap(service_id, rec, &name, &rdata, &src, out);
+    check_cache_flush(service_id, rec, &name, &rdata, &src, out);
+    check_ttl(service_id, rec, &name, &rdata, &src, out);
+    // SRV target shape. Port is never checked: port 0 is valid.
+    if rec.rtype == rtype::SRV {
+        check_srv_target(service_id, rec, out);
+    }
+    if rec.rtype == rtype::TXT {
+        check_txt_size(service_id, rec, out);
+    }
+}
+
+/// Non-UTF-8 names: mDNS names MUST be precomposed UTF-8 (RFC 6762 §16).
+fn check_non_utf8(
+    service_id: &str,
+    rec: &RawRecord,
+    name: &str,
+    rdata: &str,
+    src: &str,
+    out: &mut Vec<Anomaly>,
+) {
     // Non-UTF-8 names: mDNS names MUST be precomposed UTF-8
     // (RFC 6762 §16), so bytes outside UTF-8 come from a non-compliant
     // sender. The display strings are lossy, and a maintenance query built
@@ -61,11 +84,11 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             kind: AnomalyKind::NonUtf8,
             severity: Severity::Warning,
             service: service_id.to_string(),
-            record_name: Some(name.clone()),
+            record_name: Some(name.to_string()),
             rtype: Some(rec.rtype),
             rtype_str: Some(rec.rtype_str.clone()),
-            rdata: Some(rdata.clone()),
-            source: Some(src.clone()),
+            rdata: Some(rdata.to_string()),
+            source: Some(src.to_string()),
             message: "name contains non-UTF-8 bytes".to_string(),
             rfc: "RFC 6762 §16",
             requirement: "MUST NOT",
@@ -73,7 +96,16 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             responders: Vec::new(),
         });
     }
+}
 
+/// Out-of-scope records and mDNS-scope verdicts.
+fn check_response_scope(
+    service_id: &str,
+    rec: &RawRecord,
+    name: &str,
+    rdata: &str,
+    out: &mut Vec<Anomaly>,
+) {
     // Out-of-scope records: one finding per record, never a row.
     // Unicast-style ones (SOA/ANY) get a verdict by type, section and
     // owner domain (see `unicast_style_verdict`); every other
@@ -96,10 +128,10 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
         kind,
         severity,
         service: service_id.to_string(),
-        record_name: Some(name.clone()),
+        record_name: Some(name.to_string()),
         rtype: Some(rec.rtype),
         rtype_str: Some(rec.rtype_str.clone()),
-        rdata: Some(rdata.clone()),
+        rdata: Some(rdata.to_string()),
         source: Some(rec.source_label()),
         message,
         rfc,
@@ -141,7 +173,18 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             "",
         ));
     }
+}
 
+/// Older python-zeroconf: an NSEC owned by the instance name whose bitmap
+/// lists only the *missing* address types.
+fn check_nsec_inverted_bitmap(
+    service_id: &str,
+    rec: &RawRecord,
+    name: &str,
+    rdata: &str,
+    src: &str,
+    out: &mut Vec<Anomaly>,
+) {
     // Older python-zeroconf: an NSEC owned by the instance name whose
     // bitmap lists only the *missing* address types. RFC 6762 §6.1 has
     // the bitmap list the types that exist, so read literally it claims
@@ -160,11 +203,11 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
                 kind: AnomalyKind::NsecInvertedBitmap,
                 severity: Severity::Info,
                 service: service_id.to_string(),
-                record_name: Some(name.clone()),
+                record_name: Some(name.to_string()),
                 rtype: Some(rec.rtype),
                 rtype_str: Some(rec.rtype_str.clone()),
-                rdata: Some(rdata.clone()),
-                source: Some(src.clone()),
+                rdata: Some(rdata.to_string()),
+                source: Some(src.to_string()),
                 message: "instance NSEC lists only missing address types (inverted bitmap)"
                     .to_string(),
                 rfc: "RFC 6762 §6.1",
@@ -174,7 +217,17 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             });
         }
     }
+}
 
+/// Cache-flush bit misuse: shared records must not set it, unique ones must.
+fn check_cache_flush(
+    service_id: &str,
+    rec: &RawRecord,
+    name: &str,
+    rdata: &str,
+    src: &str,
+    out: &mut Vec<Anomaly>,
+) {
     // Cache-flush bit misuse: shared records must not set it. Reverse
     // mapping PTRs are the exception: the RFC treats them as unique (no
     // other host may claim the same address), so the bit is correct there.
@@ -195,11 +248,11 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             kind: AnomalyKind::SharedFlush,
             severity: Severity::Error,
             service: service_id.to_string(),
-            record_name: Some(name.clone()),
+            record_name: Some(name.to_string()),
             rtype: Some(rec.rtype),
             rtype_str: Some(rec.rtype_str.clone()),
-            rdata: Some(rdata.clone()),
-            source: Some(src.clone()),
+            rdata: Some(rdata.to_string()),
+            source: Some(src.to_string()),
             message,
             rfc: "RFC 6762 §10.2",
             requirement: "MUST NOT",
@@ -236,11 +289,11 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
                 Severity::Info
             },
             service: service_id.to_string(),
-            record_name: Some(name.clone()),
+            record_name: Some(name.to_string()),
             rtype: Some(rec.rtype),
             rtype_str: Some(rec.rtype_str.clone()),
-            rdata: Some(rdata.clone()),
-            source: Some(src.clone()),
+            rdata: Some(rdata.to_string()),
+            source: Some(src.to_string()),
             message,
             rfc: "RFC 6762 §10.2",
             requirement: if confirmed { "MUST" } else { "" },
@@ -248,7 +301,17 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             responders: Vec::new(),
         });
     }
+}
 
+/// TTL bounds and the enumeration PTR base TTL.
+fn check_ttl(
+    service_id: &str,
+    rec: &RawRecord,
+    name: &str,
+    rdata: &str,
+    src: &str,
+    out: &mut Vec<Anomaly>,
+) {
     // A known answer carries the querier's *remaining* TTL (RFC 6762
     // §7.1), not the responder's: TTL checks say nothing about it.
     let ttl_is_remaining = rec.section == crate::browse::RecordSection::KnownAnswer;
@@ -264,11 +327,11 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             kind: AnomalyKind::TtlLow,
             severity: Severity::Warning,
             service: service_id.to_string(),
-            record_name: Some(name.clone()),
+            record_name: Some(name.to_string()),
             rtype: Some(rec.rtype),
             rtype_str: Some(rec.rtype_str.clone()),
-            rdata: Some(rdata.clone()),
-            source: Some(src.clone()),
+            rdata: Some(rdata.to_string()),
+            source: Some(src.to_string()),
             message: format!(
                 "TTL {}s, want ~{}s",
                 rec.ttl,
@@ -285,11 +348,11 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             kind: AnomalyKind::TtlHigh,
             severity: Severity::Warning,
             service: service_id.to_string(),
-            record_name: Some(name),
+            record_name: Some(name.to_string()),
             rtype: Some(rec.rtype),
             rtype_str: Some(rec.rtype_str.clone()),
-            rdata: Some(rdata),
-            source: Some(src),
+            rdata: Some(rdata.to_string()),
+            source: Some(src.to_string()),
             message: format!(
                 "TTL {}s, want ~{}s",
                 rec.ttl,
@@ -323,10 +386,10 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             kind: AnomalyKind::TtlMismatch,
             severity: Severity::Info,
             service: service_id.to_string(),
-            record_name: Some(rec.name.clone()),
+            record_name: Some(rec.name.to_string()),
             rtype: Some(rec.rtype),
             rtype_str: Some(rec.rtype_str.clone()),
-            rdata: Some(rec.rdata.clone()),
+            rdata: Some(rec.rdata.to_string()),
             source: Some(rec.source_label()),
             message,
             rfc: "RFC 6762 §10",
@@ -335,40 +398,35 @@ pub(super) fn check_record_claims(service_id: &str, rec: &RawRecord, out: &mut V
             responders: Vec::new(),
         });
     }
+}
 
-    // SRV target shape. Port is never checked: port 0 is valid.
-    if rec.rtype == rtype::SRV {
-        check_srv_target(service_id, rec, out);
-    }
-
-    // TXT size only: RFC 6763 §6.2 sizes the TXT record data, so measure
-    // RDLENGTH (length bytes included), not the full wire record (owner
-    // name + header) nor the lossy `; `-joined display string. Valueless
-    // keys, keys without `=`, and empty payloads are all valid and never
-    // flagged.
-    if rec.rtype == rtype::TXT {
-        // The row shows the payload; the overlay has no record columns,
-        // so the message repeats the observed length. Rows without a
-        // wire encoding fall back to the display length.
-        let payload_len = crate::browse::wire_rdata_len(&rec.wire).unwrap_or(rec.rdata.len());
-        if payload_len > TXT_MAX {
-            out.push(Anomaly {
-                host: None,
-                kind: AnomalyKind::TxtOversize,
-                severity: Severity::Warning,
-                service: service_id.to_string(),
-                record_name: Some(rec.name.clone()),
-                rtype: Some(rec.rtype),
-                rtype_str: Some(rec.rtype_str.clone()),
-                rdata: Some(rec.rdata.clone()),
-                source: Some(rec.source_label()),
-                message: format!("TXT {payload_len}B, max {TXT_MAX}B"),
-                rfc: "RFC 6763 §6.2",
-                requirement: "SHOULD NOT",
-                response: None,
-                responders: Vec::new(),
-            });
-        }
+/// TXT size only: RFC 6763 §6.2 sizes the TXT record data, so measure
+/// RDLENGTH (length bytes included), not the full wire record (owner
+/// name + header) nor the lossy `; `-joined display string. Valueless
+/// keys, keys without `=`, and empty payloads are all valid and never
+/// flagged.
+fn check_txt_size(service_id: &str, rec: &RawRecord, out: &mut Vec<Anomaly>) {
+    // The row shows the payload; the overlay has no record columns,
+    // so the message repeats the observed length. Rows without a
+    // wire encoding fall back to the display length.
+    let payload_len = crate::browse::wire_rdata_len(&rec.wire).unwrap_or(rec.rdata.len());
+    if payload_len > TXT_MAX {
+        out.push(Anomaly {
+            host: None,
+            kind: AnomalyKind::TxtOversize,
+            severity: Severity::Warning,
+            service: service_id.to_string(),
+            record_name: Some(rec.name.to_string()),
+            rtype: Some(rec.rtype),
+            rtype_str: Some(rec.rtype_str.clone()),
+            rdata: Some(rec.rdata.to_string()),
+            source: Some(rec.source_label()),
+            message: format!("TXT {payload_len}B, max {TXT_MAX}B"),
+            rfc: "RFC 6763 §6.2",
+            requirement: "SHOULD NOT",
+            response: None,
+            responders: Vec::new(),
+        });
     }
 }
 

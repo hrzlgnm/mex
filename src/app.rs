@@ -957,6 +957,57 @@ impl RedrawGate {
     }
 }
 
+/// The TUI loop's environment: terminal I/O, the redraw clock and
+/// suspension. Tests drive the loop through this seam without a real
+/// terminal, TTY or sleeping.
+trait TuiLoop {
+    /// Wall-clock seconds since the app started, for the redraw gate.
+    fn now_secs(&self) -> u64;
+    fn poll_event(&mut self, timeout: Duration) -> Result<bool>;
+    fn read_event(&mut self) -> Result<Event>;
+    fn draw(&mut self, app: &App, found: &[anomalies::Anomaly]) -> Result<()>;
+    fn sync_pointer(&mut self, shape: PointerShape);
+    #[cfg(unix)]
+    fn suspend(&mut self) -> Result<bool>;
+}
+
+/// The real terminal-backed TUI loop environment.
+struct RealTuiLoop<'a> {
+    terminal: &'a mut ui::Terminal,
+    start_time: Instant,
+}
+
+impl TuiLoop for RealTuiLoop<'_> {
+    fn now_secs(&self) -> u64 {
+        self.start_time.elapsed().as_secs()
+    }
+
+    fn poll_event(&mut self, timeout: Duration) -> Result<bool> {
+        Ok(event::poll(timeout)?)
+    }
+
+    fn read_event(&mut self) -> Result<Event> {
+        Ok(event::read()?)
+    }
+
+    fn draw(&mut self, app: &App, found: &[anomalies::Anomaly]) -> Result<()> {
+        self.terminal
+            .draw(|f| ui::draw_with_findings(f, app, found))?;
+        Ok(())
+    }
+
+    fn sync_pointer(&mut self, shape: PointerShape) {
+        // Best effort: the pointer is only a cue, and a failed
+        // write must not end the session.
+        let _ = ui::sync_pointer(self.terminal, shape);
+    }
+
+    #[cfg(unix)]
+    fn suspend(&mut self) -> Result<bool> {
+        Ok(ui::suspend(self.terminal)?)
+    }
+}
+
 fn fmt_age(secs: u64) -> String {
     if secs >= 3600 {
         format!("{}h{:02}m", secs / 3600, secs % 3600 / 60)
@@ -1771,6 +1822,17 @@ impl App {
     }
 
     fn run_tui(&mut self, terminal: &mut ui::Terminal) -> Result<()> {
+        let mut io = RealTuiLoop {
+            terminal,
+            start_time: self.start_time,
+        };
+        self.run_tui_loop(&mut io)
+    }
+
+    /// The TUI event loop, parameterized over its environment so tests can
+    /// drive poll, tick, draw, redraw gating and suspend decisions
+    /// deterministically.
+    fn run_tui_loop(&mut self, io: &mut impl TuiLoop) -> Result<()> {
         let mut redraw = RedrawGate::default();
         while self.running {
             if self.tick() {
@@ -1784,32 +1846,32 @@ impl App {
                 redraw.mark();
             }
 
-            let sec = self.start_time.elapsed().as_secs();
+            let sec = io.now_secs();
             if redraw.due(sec) {
                 // One analysis per frame, shared with every pane that
                 // marks findings; it can reorder the filtered list, so
                 // it also keeps the cursor on its row.
                 let found = self.prepare_draw();
-                terminal.draw(|f| ui::draw_with_findings(f, self, &found))?;
+                io.draw(self, &found)?;
                 // Best effort: the pointer is only a cue, and a failed
                 // send leaves its shape unknown, so the next frame sends
                 // again. A broken stdout fails the next draw instead.
-                let _ = ui::sync_pointer(terminal, self.pointer_shape());
+                io.sync_pointer(self.pointer_shape());
                 redraw.drawn(sec);
             }
 
-            if event::poll(Duration::from_millis(80))? {
+            if io.poll_event(Duration::from_millis(80))? {
                 // Any input may change what is shown (keys, mouse hover,
                 // resize): draw on the next pass.
                 redraw.mark();
                 // Drain everything pending so mouse drags stay smooth at
                 // 12fps instead of handling one event per frame.
                 loop {
-                    let action = self.handle_terminal_event(event::read()?);
+                    let action = self.handle_terminal_event(io.read_event()?);
                     // Only Unix asks to suspend (Ctrl+Z).
                     #[cfg(unix)]
                     if action == TerminalAction::Suspend {
-                        if !ui::suspend(terminal)? {
+                        if !io.suspend()? {
                             self.running = false;
                             return Ok(());
                         }
@@ -1820,7 +1882,7 @@ impl App {
                     }
                     #[cfg(not(unix))]
                     let _ = action;
-                    if !event::poll(Duration::ZERO)? {
+                    if !io.poll_event(Duration::ZERO)? {
                         break;
                     }
                 }

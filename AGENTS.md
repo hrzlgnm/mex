@@ -25,6 +25,18 @@ cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app
 cargo llvm-cov --locked --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --open
 ```
 
+The CRAP report reads the same production scope (test modules, the help key
+table and `build.rs`) from `.cargo-crap.toml`:
+
+```sh
+cargo install --locked cargo-crap --version 0.12.0     # once, for the CRAP report
+mkdir -p coverage
+cargo llvm-cov report --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --lcov --output-path coverage/lcov.info
+cargo crap --lcov coverage/lcov.info --summary
+```
+
+The summary line reads `Analyzed: … · Crappy: 0 (threshold 30)`.
+
 No codegen, no external commands. Multicast sockets need no root.
 Headless run (no TTY) logs to stderr.
 Every finding kind is reported by default; `--no-<kind>` (generated from
@@ -84,6 +96,9 @@ These hold everywhere:
 
 ## Conventions
 
+* Every new tracked file starts with the license header in that file's
+  comment syntax: `Copyright 2026 hrzlgnm` and
+  `SPDX-License-Identifier: MIT`. CI's License headers job checks this.
 * `cargo fmt` before commit; clippy with `-D warnings` must pass.
 * Prefer editing existing files; no new deps without need
   (`simple-dns` exposes the mDNS QU bit and cache-flush bit natively).
