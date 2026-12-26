@@ -266,7 +266,9 @@ struct FakeTuiLoop {
     draws: usize,
     terminal: ratatui::Terminal<ratatui::backend::TestBackend>,
     pointer_shapes: Vec<PointerShape>,
+    #[cfg(unix)]
     suspends: VecDeque<anyhow::Result<bool>>,
+    #[cfg(unix)]
     suspend_calls: usize,
 }
 
@@ -280,7 +282,9 @@ impl FakeTuiLoop {
             draws: 0,
             terminal: ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap(),
             pointer_shapes: Vec::new(),
+            #[cfg(unix)]
             suspends: VecDeque::new(),
+            #[cfg(unix)]
             suspend_calls: 0,
         }
     }
@@ -312,6 +316,7 @@ impl TuiLoop for FakeTuiLoop {
         self.pointer_shapes.push(shape);
     }
 
+    #[cfg(unix)]
     fn suspend(&mut self) -> anyhow::Result<bool> {
         self.suspend_calls += 1;
         self.suspends.pop_front().unwrap_or(Ok(true))

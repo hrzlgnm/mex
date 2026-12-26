@@ -967,6 +967,7 @@ trait TuiLoop {
     fn read_event(&mut self) -> Result<Event>;
     fn draw(&mut self, app: &App, found: &[anomalies::Anomaly]) -> Result<()>;
     fn sync_pointer(&mut self, shape: PointerShape);
+    #[cfg(unix)]
     fn suspend(&mut self) -> Result<bool>;
 }
 
@@ -1001,15 +1002,9 @@ impl TuiLoop for RealTuiLoop<'_> {
         let _ = ui::sync_pointer(self.terminal, shape);
     }
 
+    #[cfg(unix)]
     fn suspend(&mut self) -> Result<bool> {
-        #[cfg(unix)]
-        {
-            Ok(ui::suspend(self.terminal)?)
-        }
-        #[cfg(not(unix))]
-        {
-            Ok(true)
-        }
+        Ok(ui::suspend(self.terminal)?)
     }
 }
 

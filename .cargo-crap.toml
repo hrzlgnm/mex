@@ -1,3 +1,6 @@
+// Copyright 2026 hrzlgnm
+// SPDX-License-Identifier: MIT
+
 # Keep cargo-crap's scope aligned with the production coverage filter in
 # `.github/workflows/ci.yml` (COVERAGE_IGNORE_REGEX): the per-area test
 # modules, the help key table and the build script are not production code.

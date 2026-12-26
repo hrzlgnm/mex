@@ -94,6 +94,9 @@ These hold everywhere:
 
 ## Conventions
 
+* Every new tracked file starts with the license header in that file's
+  comment syntax: `Copyright 2026 hrzlgnm` and
+  `SPDX-License-Identifier: MIT`. CI's License headers job checks this.
 * `cargo fmt` before commit; clippy with `-D warnings` must pass.
 * Prefer editing existing files; no new deps without need
   (`simple-dns` exposes the mDNS QU bit and cache-flush bit natively).
