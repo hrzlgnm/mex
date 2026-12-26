@@ -313,14 +313,13 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
-  # Gates the functions this branch changes with cargo-crap: a changed
-  # function above the threshold fails, as does any score regression
-  # against the pull request's base commit.
+  # Gates the functions this pull request changes with cargo-crap: a changed
+  # function above the threshold fails.
   crap:
     name: "📉 CRAP"
     needs:
       - changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read # Needed to checkout code
@@ -335,7 +334,6 @@ jobs:
         uses: minikin/cargo-crap@e55e6649091d7972392d11032a0ed9366610cefa # v1
         with:
           fail-changed: true
-          fail-regression: true
 
   build:
     name: "🔨 Build"

@@ -7,16 +7,36 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A temporary directory removed when the test ends.
+static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
+
+/// A private temporary directory owned exclusively by one test.
 struct Scratch(PathBuf);
+
+#[cfg(unix)]
+fn create_scratch_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+#[cfg(not(unix))]
+fn create_scratch_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)
+}
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("mex-cli-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        loop {
+            let id = SCRATCH_ID.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("mex-cli-{name}-{}-{id}", std::process::id()));
+            match create_scratch_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create scratch directory {}: {e}", dir.display()),
+            }
+        }
     }
 
     fn join(&self, name: &str) -> PathBuf {
@@ -30,7 +50,14 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        match std::fs::remove_dir_all(&self.0) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!(
+                "failed to remove scratch directory {}: {e}",
+                self.0.display()
+            ),
+        }
     }
 }
 
@@ -82,6 +109,21 @@ fn mex(args: &[&str]) -> Output {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn scratch_directories_are_fresh_and_private() {
+    let first = Scratch::new("private");
+    let second = Scratch::new("private");
+    assert_ne!(first.path(), second.path());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for dir in [first.path(), second.path()] {
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+        }
+    }
 }
 
 #[test]
