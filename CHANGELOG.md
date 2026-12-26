@@ -1,5 +1,60 @@
 # Changelog
 
+## [3.13.2](https://github.com/hrzlgnm/mex/compare/v3.13.1...v3.13.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* don't flag a known answer the query also lists in its Answer section ([#730](https://github.com/hrzlgnm/mex/issues/730)) ([187e14d](https://github.com/hrzlgnm/mex/commit/187e14d9203af948290186be95a6cd1910d3e4fd))
+
+
+### Dependencies
+
+* lock file maintenance ([#733](https://github.com/hrzlgnm/mex/issues/733)) ([aebb83e](https://github.com/hrzlgnm/mex/commit/aebb83eb429247d7bc2d7ec93bd4c784a920055f))
+* lock file maintenance ([#758](https://github.com/hrzlgnm/mex/issues/758)) ([94f4c7c](https://github.com/hrzlgnm/mex/commit/94f4c7c07f3d62d7afe66e80988fc91b1dbd4e91))
+* update codecov/codecov-action action to v7.2.0 ([#749](https://github.com/hrzlgnm/mex/issues/749)) ([5249ac6](https://github.com/hrzlgnm/mex/commit/5249ac6507a9063fe516fbcc63fd7047fed6f6c0))
+* update dependency sccache to v0.22.0 ([#744](https://github.com/hrzlgnm/mex/issues/744)) ([809de72](https://github.com/hrzlgnm/mex/commit/809de725fd52ba0ced533f5435b69bad51527933))
+* update dependency sccache to v0.23.0 ([#750](https://github.com/hrzlgnm/mex/issues/750)) ([33d050f](https://github.com/hrzlgnm/mex/commit/33d050f904fc3dca4931febd15dd7836c3cfd3c1))
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to 3187ff2 ([#751](https://github.com/hrzlgnm/mex/issues/751)) ([284e7c8](https://github.com/hrzlgnm/mex/commit/284e7c8bf7a3689759e93b11578ab7400a4adbbd))
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to a42e92a ([#736](https://github.com/hrzlgnm/mex/issues/736)) ([67b84e7](https://github.com/hrzlgnm/mex/commit/67b84e7beb23e557c0be79a0035cfd199f6b0d13))
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to b774611 ([#738](https://github.com/hrzlgnm/mex/issues/738)) ([9d2eda5](https://github.com/hrzlgnm/mex/commit/9d2eda56053e373f3ab0e18b1d5445935521f8ce))
+* update ghcr.io/hrzlgnm/mdns-browser-arch-aur-builder:v1 docker digest to d2b6201 ([#747](https://github.com/hrzlgnm/mex/issues/747)) ([ad6cc51](https://github.com/hrzlgnm/mex/commit/ad6cc51fe4610d224b880e101e3245a706a7798d))
+* update googleapis/release-please-action digest to 27f1e90 ([#741](https://github.com/hrzlgnm/mex/issues/741)) ([3b41318](https://github.com/hrzlgnm/mex/commit/3b4131872342443f4f6f67ceee379193b414de50))
+* update googleapis/release-please-action digest to 551209b ([#735](https://github.com/hrzlgnm/mex/issues/735)) ([4643d45](https://github.com/hrzlgnm/mex/commit/4643d456f11854eefdb1eb8ca2dfbc173987b771))
+* update taiki-e/install-action action to v2.91.10 ([#761](https://github.com/hrzlgnm/mex/issues/761)) ([7456779](https://github.com/hrzlgnm/mex/commit/745677954f49154828b7fcb65baaff241f3215ee))
+* update taiki-e/install-action action to v2.91.2 ([#739](https://github.com/hrzlgnm/mex/issues/739)) ([9901108](https://github.com/hrzlgnm/mex/commit/9901108ade8477c8b63a2baa91950f52e074db11))
+* update taiki-e/install-action action to v2.91.3 ([#740](https://github.com/hrzlgnm/mex/issues/740)) ([714967d](https://github.com/hrzlgnm/mex/commit/714967d69783fe4411fcb493f27884bfcdee3227))
+* update taiki-e/install-action action to v2.91.4 ([#742](https://github.com/hrzlgnm/mex/issues/742)) ([536f9fa](https://github.com/hrzlgnm/mex/commit/536f9fa62c756690ddc244b7e4f4bfd9b787f9e8))
+* update taiki-e/install-action action to v2.91.5 ([#743](https://github.com/hrzlgnm/mex/issues/743)) ([d0a2ec2](https://github.com/hrzlgnm/mex/commit/d0a2ec204f5a9e44e903b2a095ca0f70f23107ab))
+* update taiki-e/install-action action to v2.91.6 ([#746](https://github.com/hrzlgnm/mex/issues/746)) ([f9def23](https://github.com/hrzlgnm/mex/commit/f9def239d074316f4e497fda4673eb42d7885f9d))
+* update taiki-e/install-action action to v2.91.7 ([#748](https://github.com/hrzlgnm/mex/issues/748)) ([49e061f](https://github.com/hrzlgnm/mex/commit/49e061f8ad455e7c5faf5931d0d051ad35d0559e))
+* update taiki-e/install-action action to v2.91.8 ([#753](https://github.com/hrzlgnm/mex/issues/753)) ([a63825f](https://github.com/hrzlgnm/mex/commit/a63825fa863085e86a3da202571c05ae7f673448))
+
+
+### Documentation
+
+* load area notes only for matching files ([#756](https://github.com/hrzlgnm/mex/issues/756)) ([977715b](https://github.com/hrzlgnm/mex/commit/977715ba794c39843ecbff9bf7c19b5a50c3569a))
+
+
+### Code Refactoring
+
+* bring every production function under CRAP 30 ([#760](https://github.com/hrzlgnm/mex/issues/760)) ([39251e4](https://github.com/hrzlgnm/mex/commit/39251e4b087012353e471b8e576e31cae7361768))
+* share ordered_questions and the still-expiring check ([#732](https://github.com/hrzlgnm/mex/issues/732)) ([6277213](https://github.com/hrzlgnm/mex/commit/6277213ccab3a54352aa5885d7a5a93185965192))
+
+
+### Tests
+
+* cover main's CLI paths and gate it in CI ([#755](https://github.com/hrzlgnm/mex/issues/755)) ([407fccc](https://github.com/hrzlgnm/mex/commit/407fccc99d85fd539da3d5a0525909d8794248a0))
+
+
+### Continuous Integration
+
+* add PR title check workflow ([#737](https://github.com/hrzlgnm/mex/issues/737)) ([7c2208d](https://github.com/hrzlgnm/mex/commit/7c2208d00f39ffe04144ba47f53015a74ff897cc))
+* key the PR concurrency group on the base commit too ([#734](https://github.com/hrzlgnm/mex/issues/734)) ([6815d4d](https://github.com/hrzlgnm/mex/commit/6815d4dc6fefa77ddbc716463a24a8cdb2168e01))
+* run the tests with cargo-nextest and report them on pull requests ([#752](https://github.com/hrzlgnm/mex/issues/752)) ([dcea0b4](https://github.com/hrzlgnm/mex/commit/dcea0b4ae1ebc7cb129af599f843f2ff3007af87))
+* stop cancelled runs leaving failed required checks ([#745](https://github.com/hrzlgnm/mex/issues/745)) ([70608f5](https://github.com/hrzlgnm/mex/commit/70608f5c480e1a77a5b7d4139b0c10f5a73bd94c))
+* use shared Tauri builder images ([#754](https://github.com/hrzlgnm/mex/issues/754)) ([a03a56f](https://github.com/hrzlgnm/mex/commit/a03a56fe7658c81cae379bd187500188128d0f47))
+
 ## [3.13.1](https://github.com/hrzlgnm/mex/compare/v3.13.0...v3.13.1) (2026-12-12)
 
 
