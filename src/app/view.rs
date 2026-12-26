@@ -1073,9 +1073,11 @@ impl App {
         let mut lines = Vec::new();
         let id = Self::detail_service_id(target);
         let own: Vec<&anomalies::Anomaly> = found.iter().filter(|a| a.service == id).collect();
-        if self.append_target_header_rows(&mut lines, target, &own) {
+        if matches!(target, DetailTarget::Unattributed) {
+            self.append_unattributed_findings(&mut lines, &own);
             return lines;
         }
+        self.append_target_header_rows(&mut lines, target);
 
         let answers = self.detail_ordered_answers(target);
         let questions = target.ordered_questions();
@@ -1117,14 +1119,8 @@ impl App {
         lines
     }
 
-    /// Appends the target's header rows. Returns true when the whole layout
-    /// was appended (the Unattributed target has no record rows).
-    fn append_target_header_rows(
-        &self,
-        lines: &mut Vec<AnswerLine>,
-        target: &DetailTarget<'_>,
-        own: &[&anomalies::Anomaly],
-    ) -> bool {
+    /// Appends the target's header rows (Service and Enum targets).
+    fn append_target_header_rows(&self, lines: &mut Vec<AnswerLine>, target: &DetailTarget<'_>) {
         match target {
             DetailTarget::Service(svc) => {
                 lines.push(AnswerLine::Info {
@@ -1151,7 +1147,6 @@ impl App {
                         live,
                     });
                 }
-                false
             }
             DetailTarget::Enum(entry) => {
                 lines.push(AnswerLine::Info {
@@ -1159,12 +1154,8 @@ impl App {
                     text: entry.name.clone(),
                     live: true,
                 });
-                false
             }
-            DetailTarget::Unattributed => {
-                self.append_unattributed_findings(lines, own);
-                true
-            }
+            DetailTarget::Unattributed => {}
         }
     }
 

@@ -30,8 +30,10 @@ table and `build.rs`) from `.cargo-crap.toml`:
 
 ```sh
 cargo llvm-cov report --ignore-filename-regex '(^|/)src/.*/tests/|(^|/)src/app/help\.rs$' --lcov --output-path coverage/lcov.info
-cargo crap --lcov coverage/lcov.info
+cargo crap --lcov coverage/lcov.info --summary
 ```
+
+The summary line reads `Analyzed: … · Crappy: 0 (threshold 30)`.
 
 No codegen, no external commands. Multicast sockets need no root.
 Headless run (no TTY) logs to stderr.

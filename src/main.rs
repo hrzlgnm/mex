@@ -314,8 +314,8 @@ fn run_capture_dump_mode(args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn select_interfaces(args: &Args) -> Result<Option<HashSet<String>>> {
-    match args.interfaces.as_ref() {
+fn select_interfaces(requested: Option<&Vec<String>>) -> Result<Option<HashSet<String>>> {
+    match requested {
         Some(ifs) => Ok(Some(browse::validate_selection(
             ifs,
             &browse::available_interfaces(),
@@ -327,14 +327,14 @@ fn select_interfaces(args: &Args) -> Result<Option<HashSet<String>>> {
 /// Build the app for the selected mode: capture replay, passive live
 /// browsing, an interface-restricted live session, or the default live one.
 fn build_app(
-    args: &Args,
+    passive: bool,
     replay: Option<capture::Replay>,
     interfaces: Option<HashSet<String>>,
 ) -> Result<app::App> {
     if let Some(replay) = replay {
         log::info!("mex: replaying capture {}", replay.info.source);
         app::App::from_capture(replay)
-    } else if args.passive {
+    } else if passive {
         app::App::new_with(true, interfaces)
     } else if let Some(sel) = interfaces {
         app::App::new_with(false, Some(sel))
@@ -353,7 +353,7 @@ fn main() -> Result<()> {
     // Opened before the TUI starts, so a bad capture fails on a sane
     // terminal.
     let replay = open_capture(&args)?;
-    let interfaces = select_interfaces(&args)?;
+    let interfaces = select_interfaces(args.interfaces.as_ref())?;
     let mut terminal = ui::try_init()?;
     let has_tui = terminal.is_some();
     if let Err(e) = init_logging(args.log_file.as_deref(), has_tui, args.log_level) {
@@ -370,7 +370,7 @@ fn main() -> Result<()> {
         log::info!("mex: starting in TUI mode");
     }
     // The TUI is up by now: give the terminal back before failing.
-    let mut app = match build_app(&args, replay, interfaces) {
+    let mut app = match build_app(args.passive, replay, interfaces) {
         Ok(app) => app,
         Err(e) => {
             ui::try_restore(has_tui)?;

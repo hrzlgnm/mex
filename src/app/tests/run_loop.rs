@@ -264,6 +264,7 @@ struct FakeTuiLoop {
     events: VecDeque<anyhow::Result<Event>>,
     draw_results: VecDeque<anyhow::Result<()>>,
     draws: usize,
+    terminal: ratatui::Terminal<ratatui::backend::TestBackend>,
     pointer_shapes: Vec<PointerShape>,
     suspends: VecDeque<anyhow::Result<bool>>,
     suspend_calls: usize,
@@ -277,6 +278,7 @@ impl FakeTuiLoop {
             events: VecDeque::new(),
             draw_results: VecDeque::new(),
             draws: 0,
+            terminal: ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap(),
             pointer_shapes: Vec::new(),
             suspends: VecDeque::new(),
             suspend_calls: 0,
@@ -299,8 +301,10 @@ impl TuiLoop for FakeTuiLoop {
             .unwrap_or_else(|| Err(anyhow::anyhow!("no scripted event")))
     }
 
-    fn draw(&mut self, _app: &App, _found: &[anomalies::Anomaly]) -> anyhow::Result<()> {
+    fn draw(&mut self, app: &App, found: &[anomalies::Anomaly]) -> anyhow::Result<()> {
         self.draws += 1;
+        self.terminal
+            .draw(|f| crate::ui::draw_with_findings(f, app, found))?;
         self.draw_results.pop_front().unwrap_or(Ok(()))
     }
 
@@ -332,6 +336,15 @@ fn tui_loop_ticks_and_draws_before_handling_quit() {
         "the loop ticked and drained the packet"
     );
     assert_eq!(io.draws, 1);
+    assert!(
+        io.terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .any(|cell| cell.symbol() != " "),
+        "the draw went through the test terminal backend"
+    );
     assert_eq!(io.pointer_shapes.len(), 1);
     assert!(!app.running, "q quits");
 }

@@ -3,6 +3,14 @@
 
 use super::*;
 
+fn push_section(rows: &mut Vec<(String, String)>, name: &str) {
+    rows.push((name.to_string(), String::new()));
+}
+
+fn push_kv(rows: &mut Vec<(String, String)>, k: &str, v: String) {
+    rows.push((k.to_string(), v));
+}
+
 impl App {
     /// Cumulative per-packet accounting for the diagnostics overlay.
     pub(super) fn note_packet_diagnostics(&mut self, ev: &browse::Event) {
@@ -84,36 +92,30 @@ impl App {
 
     /// Session and traffic rows for the diagnostics overlay.
     fn append_diagnostics_session_rows(&self, rows: &mut Vec<(String, String)>) {
-        let section = |rows: &mut Vec<(String, String)>, name: &str| {
-            rows.push((name.to_string(), String::new()));
-        };
-        let kv = |rows: &mut Vec<(String, String)>, k: &str, v: String| {
-            rows.push((k.to_string(), v));
-        };
         // Session / traffic.
-        section(rows, "Session");
+        push_section(rows, "Session");
         let uptime_secs = self.start_time.elapsed().as_secs();
-        kv(rows, "uptime", fmt_age(uptime_secs));
-        kv(rows, "packets", self.packet_count.to_string());
+        push_kv(rows, "uptime", fmt_age(uptime_secs));
+        push_kv(rows, "packets", self.packet_count.to_string());
         let per_min = if uptime_secs > 0 {
             self.packet_count as f64 * 60.0 / uptime_secs as f64
         } else {
             0.0
         };
-        kv(rows, "pkt/min overall", format!("{per_min:.1}"));
+        push_kv(rows, "pkt/min overall", format!("{per_min:.1}"));
         let last_60 = self
             .diagnostics
             .packet_times
             .iter()
             .filter(|t| t.elapsed() <= Duration::from_secs(60))
             .count();
-        kv(rows, "pkt/min last 60s", last_60.to_string());
+        push_kv(rows, "pkt/min last 60s", last_60.to_string());
         let avg = self
             .diagnostics
             .bytes_total
             .checked_div(self.packet_count)
             .unwrap_or(0);
-        kv(
+        push_kv(
             rows,
             "bytes",
             format!(
@@ -121,7 +123,7 @@ impl App {
                 fmt_bytes(self.diagnostics.bytes_total)
             ),
         );
-        kv(
+        push_kv(
             rows,
             "last packet",
             self.diagnostics
@@ -133,24 +135,18 @@ impl App {
 
     /// The replayed capture's rows, right under the session it feeds.
     fn append_diagnostics_capture_rows(&self, rows: &mut Vec<(String, String)>) {
-        let section = |rows: &mut Vec<(String, String)>, name: &str| {
-            rows.push((name.to_string(), String::new()));
-        };
-        let kv = |rows: &mut Vec<(String, String)>, k: &str, v: String| {
-            rows.push((k.to_string(), v));
-        };
         // The capture being replayed (#471), right under the session
         // it feeds.
         if let Some(info) = &self.capture {
             let summary = info.summary();
-            section(rows, "Capture");
-            kv(rows, "source", info.source.clone());
-            kv(
+            push_section(rows, "Capture");
+            push_kv(rows, "source", info.source.clone());
+            push_kv(
                 rows,
                 "link type",
                 format!("{} ({})", info.linktype_name, info.linktype_code),
             );
-            kv(
+            push_kv(
                 rows,
                 "packets",
                 format!(
@@ -162,7 +158,7 @@ impl App {
                     summary.skipped
                 ),
             );
-            kv(
+            push_kv(
                 rows,
                 "span",
                 match summary.first_ts {
@@ -193,22 +189,16 @@ impl App {
             } else {
                 ""
             };
-            kv(rows, "replay", format!("{state}, {speed}{cut}"));
+            push_kv(rows, "replay", format!("{state}, {speed}{cut}"));
         }
     }
 
     /// Discovery and record counters for the diagnostics overlay.
     fn append_diagnostics_discovery_rows(&self, rows: &mut Vec<(String, String)>) {
-        let section = |rows: &mut Vec<(String, String)>, name: &str| {
-            rows.push((name.to_string(), String::new()));
-        };
-        let kv = |rows: &mut Vec<(String, String)>, k: &str, v: String| {
-            rows.push((k.to_string(), v));
-        };
         // Discovery.
-        section(rows, "Discovery");
+        push_section(rows, "Discovery");
         let (services_gone, hosts_gone, unresolved_gone) = self.gone_counts();
-        kv(
+        push_kv(
             rows,
             "services",
             format!(
@@ -217,7 +207,7 @@ impl App {
                 self.services.len().saturating_sub(services_gone),
             ),
         );
-        kv(
+        push_kv(
             rows,
             "out-of-scope sightings / dropped",
             format!(
@@ -228,12 +218,12 @@ impl App {
         );
         let (tx_v4, tx_v6) = self.query_tx.transmit().flags();
         let state = |ok: bool| if ok { "ok" } else { "paused" };
-        kv(
+        push_kv(
             rows,
             "transmit",
             format!("v4 {} · v6 {}", state(tx_v4), state(tx_v6)),
         );
-        kv(
+        push_kv(
             rows,
             "services ever / expired",
             format!(
@@ -241,7 +231,7 @@ impl App {
                 self.diagnostics.services_seen_total, self.diagnostics.services_expired_total
             ),
         );
-        kv(
+        push_kv(
             rows,
             "hosts",
             // The `(enumeration)` group is navigation, not a host.
@@ -253,7 +243,7 @@ impl App {
                     .count()
             ),
         );
-        kv(
+        push_kv(
             rows,
             "types / enum",
             format!(
@@ -273,7 +263,7 @@ impl App {
                     eq.insert(q.source);
                 }
             }
-            kv(
+            push_kv(
                 rows,
                 &format!("enum {}", entry.name.trim_end_matches('.')),
                 format!(
@@ -285,7 +275,7 @@ impl App {
                 ),
             );
         }
-        kv(
+        push_kv(
             rows,
             "unresolved inst",
             format!(
@@ -294,12 +284,12 @@ impl App {
             ),
         );
         let (live, expired, goodbye) = self.current_record_liveness();
-        kv(
+        push_kv(
             rows,
             "answers current",
             format!("{live} live, {expired} expired, {goodbye} goodbye"),
         );
-        kv(
+        push_kv(
             rows,
             "answers ever",
             format!(
@@ -338,7 +328,7 @@ impl App {
         } else {
             0.0
         };
-        kv(
+        push_kv(
             rows,
             "flush-bit / goodbyes",
             format!(
@@ -383,7 +373,7 @@ impl App {
         } else {
             String::new()
         };
-        kv(
+        push_kv(
             rows,
             "questions",
             format!(
@@ -399,14 +389,8 @@ impl App {
 
     /// Query engine rows for the diagnostics overlay.
     fn append_diagnostics_query_rows(&self, rows: &mut Vec<(String, String)>) {
-        let section = |rows: &mut Vec<(String, String)>, name: &str| {
-            rows.push((name.to_string(), String::new()));
-        };
-        let kv = |rows: &mut Vec<(String, String)>, k: &str, v: String| {
-            rows.push((k.to_string(), v));
-        };
         // Query engine.
-        section(rows, "Queries");
+        push_section(rows, "Queries");
         // Scheduled sends only: suppression applies to due queries, never
         // to manual ones (#394).
         let scheduled = self.diagnostics.q_sent_continuous + self.diagnostics.q_sent_maintenance;
@@ -417,7 +401,7 @@ impl App {
         } else {
             0.0
         };
-        kv(
+        push_kv(
             rows,
             "sent",
             format!(
@@ -428,7 +412,7 @@ impl App {
                 self.diagnostics.qu_sent
             ),
         );
-        kv(
+        push_kv(
             rows,
             "suppressed queries",
             format!(
@@ -436,7 +420,7 @@ impl App {
                 self.suppressions_last_60s(),
             ),
         );
-        kv(
+        push_kv(
             rows,
             "KAs attached",
             format!(
@@ -462,7 +446,7 @@ impl App {
                 interval_histogram(&tally.continuous_intervals)
             ),
         };
-        kv(
+        push_kv(
             rows,
             "continuous interests",
             format!(
@@ -471,7 +455,7 @@ impl App {
                 next_due_in(tally.continuous_next_due),
             ),
         );
-        kv(
+        push_kv(
             rows,
             "cache refresh",
             format!(
@@ -485,23 +469,17 @@ impl App {
 
     /// Interface and traffic-source rows for the diagnostics overlay.
     fn append_diagnostics_interface_rows(&self, rows: &mut Vec<(String, String)>) {
-        let section = |rows: &mut Vec<(String, String)>, name: &str| {
-            rows.push((name.to_string(), String::new()));
-        };
-        let kv = |rows: &mut Vec<(String, String)>, k: &str, v: String| {
-            rows.push((k.to_string(), v));
-        };
         // Interfaces.
-        section(rows, "Interfaces");
-        kv(rows, "local addrs", self.local_ips.len().to_string());
+        push_section(rows, "Interfaces");
+        push_kv(rows, "local addrs", self.local_ips.len().to_string());
         let v4names: Vec<String> = self.iface_stats.v4.iter().map(|(n, _)| n.clone()).collect();
         let v6names: Vec<String> = self.iface_stats.v6.iter().map(|(n, _)| n.clone()).collect();
         if let Some(sel) = &self.interfaces {
             let mut names: Vec<&str> = sel.iter().map(String::as_str).collect();
             names.sort();
-            kv(rows, "selected", names.join(", "));
+            push_kv(rows, "selected", names.join(", "));
         }
-        kv(
+        push_kv(
             rows,
             "usable v4",
             if v4names.is_empty() {
@@ -510,7 +488,7 @@ impl App {
                 v4names.join(", ")
             },
         );
-        kv(
+        push_kv(
             rows,
             "usable v6",
             if v6names.is_empty() {
@@ -519,7 +497,7 @@ impl App {
                 v6names.join(", ")
             },
         );
-        kv(
+        push_kv(
             rows,
             "skipped / inactive",
             format!(
@@ -536,7 +514,7 @@ impl App {
                 }
             ),
         );
-        kv(
+        push_kv(
             rows,
             "fan-out per query",
             format!(
@@ -545,16 +523,16 @@ impl App {
                 v6names.len().max(1)
             ),
         );
-        kv(rows, "refused off-link", self.offlink_row());
-        kv(rows, "malformed packets", self.malformed_row());
-        kv(rows, "ignored opcode", self.opcode_ignored_row());
+        push_kv(rows, "refused off-link", self.offlink_row());
+        push_kv(rows, "malformed packets", self.malformed_row());
+        push_kv(rows, "ignored opcode", self.opcode_ignored_row());
         let mut iface_rows: Vec<(&String, &u64)> = self.diagnostics.iface_rx.iter().collect();
         iface_rows.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
         for (iface, count) in iface_rows.iter().take(8) {
-            kv(rows, &format!("rx {iface}"), count.to_string());
+            push_kv(rows, &format!("rx {iface}"), count.to_string());
         }
         if iface_rows.len() > 8 {
-            kv(
+            push_kv(
                 rows,
                 "rx more interfaces",
                 format!("+{} more", iface_rows.len() - 8),
@@ -564,7 +542,7 @@ impl App {
             self.diagnostics.source_rx.iter().collect();
         talkers.sort_by(|a, b| b.1.cmp(a.1));
         for (src, count) in talkers.iter().take(5) {
-            kv(rows, &format!("talker {src}"), format!("{count} pkts"));
+            push_kv(rows, &format!("talker {src}"), format!("{count} pkts"));
         }
     }
 
@@ -572,16 +550,13 @@ impl App {
     /// rusage read plus a small procfs read on Linux). Nothing measurable
     /// (Windows): no section at all.
     fn append_diagnostics_process_rows(&self, rows: &mut Vec<(String, String)>) {
-        let section = |rows: &mut Vec<(String, String)>, name: &str| {
-            rows.push((name.to_string(), String::new()));
-        };
         // mex's own cost, sampled live per open frame (one cheap
         // rusage read plus a small procfs read on Linux): the network
         // sections above, then the tool. Nothing measurable
         // (Windows): no section at all.
         let process = rusage::rows(&rusage::sample());
         if !process.is_empty() {
-            section(rows, "Process");
+            push_section(rows, "Process");
             rows.extend(process);
         }
     }
@@ -594,16 +569,10 @@ impl App {
         rows: &mut Vec<(String, String)>,
         found: &[anomalies::Anomaly],
     ) {
-        let section = |rows: &mut Vec<(String, String)>, name: &str| {
-            rows.push((name.to_string(), String::new()));
-        };
-        let kv = |rows: &mut Vec<(String, String)>, k: &str, v: String| {
-            rows.push((k.to_string(), v));
-        };
         // Anomalies last: only the session-wide summary. Each finding
         // sits next to its owner in the main panes (#248), and `Ctrl+J`
         // dumps the full list.
-        section(rows, "Anomalies");
+        push_section(rows, "Anomalies");
         // One question filed on several services is one finding here:
         // the overlay is session-wide, not per service.
         let collapsed = anomalies::collapse_questions(found);
@@ -616,7 +585,7 @@ impl App {
             .filter(|(a, _)| matches!(a.severity, anomalies::Severity::Warning))
             .count();
         let infos = collapsed.len().saturating_sub(errors + warnings);
-        kv(
+        push_kv(
             rows,
             "summary",
             if !self.findings_enabled {

@@ -196,10 +196,6 @@ fn suspend_pid(group: nix::unistd::Pid, session: Option<nix::unistd::Pid>) -> ni
     }
 }
 
-/// Leave the terminal, suspend the process, and re-enter on resume:
-/// Ctrl+Z arrives as a key event (raw mode disables ISIG), so the event
-/// loop calls this instead of relying on SIGTSTP. Returns false when the
-/// terminal is gone and the app should exit instead. Unix only.
 /// Restore the terminal, stop the foreground job and re-enter the TUI on
 /// resume. Returns None when the terminal is gone.
 #[cfg(unix)]
@@ -215,6 +211,10 @@ fn reenter_after_suspend() -> io::Result<Option<Terminal>> {
     try_init()
 }
 
+/// Leave the terminal, suspend the process, and re-enter on resume:
+/// Ctrl+Z arrives as a key event (raw mode disables ISIG), so the event
+/// loop calls this instead of relying on SIGTSTP. Returns false when the
+/// terminal is gone and the app should exit instead. Unix only.
 #[cfg(unix)]
 pub fn suspend(term: &mut Terminal) -> io::Result<bool> {
     // The draw loop hides the cursor and never shows it (mex sets no cursor
