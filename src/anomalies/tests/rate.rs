@@ -559,10 +559,6 @@ fn with_rcode(events: Vec<Event>, rcode: u16) -> Vec<Event> {
 fn storm(at: Instant, record: &RawRecord, start_ms: u64, gap_ms: u64, count: usize) -> Vec<Event> {
     (0..count)
         .map(|i| start_ms + i as u64 * gap_ms)
-        .collect::<Vec<_>>()
-        .as_slice()
-        .to_vec()
-        .into_iter()
         .map(|ms| response_at(at, ms, vec![record.clone()]))
         .collect()
 }

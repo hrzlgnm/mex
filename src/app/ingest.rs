@@ -380,7 +380,7 @@ impl App {
                 if !self.services[idx]
                     .subtypes
                     .iter()
-                    .any(|s| s.as_slice().eq_ignore_ascii_case(&subtype))
+                    .any(|s| s.eq_ignore_ascii_case(&subtype))
                 {
                     self.services[idx].subtypes.push(subtype);
                 }
@@ -394,7 +394,7 @@ impl App {
             if !self.unresolved_instances[pi]
                 .subtypes
                 .iter()
-                .any(|s| s.as_slice().eq_ignore_ascii_case(&subtype))
+                .any(|s| s.eq_ignore_ascii_case(&subtype))
             {
                 self.unresolved_instances[pi].subtypes.push(subtype);
             }
@@ -641,7 +641,7 @@ impl App {
                 if !self.services[svc_idx]
                     .subtypes
                     .iter()
-                    .any(|s| s.as_slice().eq_ignore_ascii_case(&sub))
+                    .any(|s| s.eq_ignore_ascii_case(&sub))
                 {
                     self.services[svc_idx].subtypes.push(sub);
                 }
