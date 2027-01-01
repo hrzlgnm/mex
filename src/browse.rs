@@ -9,7 +9,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use simple_dns::{rdata::RData, Packet, ResourceRecord, CLASS, QCLASS, QTYPE, TYPE};
+use simple_dns::{
+    rdata::RData, Packet, ResourceRecord, WritingOptions, CLASS, QCLASS, QTYPE, TYPE,
+};
 
 use socket2::{Domain, SockAddr};
 use socket_pktinfo::PktInfoUdpSocket;
@@ -772,6 +774,15 @@ pub fn spawn(selection: Option<HashSet<String>>) -> Result<Spawned> {
         own_rx,
         drops,
     ))
+}
+
+/// Uncompressed wire form of a test packet, with the QU and cache-flush
+/// bits simple-dns writes only in its mDNS mode.
+#[cfg(test)]
+pub(crate) fn mdns_bytes(packet: &Packet<'_>) -> Vec<u8> {
+    packet
+        .build_bytes_vec_with(WritingOptions::new().mdns(true))
+        .unwrap()
 }
 
 #[cfg(test)]

@@ -739,7 +739,9 @@ fn write_packet(
     pkt: Packet<'static>,
     first: Option<&WireQuestion>,
 ) -> Option<Vec<u8>> {
-    match pkt.write_compressed_to(&mut sink) {
+    // Without the mDNS option the QU bit is left out.
+    let options = WritingOptions::new().mdns(true).compression(true);
+    match pkt.write_to_with(&mut sink, options) {
         Ok(()) => Some(sink.take_bytes()),
         Err(e) => {
             let first = first.map(|q| q.qname.to_string()).unwrap_or_default();

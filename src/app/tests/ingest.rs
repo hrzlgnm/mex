@@ -292,7 +292,7 @@ fn enum_subtype_targets_with_lossy_collisions_remain_distinct() {
             simple_dns::rdata::RData::PTR(target(byte).into()),
         ));
     }
-    let bytes = packet.build_bytes_vec().unwrap();
+    let bytes = crate::browse::mdns_bytes(&packet);
     let event = browse::parse_packet(
         &bytes,
         test_source(),

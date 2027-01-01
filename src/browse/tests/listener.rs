@@ -336,7 +336,7 @@ fn query_bytes() -> Vec<u8> {
         QCLASS::CLASS(CLASS::IN),
         false,
     ));
-    q.build_bytes_vec().unwrap()
+    mdns_bytes(&q)
 }
 
 fn multicast_v4() -> IpAddr {

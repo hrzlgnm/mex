@@ -174,7 +174,7 @@ fn announcement(
     p.set_flags(simple_dns::PacketFlag::AUTHORITATIVE_ANSWER);
     p.answers = answers;
     p.additional_records = additionals;
-    p.build_bytes_vec().unwrap()
+    crate::browse::mdns_bytes(&p)
 }
 
 fn mac() -> Host {

@@ -637,7 +637,7 @@ mod tests {
                 simple_dns::Name::new_unchecked("Printer._http._tcp.local").into(),
             ),
         ));
-        let dns = reply.build_bytes_vec().unwrap();
+        let dns = crate::browse::mdns_bytes(&reply);
         let mut frame = vec![
             1, 0, 0x5e, 0, 0, 0xfb, 2, 0, 0, 0, 0, 7, 0x08, 0x00, 0x45, 0,
         ];
