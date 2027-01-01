@@ -1,0 +1,27 @@
+# Copyright 2026 hrzlgnm
+# SPDX-License-Identifier: MIT
+
+# Type and class fields: every in-scope type, OPT and ANY.
+a="\x00\x01\x00\x01"
+a_flush="\x00\x01\x80\x01"
+ns="\x00\x02\x00\x01"
+cname="\x00\x05\x00\x01"
+ptr="\x00\x0c\x00\x01"
+hinfo="\x00\x0d\x80\x01"
+txt="\x00\x10\x80\x01"
+aaaa="\x00\x1c\x80\x01"
+srv="\x00\x21\x80\x01"
+opt="\x00\x00\x29\x05\xa0"
+nsec="\x00\x2f\x80\x01"
+any="\x00\xff\x00\x01"
+# Names: a pointer to the first name, one further on, the highest.
+pointer_first="\xc0\x0c"
+pointer_next="\xc0\x22"
+pointer_last="\xff\xff"
+local="\x05local\x00"
+tcp="\x04_tcp\x05local\x00"
+# Header flags of a query and of a response, with the counts to follow.
+query="\x00\x00\x00\x00"
+response="\x00\x00\x84\x00"
+# An NSEC bitmap block.
+bitmap="\x00\x04\x40\x00\x00\x08"

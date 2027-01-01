@@ -74,6 +74,7 @@ jobs:
       branch: ${{ steps.branch.outputs.branch }}
       code: ${{ steps.filter.outputs.code }}
       deps: ${{ steps.filter.outputs.deps }}
+      fuzz: ${{ steps.filter.outputs.fuzz }}
     steps:
       - name: 🔄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -93,6 +94,15 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/actions/sbom/**'
+            fuzz:
+              - '.github/workflows/ci.yml'
+              - 'fuzz/**'
+              - 'src/anomalies.rs'
+              - 'src/anomalies/**'
+              - 'src/browse.rs'
+              - 'src/browse/**'
+              - 'src/capture/**'
+              - 'tests/captures/**'
             code:
               - '.config/nextest.toml'
               - '.github/actions/setup-*/**'
@@ -367,6 +377,43 @@ jobs:
       packages: read # Needed to read container image for AUR build
     uses: ./.github/workflows/aur-reusable.yml
 
+  # A short smoke run of the receive packet decoder's fuzz target (#785);
+  # the long runs are local. A failure blocks the pull request.
+  fuzz:
+    name: "🐛 Fuzz decoder"
+    needs:
+      - changes
+    if: needs.changes.outputs.fuzz == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # Needed to checkout code
+    steps:
+      - name: 🔄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: 🌙 Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: 🧰 Install cargo-fuzz
+        uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 # v2.91.16
+        with:
+          tool: cargo-fuzz@0.13.2
+
+      - name: 🐛 Fuzz
+        run: fuzz/run.sh 60
+
+      - name: 📤 Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
+
   lockfile-fresh:
     name: "🔒 Lockfile Fresh"
     needs:
@@ -483,6 +530,7 @@ jobs:
       - lint
       - test
       - crap
+      - fuzz
       - build
       - aur
       - lockfile-fresh
@@ -504,6 +552,7 @@ jobs:
             lint,
             test,
             crap,
+            fuzz,
             build,
             aur,
             lockfile-fresh
