@@ -101,7 +101,8 @@ These hold everywhere:
   `SPDX-License-Identifier: MIT`. CI's License headers job checks this.
 * `cargo fmt` before commit; clippy with `-D warnings` must pass.
 * Prefer editing existing files; no new deps without need
-  (`simple-dns` exposes the mDNS QU bit and cache-flush bit natively).
+  (`simple-dns` exposes the mDNS QU bit and cache-flush bit natively, but
+  writes them only with `WritingOptions::mdns(true)`).
 * README table rows stay one phrase: a Keys row says what the key does,
   an Anomalies row what triggers the finding, plus at most one short
   condition (pane, passive mode, severity split). No `;` chains, row
