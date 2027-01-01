@@ -1434,6 +1434,32 @@ fn record(rtype: u16, class: u16, rdlength: u16, rdata: &[u8]) -> Vec<u8> {
     out
 }
 
+/// An A record for 10.0.0.`last`, its owner name a compression pointer.
+fn a_named_by(pointer: [u8; 2], last: u8) -> Vec<u8> {
+    let mut out = pointer.to_vec();
+    out.extend(rtype::A.to_be_bytes());
+    out.extend([0, 1, 0, 0, 0, 120, 0, 4, 10, 0, 0, last]);
+    out
+}
+
+/// An OPT record with the extended RCODE and options given.
+fn opt(rcode: u8, options: &[u8]) -> Vec<u8> {
+    let mut out = vec![0]; // the root name
+    out.extend(rtype::OPT.to_be_bytes());
+    out.extend([0x05, 0xa0, rcode, 0, 0, 0]);
+    out.extend((options.len() as u16).to_be_bytes());
+    out.extend_from_slice(options);
+    out
+}
+
+/// A question, `name` in wire form.
+fn question(name: &[u8], rtype: u16, class: u16) -> Vec<u8> {
+    let mut out = name.to_vec();
+    out.extend(rtype.to_be_bytes());
+    out.extend(class.to_be_bytes());
+    out
+}
+
 /// Valid rdata of every in-scope type, without compression.
 const VALID_RDATA: &[(u16, &[u8])] = &[
     (rtype::A, &[10, 0, 0, 1]),
@@ -1457,12 +1483,12 @@ fn a_packet_cut_off_anywhere_is_dropped() {
     // named by a pointer in Authority and an OPT with one empty option
     // in Additional.
     let mut raw = vec![0, 0, 0x84, 0, 0, 1, 0, answers as u8, 0, 1, 0, 1];
-    raw.extend_from_slice(b"\x04host\x05local\x00\x00\x01\x00\x01");
+    raw.extend(question(b"\x04host\x05local\x00", rtype::A, 1));
     for (rtype, rdata) in VALID_RDATA {
         raw.extend(record(*rtype, 1, rdata.len() as u16, rdata));
     }
-    raw.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 10, 0, 0, 2]);
-    raw.extend([0, 0, 41, 0x05, 0xa0, 0, 0, 0, 0, 0, 4, 0, 1, 0, 0]);
+    raw.extend(a_named_by(pointer(12), 2));
+    raw.extend(opt(0, &[0, 1, 0, 0]));
     let whole = parse(&raw).unwrap();
     assert_eq!(whole.answers.len(), answers + 1);
     assert_eq!(whole.answers[answers].name, "host.local.");
@@ -1531,8 +1557,7 @@ fn nsec_bitmap_blocks_are_checked() {
 /// out-of-scope record with `prefix` as its rdata (at `PREFIX_AT`).
 fn name_through(prefix: &[u8], pointer: [u8; 2]) -> Option<String> {
     let mut body = record(rtype::SOA, 1, prefix.len() as u16, prefix);
-    body.extend(pointer);
-    body.extend([0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 10, 0, 0, 1]);
+    body.extend(a_named_by(pointer, 1));
     parse(&response(2, &body)).map(|ev| ev.answers[1].name.clone())
 }
 
@@ -1612,21 +1637,20 @@ fn header_and_class_checks_drop_the_packet() {
     let mut reserved = a(1);
     reserved[3] |= 0x40;
     assert!(parse(&reserved).is_none(), "the reserved Z bit");
-    let question = |class: u8| {
+    let asked = |class| {
         let mut raw = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-        raw.extend_from_slice(b"\x01a\x00\x00\x01\x00");
-        raw.push(class);
+        raw.extend(question(b"\x01a\x00", rtype::A, class));
         parse(&raw)
     };
-    assert!(question(255).is_some());
-    assert!(question(0).is_none());
+    assert!(asked(255).is_some());
+    assert!(asked(0).is_none());
 }
 
 #[test]
 fn a_question_of_an_unassigned_type_is_kept() {
     let mut raw = vec![0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0];
-    raw.extend_from_slice(b"\x01a\x00\xff\x00\x00\x01");
-    raw.extend_from_slice(b"\x01b\x00\x00\x01\x80\x01");
+    raw.extend(question(b"\x01a\x00", 65280, 1));
+    raw.extend(question(b"\x01b\x00", rtype::A, 0x8001));
     let ev = parse(&raw).unwrap();
     assert_eq!(ev.questions[0].rtype_str, "TYPE65280");
     assert_eq!(ev.questions[1].name, "b.");
@@ -1635,10 +1659,17 @@ fn a_question_of_an_unassigned_type_is_kept() {
 
 #[test]
 fn opt_records_are_skipped_in_every_section() {
-    // OPT with an extended RCODE in the first TTL octet.
-    let opt = |rcode: u8| [0, 0, 41, 0x05, 0xa0, rcode, 0, 0, 0, 0, 0];
     let a = record(rtype::A, 1, 4, &[10, 0, 0, 1]);
-    let body = [&opt(1)[..], &a, &opt(2), &a, &opt(3), &opt(4), &a].concat();
+    let body = [
+        opt(1, &[]),
+        a.clone(),
+        opt(2, &[]),
+        a.clone(),
+        opt(3, &[]),
+        opt(4, &[]),
+        a.clone(),
+    ]
+    .concat();
     for (flags, is_response) in [(0x84, true), (0, false)] {
         let mut raw = vec![0, 0, flags, 5, 0, 0, 0, 2, 0, 2, 0, 3];
         raw.extend_from_slice(&body);
@@ -1654,7 +1685,6 @@ fn opt_records_are_skipped_in_every_section() {
         }
     }
     // One option claiming 9 octets, with none present: never looked at.
-    let malformed = [0, 0, 41, 0x05, 0xa0, 0, 0, 0, 0, 0, 4, 0, 1, 0, 9];
-    let raw = response(2, &[&malformed[..], &a].concat());
+    let raw = response(2, &[opt(0, &[0, 1, 0, 9]), a].concat());
     assert_eq!(parse(&raw).unwrap().answers.len(), 1);
 }
