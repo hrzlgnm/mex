@@ -9,9 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use simple_dns::{
-    rdata::RData, Packet, PacketFlag, Question, ResourceRecord, CLASS, QCLASS, QTYPE, TYPE,
-};
+use simple_dns::{rdata::RData, Packet, ResourceRecord, CLASS, QCLASS, QTYPE, TYPE};
 
 use socket2::{Domain, SockAddr};
 use socket_pktinfo::PktInfoUdpSocket;

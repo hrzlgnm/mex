@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use simple_dns::{PacketFlag, Question};
 
 #[test]
 fn dns_sd_label_helpers() {
@@ -346,7 +347,7 @@ fn record_wire_is_expanded_with_class_bits() {
     want.extend(120u32.to_be_bytes());
     want.extend([0x00, 0x04]); // rdlen
     want.extend([192, 168, 1, 10]);
-    assert_eq!(record_wire(&rec), want);
+    assert_eq!(received(&rec).wire, want);
 
     // Self-referential names are the case compression would fire on:
     // NSEC next_name == owner must still come back expanded. Under
@@ -376,7 +377,7 @@ fn record_wire_is_expanded_with_class_bits() {
     want.extend_from_slice(b"local");
     want.push(0);
     want.extend([0x00, 0x01, 0x40]); // window 0, len 1, A bit
-    assert_eq!(record_wire(&nsec), want);
+    assert_eq!(received(&nsec).wire, want);
 }
 
 #[test]
@@ -422,25 +423,14 @@ fn out_of_scope_records_keep_only_rdlength() {
     let raw = msg.build_bytes_vec_compressed().unwrap();
     let ev = parse_packet(&raw, test_source(), std::net::IpAddr::V4(MDNS_V4), "br0", 3).unwrap();
     assert_eq!(ev.answers.len(), 3);
-    let walked = walk_records(&raw).unwrap().1;
-    let wire_lengths: Vec<u16> = walked
-        .answer
-        .iter()
-        .chain(&walked.additional)
-        .map(|w| w.rdlength)
-        .collect();
     let soa = &ev.answers[0];
     assert_eq!(soa.rtype_str, "TYPE6");
-    assert_eq!(soa.rdata, format!("rdlength={}", wire_lengths[0]));
-    assert!(
-        usize::from(wire_lengths[0]) < 2 * "host.local.".len() + 20,
-        "compressed SOA must report its on-wire length, got {}",
-        wire_lengths[0]
-    );
+    // A pointer, `admin` and a pointer, and five 32-bit fields.
+    assert_eq!(soa.rdata, "rdlength=30", "the on-wire length");
     assert!(soa.wire.is_empty(), "no rdata bytes kept");
     let mx = &ev.answers[1];
     assert_eq!(mx.rtype_str, "TYPE15");
-    assert_eq!(mx.rdata, format!("rdlength={}", wire_lengths[1]));
+    assert_eq!(mx.rdata, "rdlength=4");
     assert!(mx.wire.is_empty());
     // HINFO is in scope: decoded, named, with its wire bytes.
     let hinfo = &ev.answers[2];
@@ -551,16 +541,15 @@ fn opt_before_other_additionals_keeps_records_aligned() {
 }
 
 #[test]
-fn unwalkable_packet_is_dropped_not_parsed_raw() {
+fn a_record_past_the_end_drops_the_packet() {
     // A valid MX followed by a record whose RDLENGTH runs past the
-    // end: dropped as a whole, the MX never reaches the parser.
+    // end: dropped as a whole, the MX with it.
     let name: &[u8] = b"\x04host\x05local\x00";
     let mut raw = vec![0, 0, 0x84, 0, 0, 0, 0, 2, 0, 0, 0, 0];
     raw.extend_from_slice(name);
     raw.extend_from_slice(&[0, 15, 0, 1, 0, 0, 0, 120, 0, 4, 0, 10, 0xc0, 12]);
     raw.extend_from_slice(name);
     raw.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 120, 0, 9, 10, 0]);
-    assert!(walk_records(&raw).is_none());
     assert!(parse_packet(&raw, test_source(), std::net::IpAddr::V4(MDNS_V4), "br0", 3).is_none());
 }
 
@@ -579,36 +568,6 @@ fn question_fields_survive_malformed_out_of_scope_known_answer() {
     );
     let fields = question_fields(&raw, "_http._tcp.local", "PTR").expect("question fields");
     assert!(fields.iter().any(|f| f.label == "QTYPE"), "{fields:?}");
-}
-
-#[test]
-fn walk_records_skips_questions_and_rejects_truncation() {
-    let mut msg = Packet::new_query(0);
-    msg.questions.push(Question::new(
-        simple_dns::Name::new_unchecked("host.local."),
-        QTYPE::TYPE(TYPE::A),
-        QCLASS::CLASS(CLASS::IN),
-        false,
-    ));
-    msg.answers.push(ResourceRecord::new(
-        simple_dns::Name::new_unchecked("host.local."),
-        CLASS::IN,
-        120,
-        RData::A(simple_dns::rdata::A {
-            address: 0x0a00_0001,
-        }),
-    ));
-    let raw = msg.build_bytes_vec().unwrap();
-    let (bytes, records) = walk_records(&raw).unwrap();
-    assert_eq!(
-        records.answer,
-        vec![WireRecord {
-            rtype: rtype::A,
-            rdlength: 4
-        }]
-    );
-    assert_eq!(bytes, raw, "in-scope records stay untouched");
-    assert_eq!(walk_records(&raw[..raw.len() - 6]), None);
 }
 
 #[test]
@@ -1024,7 +983,7 @@ fn aaaa_rdata_gets_an_ipv6_address_field() {
             address: u128::from(Ipv6Addr::LOCALHOST),
         }),
     );
-    let wire = record_wire(&rec);
+    let wire = received(&rec).wire;
     let field = record_fields(&wire, rtype::AAAA).pop().unwrap();
     assert_eq!(field.label, "IPv6 address");
     assert_eq!(field.end - field.start, 16);
@@ -1066,14 +1025,9 @@ fn question_fields_find_a_later_question() {
 fn bad_name_encodings_end_the_walk() {
     // Label types 0x40 and 0x80 are reserved (RFC 6891 §5 retired 0x40).
     assert_eq!(wire_name_end(&[0x40], 0), None);
-    assert_eq!(packet_name_end(&[0x80], 0), None);
+    assert_eq!(wire_name_end(&[0x80], 0), None);
     // Standalone records never carry compression pointers.
     assert_eq!(wire_name_end(&[0xc0, 0x00], 0), None);
-    // A pointer must point backwards, inside the packet.
-    let wire = [1, b'a', 0, 0xc0, 0x00];
-    assert_eq!(packet_name_end(&wire, 3), Some(5));
-    assert_eq!(packet_name_end(&[1, b'a', 0, 0xc0, 0x03], 3), None, "self");
-    assert_eq!(packet_name_end(&[1, b'a', 0, 0xc0, 0x09], 3), None, "ahead");
 }
 
 #[test]
@@ -1090,7 +1044,7 @@ fn txt_strings_overrunning_the_rdata_get_no_fields() {
                 .unwrap(),
         ),
     );
-    let wire = record_wire(&rec);
+    let wire = received(&rec).wire;
     let labels = |w: &[u8]| -> Vec<String> {
         record_fields(w, rtype::TXT)
             .into_iter()
@@ -1110,25 +1064,21 @@ fn txt_strings_overrunning_the_rdata_get_no_fields() {
 
 #[test]
 fn rdata_label_edge_forms() {
-    // A TXT key without `=` is a boolean attribute (RFC 6763 §6.4).
-    let txt = simple_dns::rdata::TXT::new()
-        .with_string("flag")
-        .unwrap()
-        .with_string("k=v")
-        .unwrap();
-    assert_eq!(rdata_label(&RData::TXT(txt)), "flag; k=v");
-    // NSEC with an empty bitmap shows just the next name.
-    let nsec = simple_dns::rdata::NSEC {
-        next_name: simple_dns::Name::new_unchecked("host.local."),
-        type_bit_maps: Vec::new(),
+    let label = |rtype, rdata: &[u8]| {
+        let raw = response(1, &record(rtype, 1, rdata.len() as u16, rdata));
+        parse(&raw).unwrap().answers[0].rdata.clone()
     };
-    assert_eq!(rdata_label(&RData::NSEC(nsec)), "host.local.");
-    // Types outside the in-scope set have no label.
-    let mx = simple_dns::rdata::MX {
-        preference: 10,
-        exchange: simple_dns::Name::new_unchecked("mail.local."),
-    };
-    assert_eq!(rdata_label(&RData::MX(mx)), "");
+    // A TXT key without `=` is a boolean attribute, and a string
+    // without a key is ignored (RFC 6763 §6.4).
+    let txt = b"\x04flag\x00\x02=x\x03k=v\x05a=b=c\x02e=";
+    assert_eq!(label(rtype::TXT, txt), "flag; k=v; a=b=c; e=");
+    // NSEC without a bitmap shows just the next name.
+    assert_eq!(label(rtype::NSEC, &[0xc0, 12]), "host.local.");
+    // Types of a later window are offset by 256 each.
+    assert_eq!(
+        label(rtype::NSEC, &[0xc0, 12, 0, 1, 0x40, 1, 1, 0x40]),
+        "host.local. A TYPE257"
+    );
 }
 
 #[test]
@@ -1145,13 +1095,6 @@ fn record_sections_have_stable_labels() {
             "question"
         ]
     );
-}
-
-#[test]
-fn record_codec_failure_yields_an_empty_wire_not_a_panic() {
-    let rec = known_answer("svc._http._tcp.local.", "Inst.svc._http._tcp.local.", 120);
-    assert!(record_wire_into(&mut LimitedSink::new(0), &rec).is_empty());
-    assert!(!record_wire(&rec).is_empty(), "the in-memory sink encodes");
 }
 
 #[test]
@@ -1456,4 +1399,254 @@ fn parse_packet_at_stamps_the_supplied_receive_time_on_every_row() {
     .unwrap();
     assert_eq!(ev.received_at, at);
     assert_eq!(ev.answers[0].received_at, at);
+}
+
+/// The row mex files for `rec`, received in a response.
+fn received(rec: &ResourceRecord<'static>) -> RawRecord {
+    let mut msg = Packet::new_reply(0);
+    msg.answers.push(rec.clone());
+    let raw = msg.build_bytes_vec().unwrap();
+    parse(&raw).unwrap().answers.remove(0)
+}
+
+fn parse(raw: &[u8]) -> Option<Event> {
+    parse_packet(raw, test_source(), std::net::IpAddr::V4(MDNS_V4), "br0", 3)
+}
+
+/// A response claiming `count` answers, `body` after its header.
+fn response(count: u16, body: &[u8]) -> Vec<u8> {
+    let mut raw = vec![0, 0, 0x84, 0, 0, 0];
+    raw.extend(count.to_be_bytes());
+    raw.extend([0; 4]);
+    raw.extend_from_slice(body);
+    raw
+}
+
+/// A `host.local` record with the class and RDLENGTH given. As the first
+/// record of a message its name starts at offset 12.
+fn record(rtype: u16, class: u16, rdlength: u16, rdata: &[u8]) -> Vec<u8> {
+    let mut out = b"\x04host\x05local\x00".to_vec();
+    out.extend(rtype.to_be_bytes());
+    out.extend(class.to_be_bytes());
+    out.extend(120u32.to_be_bytes());
+    out.extend(rdlength.to_be_bytes());
+    out.extend_from_slice(rdata);
+    out
+}
+
+/// Valid rdata of every in-scope type, without compression.
+const VALID_RDATA: &[(u16, &[u8])] = &[
+    (rtype::A, &[10, 0, 0, 1]),
+    (
+        rtype::AAAA,
+        &[0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    ),
+    (rtype::PTR, b"\x01a\x00"),
+    (rtype::CNAME, b"\x01a\x00"),
+    (rtype::NS, b"\x01a\x00"),
+    (rtype::SRV, b"\x00\x00\x00\x00\x00\x50\x01a\x00"),
+    (rtype::TXT, b"\x03k=v"),
+    (rtype::HINFO, b"\x01c\x01o"),
+    (rtype::NSEC, b"\x01a\x00\x00\x01\x40"),
+];
+
+#[test]
+fn a_packet_cut_off_anywhere_is_dropped() {
+    let mut body = Vec::new();
+    for (rtype, rdata) in VALID_RDATA {
+        body.extend(record(*rtype, 1, rdata.len() as u16, rdata));
+    }
+    let raw = response(VALID_RDATA.len() as u16, &body);
+    assert_eq!(parse(&raw).unwrap().answers.len(), VALID_RDATA.len());
+    for len in 0..raw.len() {
+        assert!(parse(&raw[..len]).is_none(), "cut to {len} bytes");
+    }
+}
+
+#[test]
+fn rdata_shorter_than_its_type_needs_drops_the_packet() {
+    for (rtype, rdata) in VALID_RDATA {
+        let label = rtype_label(*rtype);
+        // Another record follows, so a read past the rdata would succeed.
+        for len in 1..rdata.len() {
+            // An NSEC of only its next name is whole.
+            if *rtype == rtype::NSEC && len == 3 {
+                continue;
+            }
+            let mut body = record(*rtype, 1, len as u16, &rdata[..len]);
+            body.extend(record(rtype::A, 1, 4, &[10, 0, 0, 2]));
+            assert!(parse(&response(2, &body)).is_none(), "{label} of {len}");
+        }
+        // RDLENGTH past the end of the packet.
+        let over = record(*rtype, 1, rdata.len() as u16 + 1, rdata);
+        assert!(parse(&response(1, &over)).is_none(), "{label} overrun");
+        // RDLENGTH 0 leaves a record without data.
+        let empty = parse(&response(1, &record(*rtype, 1, 0, &[]))).unwrap();
+        assert_eq!(empty.answers[0].rdata, "", "{label} empty");
+    }
+}
+
+#[test]
+fn bytes_left_over_in_rdata_are_ignored() {
+    for (rtype, rdata) in VALID_RDATA {
+        // TXT and NSEC read on to the end: there is nothing left over.
+        if matches!(*rtype, rtype::TXT | rtype::NSEC) {
+            continue;
+        }
+        let whole = parse(&response(1, &record(*rtype, 1, rdata.len() as u16, rdata))).unwrap();
+        let mut longer = rdata.to_vec();
+        longer.extend([7, 7]);
+        let mut body = record(*rtype, 1, longer.len() as u16, &longer);
+        body.extend(record(rtype::A, 1, 4, &[10, 0, 0, 2]));
+        let ev = parse(&response(2, &body)).unwrap();
+        assert_eq!(ev.answers[0].rdata, whole.answers[0].rdata);
+        assert_eq!(ev.answers[0].wire, whole.answers[0].wire);
+        assert_eq!(ev.answers[1].rdata, "10.0.0.2");
+    }
+}
+
+#[test]
+fn nsec_bitmap_blocks_are_checked() {
+    let nsec = |blocks: &[u8]| {
+        let rdata = [&[0xc0, 12], blocks].concat();
+        let raw = response(1, &record(rtype::NSEC, 1, rdata.len() as u16, &rdata));
+        parse(&raw).map(|ev| ev.answers[0].rdata.clone())
+    };
+    assert_eq!(nsec(&[0, 0]).as_deref(), Some("host.local."), "empty block");
+    assert_eq!(nsec(&[1, 1, 0x40, 0, 1, 0x40]), None, "windows descend");
+    assert_eq!(nsec(&[0, 1, 0x40, 0, 1, 0x40]), None, "window repeated");
+    let oversized = [&[0, 33][..], &[0xff; 33]].concat();
+    assert_eq!(nsec(&oversized), None, "bitmap over 32 octets");
+}
+
+/// The name of an A record whose owner name is `pointer`, behind an
+/// out-of-scope record with `prefix` as its rdata (at `PREFIX_AT`).
+fn name_through(prefix: &[u8], pointer: [u8; 2]) -> Option<String> {
+    let mut body = record(rtype::SOA, 1, prefix.len() as u16, prefix);
+    body.extend(pointer);
+    body.extend([0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 10, 0, 0, 1]);
+    parse(&response(2, &body)).map(|ev| ev.answers[1].name.clone())
+}
+
+fn pointer(target: usize) -> [u8; 2] {
+    (0xc000 | target as u16).to_be_bytes()
+}
+
+/// Offset of the first record's rdata in `name_through`'s message.
+const PREFIX_AT: usize = 12 + 12 + 10;
+
+#[test]
+fn compression_pointers_only_lead_backwards() {
+    let own = PREFIX_AT;
+    assert_eq!(
+        name_through(&[], pointer(12)).as_deref(),
+        Some("host.local.")
+    );
+    assert_eq!(name_through(&[], pointer(own)), None, "to itself");
+    assert_eq!(name_through(&[], pointer(own + 2)), None, "forwards");
+    assert_eq!(name_through(&[], pointer(0x3fff)), None, "past the end");
+    // A name that runs into a pointer back to its own start.
+    let looping = [&[1, b'a'][..], &pointer(own)].concat();
+    assert_eq!(name_through(&looping, pointer(own)), None, "loop");
+    // Reserved label types (RFC 6891 §5).
+    for length in [0x40, 0x80] {
+        assert_eq!(name_through(&[length, 0], pointer(own)), None);
+    }
+}
+
+#[test]
+fn a_chain_of_pointers_is_capped() {
+    // Each pointer leads to the one before it, the first to `host.local`.
+    let chain = |len: usize| -> Vec<u8> {
+        (0..len)
+            .flat_map(|i| pointer(if i == 0 { 12 } else { PREFIX_AT + 2 * (i - 1) }))
+            .collect()
+    };
+    // The owner name adds one more pointer, to the chain's last.
+    let through = |len| name_through(&chain(len), pointer(PREFIX_AT + 2 * (len - 1)));
+    assert_eq!(through(127).as_deref(), Some("host.local."));
+    assert_eq!(through(128), None);
+}
+
+#[test]
+fn names_end_at_255_octets() {
+    // Three labels of 63 octets and one of `last`, plus the root.
+    let name = |last: usize| -> Vec<u8> {
+        let mut out = Vec::new();
+        for len in [63, 63, 63, last] {
+            out.push(len as u8);
+            out.extend(std::iter::repeat_n(b'a', len));
+        }
+        out.push(0);
+        out
+    };
+    assert_eq!(name(61).len(), 255);
+    let at = pointer(PREFIX_AT);
+    assert!(name_through(&name(61), at).is_some());
+    assert_eq!(name_through(&name(62), at), None);
+}
+
+#[test]
+fn section_counts_past_the_packet_drop_it() {
+    for section in 0..4 {
+        let mut raw = response(0, &[]);
+        raw[4 + 2 * section..][..2].copy_from_slice(&[0xff, 0xff]);
+        assert!(parse(&raw).is_none(), "section {section}");
+    }
+}
+
+#[test]
+fn header_and_class_checks_drop_the_packet() {
+    let a = |class| response(1, &record(rtype::A, class, 4, &[10, 0, 0, 1]));
+    assert!(parse(&a(1)).is_some());
+    assert!(parse(&a(0)).is_none(), "class 0");
+    assert!(parse(&a(255)).is_none(), "ANY is for questions only");
+    let mut reserved = a(1);
+    reserved[3] |= 0x40;
+    assert!(parse(&reserved).is_none(), "the reserved Z bit");
+    let question = |class: u8| {
+        let mut raw = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        raw.extend_from_slice(b"\x01a\x00\x00\x01\x00");
+        raw.push(class);
+        parse(&raw)
+    };
+    assert!(question(255).is_some());
+    assert!(question(0).is_none());
+}
+
+#[test]
+fn a_question_of_an_unassigned_type_is_kept() {
+    let mut raw = vec![0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0];
+    raw.extend_from_slice(b"\x01a\x00\xff\x00\x00\x01");
+    raw.extend_from_slice(b"\x01b\x00\x00\x01\x80\x01");
+    let ev = parse(&raw).unwrap();
+    assert_eq!(ev.questions[0].rtype_str, "TYPE65280");
+    assert_eq!(ev.questions[1].name, "b.");
+    assert!(ev.questions[1].qu);
+}
+
+#[test]
+fn opt_records_are_skipped_in_every_section() {
+    // OPT with an extended RCODE in the first TTL octet.
+    let opt = |rcode: u8| [0, 0, 41, 0x05, 0xa0, rcode, 0, 0, 0, 0, 0];
+    let a = record(rtype::A, 1, 4, &[10, 0, 0, 1]);
+    let body = [&opt(1)[..], &a, &opt(2), &a, &opt(3), &opt(4), &a].concat();
+    for (flags, is_response) in [(0x84, true), (0, false)] {
+        let mut raw = vec![0, 0, flags, 5, 0, 0, 0, 2, 0, 2, 0, 3];
+        raw.extend_from_slice(&body);
+        let ev = parse(&raw).unwrap();
+        if is_response {
+            assert_eq!(ev.answers.len(), 3);
+            assert_eq!(ev.rcode, Some(3 << 4 | 5), "the first in Additional");
+        } else {
+            assert_eq!(ev.query_kas.len(), 1);
+            assert_eq!(ev.query_authority.len(), 1);
+            assert_eq!(ev.query_additional.len(), 1);
+            assert_eq!(ev.rcode, None);
+        }
+    }
+    // One option claiming 9 octets, with none present: never looked at.
+    let malformed = [0, 0, 41, 0x05, 0xa0, 0, 0, 0, 0, 0, 4, 0, 1, 0, 9];
+    let raw = response(2, &[&malformed[..], &a].concat());
+    assert_eq!(parse(&raw).unwrap().answers.len(), 1);
 }

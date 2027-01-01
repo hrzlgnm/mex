@@ -3,52 +3,8 @@
 
 use super::*;
 
-/// Whether a parsed DNS name holds bytes outside UTF-8. Must run on
-/// raw label bytes at parse time: after lossy display a genuine U+FFFD
-/// character and invalid bytes are indistinguishable.
-pub(super) fn name_has_invalid_utf8(name: &simple_dns::Name<'_>) -> bool {
-    name.get_labels()
-        .iter()
-        .any(|l| std::str::from_utf8(l.as_ref()).is_err())
-}
-
-/// Whether name-valued rdata holds non-UTF-8 bytes: the same set of
-/// variants `rdata_label` renders as names. TXT values and HINFO strings
-/// are excluded on purpose (opaque binary is legitimate there, and they
-/// never become maintenance query names). Only in-scope answer types are
-/// decoded at all (`anomalies::is_mdns_answer_type`).
-pub(super) fn rdata_has_invalid_utf8(rdata: &RData) -> bool {
-    // Each name-wrapper is its own type, so the arms cannot share one
-    // binding; every arm just asks the same question of its names.
-    match rdata {
-        RData::PTR(n) => name_has_invalid_utf8(n),
-        RData::CNAME(n) => name_has_invalid_utf8(n),
-        RData::NS(n) => name_has_invalid_utf8(n),
-        RData::SRV(srv) => name_has_invalid_utf8(&srv.target),
-        RData::NSEC(nsec) => name_has_invalid_utf8(&nsec.next_name),
-        _ => false,
-    }
-}
-
-/// Presentation form of a parsed DNS name (RFC 1035 §5.1): labels as
-/// UTF-8 (lossy), each escaped by `escape_label`, joined by dots, with
-/// a trailing dot. Non-UTF-8 bytes render as U+FFFD (RFC 6762 §16 names
-/// are UTF-8). A dot inside a DNS-SD instance label (RFC 6763 §4.1.1)
-/// stays `\.`, so the name keeps its label boundaries: it is the
-/// identity every record, question and query owner is keyed by (#386).
-/// Views show `unescape_name` of it; names without a dot or backslash
-/// inside a label read the same either way.
-pub(super) fn display_name(name: &simple_dns::Name<'_>) -> String {
-    let mut out = String::new();
-    for (i, label) in name.get_labels().iter().enumerate() {
-        if i > 0 {
-            out.push('.');
-        }
-        out.push_str(&escape_label(&String::from_utf8_lossy(label.as_ref())));
-    }
-    out.push('.');
-    out
-}
+mod decode;
+use decode::{Message, Question, Record};
 
 /// One label in presentation form (RFC 1035 §5.1, RFC 6763 §4.3): `\`
 /// and `.` take a backslash, so a dot inside the label never reads as
@@ -169,21 +125,9 @@ pub(crate) fn parse_packet_at(
     ifindex: u32,
     received_at: Instant,
 ) -> Option<Event> {
-    // Walk the record headers first: out-of-scope records are made
-    // opaque before `Packet::parse`, so their rdata is never decoded and
-    // a malformed one cannot fail the whole packet.
-    // A packet the walk can't follow is dropped: parsing the raw bytes
-    // instead would decode out-of-scope rdata after all.
-    let (parse_bytes, mut wire) = walk_records(raw)?;
-    let pkt = Packet::parse(&parse_bytes).ok()?;
-    // `Packet::parse` moves the first OPT pseudo-record out of the
-    // Additional section into the header; drop its walked entry too, so
-    // walked and parsed records stay aligned.
-    if let Some(i) = wire.additional.iter().position(|w| w.rtype == rtype::OPT) {
-        wire.additional.remove(i);
-    }
+    let message = Message::decode(raw)?;
     let dst_is_multicast = mdns_multicast_dest(&dst);
-    let is_response = pkt.has_flags(PacketFlag::RESPONSE);
+    let is_response = message.is_response;
     let ing = Ingress {
         source,
         iface,
@@ -192,8 +136,24 @@ pub(crate) fn parse_packet_at(
         received_at,
     };
 
-    let mut answers = Vec::new();
+    let rows = |records: &[Record<'_>], section| -> Vec<RawRecord> {
+        records
+            .iter()
+            .map(|rec| record_row(rec, section, ing))
+            .collect()
+    };
 
+    let mut answers = Vec::new();
+    let mut questions = Vec::new();
+    // Known answers in queries are kept apart for duplicate question
+    // suppression (§7.3) and never filed as answers.
+    let mut query_kas = Vec::new();
+    // A query's authority section holds a probe's proposed records
+    // (RFC 6762 §8.1): kept apart, never filed, only to tell probes.
+    let mut query_authority = Vec::new();
+    // A query's additional section: misplaced known answers (#424), kept
+    // apart and never filed, like the authority section.
+    let mut query_additional = Vec::new();
     // Only responses carry authoritative answers. Queries may carry the
     // same answers as known answers (RFC 6762 §7.1 suppression), which
     // are beliefs, not facts: the querier (e.g. another browser on the
@@ -201,68 +161,20 @@ pub(crate) fn parse_packet_at(
     // source. Filing them would conjure phantom sightings on interfaces the
     // device never touched.
     if is_response {
-        for (section, records, walked) in [
-            (RecordSection::Answer, &pkt.answers, &wire.answer),
-            (RecordSection::Authority, &pkt.name_servers, &wire.authority),
-            (
-                RecordSection::Additional,
-                &pkt.additional_records,
-                &wire.additional,
-            ),
-        ] {
-            for (i, rec) in records.iter().enumerate() {
-                let w = walked.get(i).copied();
-                if is_opt(rec, w) {
-                    continue;
-                }
-                answers.push(record_row(rec, w, section, ing));
-            }
-        }
-    }
-
-    // Known answers in queries are parsed separately for duplicate
-    // question suppression (§7.3) and never filed as answers.
-    let mut query_kas = Vec::new();
-    // A query's authority section holds a probe's proposed records
-    // (RFC 6762 §8.1): kept apart, never filed, only to tell probes. An
-    // OPT pseudo-record only ever rides in the additional section.
-    let mut query_authority = Vec::new();
-    // A query's additional section: misplaced known answers (#424), kept
-    // apart and never filed, like the authority section.
-    let mut query_additional = Vec::new();
-    if !is_response {
-        for (i, rec) in pkt.answers.iter().enumerate() {
-            let w = wire.answer.get(i).copied();
-            if is_opt(rec, w) {
-                continue;
-            }
-            query_kas.push(record_row(rec, w, RecordSection::KnownAnswer, ing));
-        }
-        query_authority = pkt
-            .name_servers
+        // RFC 6762 §6: responses MUST NOT carry questions, and received
+        // ones MUST be silently ignored — never filed as observed queries.
+        answers = rows(&message.answers, RecordSection::Answer);
+        answers.extend(rows(&message.authority, RecordSection::Authority));
+        answers.extend(rows(&message.additional, RecordSection::Additional));
+    } else {
+        questions = message
+            .questions
             .iter()
-            .enumerate()
-            .map(|(i, rec)| {
-                let w = wire.authority.get(i).copied();
-                record_row(rec, w, RecordSection::Authority, ing)
-            })
+            .map(|q| question_row(q, ing))
             .collect();
-        for (i, rec) in pkt.additional_records.iter().enumerate() {
-            let w = wire.additional.get(i).copied();
-            if is_opt(rec, w) {
-                continue;
-            }
-            query_additional.push(record_row(rec, w, RecordSection::Additional, ing));
-        }
-    }
-
-    let mut questions = Vec::new();
-    // RFC 6762 §6: responses MUST NOT carry questions, and received
-    // ones MUST be silently ignored — never filed as observed queries.
-    if !is_response {
-        for q in &pkt.questions {
-            questions.push(question_row(q, ing));
-        }
+        query_kas = rows(&message.answers, RecordSection::KnownAnswer);
+        query_authority = rows(&message.authority, RecordSection::Authority);
+        query_additional = rows(&message.additional, RecordSection::Additional);
     }
 
     Some(Event {
@@ -271,12 +183,7 @@ pub(crate) fn parse_packet_at(
         query_kas,
         query_authority,
         query_additional,
-        // RFC 6891 §6.1.3: the header holds the low 4 bits of the RCODE,
-        // an OPT record the upper 8.
-        rcode: is_response.then(|| {
-            u16::from(wire.extended_rcode) << 4
-                | u16::from(raw.get(3).copied().unwrap_or_default() & 0x0f)
-        }),
+        rcode: is_response.then_some(message.rcode),
         received_at,
         raw_bytes: raw.to_vec(),
         source,
@@ -299,58 +206,32 @@ pub(super) struct Ingress<'a> {
 /// owner, type, class bits, TTL and their RDLENGTH (`rdlength=<n>`),
 /// with no rdata bytes, so nothing downstream holds or interprets data
 /// mex does not support.
-pub(super) fn record_row(
-    rec: &ResourceRecord<'_>,
-    wire_record: Option<WireRecord>,
-    section: RecordSection,
-    ing: Ingress<'_>,
-) -> RawRecord {
-    // The walked type is authoritative: out-of-scope records reach the
-    // parser under `OPAQUE_TYPE`.
-    let rtype = wire_record.map_or_else(|| u16::from(rec.rdata.type_code()), |w| w.rtype);
-    let rdlength = wire_record.map(|w| w.rdlength);
-    let in_scope = crate::anomalies::is_mdns_answer_type(rtype);
+fn record_row(rec: &Record<'_>, section: RecordSection, ing: Ingress<'_>) -> RawRecord {
+    let rtype = rec.rtype;
     // Known answers never reach the hex pane, so they skip the encode.
-    let wire = if in_scope && section != RecordSection::KnownAnswer {
-        record_wire(rec)
-    } else {
+    let wire = if section == RecordSection::KnownAnswer {
         Vec::new()
-    };
-    let (rdata, rdata_invalid_utf8) = if in_scope {
-        (rdata_label(&rec.rdata), rdata_has_invalid_utf8(&rec.rdata))
     } else {
-        // `None` only if the packet walk failed, which a packet
-        // `Packet::parse` accepted never does.
-        let label = rdlength.map_or_else(|| "rdlength=?".to_string(), |n| format!("rdlength={n}"));
-        (label, false)
+        rec.expanded_wire()
     };
+    let target = rec.rdata.as_ref().and_then(|rdata| rdata.name());
     RawRecord {
-        name: display_name(&rec.name),
-        owner_labels: rec
-            .name
-            .get_labels()
-            .iter()
-            .map(|label| label.as_ref().to_vec())
-            .collect(),
-        ptr_target_labels: match &rec.rdata {
-            RData::PTR(target) => Some(
-                target
-                    .get_labels()
-                    .iter()
-                    .map(|label| label.as_ref().to_vec())
-                    .collect(),
-            ),
-            _ => None,
-        },
+        name: rec.name.display(),
+        owner_labels: rec.name.owned_labels(),
+        ptr_target_labels: target
+            .filter(|_| rtype == rtype::PTR)
+            .map(|name| name.owned_labels()),
         rtype,
         rtype_str: rtype_label(rtype),
-        // simple-dns exposes the top CLASS bit natively as
-        // `cache_flush` (RFC 6762 §10.2).
-        flush_bit: rec.cache_flush,
+        flush_bit: rec.cache_flush(),
         qu: false,
-        invalid_utf8: name_has_invalid_utf8(&rec.name) || rdata_invalid_utf8,
+        invalid_utf8: rec.name.has_invalid_utf8()
+            || target.is_some_and(|name| name.has_invalid_utf8()),
         ttl: rec.ttl,
-        rdata,
+        rdata: rec.rdata.as_ref().map_or_else(
+            || format!("rdlength={}", rec.raw_rdata.len()),
+            |rdata| rdata.label(),
+        ),
         wire,
         source: ing.source,
         iface: ing.iface.to_string(),
@@ -359,40 +240,33 @@ pub(super) fn record_row(
         section,
         received_at: ing.received_at,
         trigger: None,
-        rdata_digest: (!in_scope).then(|| opaque_digest(&rec.rdata)),
+        rdata_digest: rec.rdata.is_none().then(|| opaque_digest(rec.raw_rdata)),
         topology_flushed_at: None,
         cache_flushed_at: None,
         poof_flushed_at: None,
     }
 }
 
-/// Digest of an out-of-scope record's rdata bytes (the parser keeps them
-/// as opaque `NULL` data): an identity without holding the data.
-fn opaque_digest(rdata: &RData<'_>) -> u64 {
+/// Digest of an out-of-scope record's rdata bytes: an identity without
+/// holding the data.
+fn opaque_digest(rdata: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    if let RData::NULL(_, data) = rdata {
-        data.get_data().hash(&mut h);
-    }
+    rdata.hash(&mut h);
     h.finish()
 }
 
-pub(super) fn question_row(q: &Question<'_>, ing: Ingress<'_>) -> RawRecord {
-    let rtype = u16::from(q.qtype);
+fn question_row(q: &Question<'_>, ing: Ingress<'_>) -> RawRecord {
+    let rtype = q.rtype;
     RawRecord {
-        name: display_name(&q.qname),
-        owner_labels: q
-            .qname
-            .get_labels()
-            .iter()
-            .map(|label| label.as_ref().to_vec())
-            .collect(),
+        name: q.name.display(),
+        owner_labels: q.name.owned_labels(),
         ptr_target_labels: None,
         rtype,
         rtype_str: rtype_label(rtype),
         flush_bit: false,
-        qu: q.unicast_response,
-        invalid_utf8: name_has_invalid_utf8(&q.qname),
+        qu: q.qu,
+        invalid_utf8: q.name.has_invalid_utf8(),
         ttl: 0,
         rdata: String::new(),
         wire: Vec::new(),
@@ -407,28 +281,6 @@ pub(super) fn question_row(q: &Question<'_>, ing: Ingress<'_>) -> RawRecord {
         topology_flushed_at: None,
         cache_flushed_at: None,
         poof_flushed_at: None,
-    }
-}
-
-/// Standalone wire encoding of one record for the hex pane. simple-dns
-/// only serializes whole packets, so the record is wrapped in a minimal
-/// reply and the 12-byte header is stripped. This deliberately uses the
-/// uncompressed builder (`build_bytes_vec`, never `*_compressed`), so
-/// names are written expanded with no compression pointers — matching
-/// the old per-record encoding and keeping the slice self-contained.
-pub(super) fn record_wire(rec: &ResourceRecord<'_>) -> Vec<u8> {
-    record_wire_into(&mut std::io::Cursor::new(Vec::new()), rec)
-}
-
-/// `record_wire` through `sink`. Empty when the codec fails, which it
-/// only does when the sink does: the hex pane then shows no bytes
-/// instead of the app going down.
-pub(super) fn record_wire_into(mut sink: &mut dyn WireSink, rec: &ResourceRecord<'_>) -> Vec<u8> {
-    let mut pkt = Packet::new_reply(0);
-    pkt.answers.push(rec.clone());
-    match pkt.write_to(&mut sink) {
-        Ok(()) => sink.take_bytes().get(12..).unwrap_or_default().to_vec(),
-        Err(_) => Vec::new(),
     }
 }
 
@@ -448,14 +300,6 @@ impl WireSink for std::io::Cursor<Vec<u8>> {
         self.set_position(0);
         std::mem::take(self.get_mut())
     }
-}
-
-/// Type and RDLENGTH of one resource record, read from the packet
-/// header fields (never from parsed rdata).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct WireRecord {
-    pub(super) rtype: u16,
-    pub(super) rdlength: u16,
 }
 
 /// DNS TYPE / QTYPE codes mex names (IANA DNS parameters registry): the
@@ -494,81 +338,6 @@ pub mod rtype {
     pub const NSEC: u16 = 47;
     /// QTYPE-only wildcard, every type (RFC 1035 §3.2.3).
     pub const ANY: u16 = 255;
-}
-
-/// Private-use type (RFC 6895 §3.1) that out-of-scope records are
-/// relabelled to before parsing, so the parser keeps their rdata as
-/// opaque bytes instead of decoding it.
-pub(super) const OPAQUE_TYPE: u16 = 65280;
-
-/// Whether a parsed record is the OPT pseudo-record.
-pub(super) fn is_opt(rec: &ResourceRecord<'_>, wire: Option<WireRecord>) -> bool {
-    wire.map_or_else(|| u16::from(rec.rdata.type_code()), |w| w.rtype) == rtype::OPT
-}
-
-/// Walked record headers per section, in wire order.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct WalkedSections {
-    pub(super) answer: Vec<WireRecord>,
-    pub(super) authority: Vec<WireRecord>,
-    pub(super) additional: Vec<WireRecord>,
-    /// The upper 8 bits of the 12-bit RCODE (RFC 6891 §6.1.3): the first
-    /// TTL byte of the first OPT in Additional, the one `Packet::parse`
-    /// lifts into the header. Zero without one.
-    pub(super) extended_rcode: u8,
-}
-
-/// Walk every resource record header in a packet (answer, authority,
-/// additional; questions skipped) and return a copy whose out-of-scope
-/// records (`anomalies::is_mdns_answer_type` false, OPT excepted) carry
-/// `OPAQUE_TYPE`, plus each record's on-wire type and RDLENGTH per
-/// section. Only the TYPE field changes, so names, offsets and
-/// compression pointers stay valid; re-encoding would expand
-/// compressed names and misreport RDLENGTH. Every parse of received
-/// bytes goes through this copy, so out-of-scope rdata is never
-/// decoded. `None` when the walk falls off the end (a truncated or
-/// malformed packet).
-pub(super) fn walk_records(raw: &[u8]) -> Option<(Vec<u8>, WalkedSections)> {
-    let count = |at: usize| -> Option<usize> {
-        let b = raw.get(at..at + 2)?;
-        Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
-    };
-    let questions = count(4)?;
-    let (answers, authority) = (count(6)?, count(8)?);
-    let records = answers + authority + count(10)?;
-    let mut offset = 12;
-    for _ in 0..questions {
-        offset = packet_name_end(raw, offset)?.checked_add(4)?;
-    }
-    let mut bytes = raw.to_vec();
-    let mut out = WalkedSections::default();
-    for index in 0..records {
-        let type_at = packet_name_end(raw, offset)?;
-        let t = raw.get(type_at..type_at.checked_add(2)?)?;
-        let rtype = u16::from_be_bytes([t[0], t[1]]);
-        let length_at = type_at.checked_add(8)?;
-        let b = raw.get(length_at..length_at.checked_add(2)?)?;
-        let rdlength = u16::from_be_bytes([b[0], b[1]]);
-        offset = length_at + 2 + usize::from(rdlength);
-        if offset > raw.len() {
-            return None;
-        }
-        if rtype != rtype::OPT && !crate::anomalies::is_mdns_answer_type(rtype) {
-            bytes[type_at..type_at + 2].copy_from_slice(&OPAQUE_TYPE.to_be_bytes());
-        }
-        let section = if index < answers {
-            &mut out.answer
-        } else if index < answers + authority {
-            &mut out.authority
-        } else {
-            if rtype == rtype::OPT && !out.additional.iter().any(|w| w.rtype == rtype::OPT) {
-                out.extended_rcode = raw[type_at + 4];
-            }
-            &mut out.additional
-        };
-        section.push(WireRecord { rtype, rdlength });
-    }
-    Some((bytes, out))
 }
 
 pub fn record_fields(wire: &[u8], rtype: u16) -> Vec<RecordField> {
@@ -634,42 +403,28 @@ pub fn record_fields(wire: &[u8], rtype: u16) -> Vec<RecordField> {
 }
 
 pub fn question_fields(wire: &[u8], name: &str, rtype_str: &str) -> Option<Vec<RecordField>> {
-    // Parse the opaque copy: known answers in the stored query must not
-    // be decoded (or fail the parse) when they are out of scope. The
-    // layout is identical, so field offsets apply to `wire`.
-    let (opaque, _) = walk_records(wire)?;
-    let packet = Packet::parse(&opaque).ok()?;
-    if packet.has_flags(PacketFlag::RESPONSE) {
+    let message = Message::decode(wire)?;
+    if message.is_response {
         return None;
     }
-    let mut selected_index = None;
-    for (index, question) in packet.questions.iter().enumerate() {
-        if display_name(&question.qname).trim_end_matches('.') == name.trim_end_matches('.')
-            && rtype_label(u16::from(question.qtype)) == rtype_str
-            && selected_index.replace(index).is_some()
-        {
-            return None;
-        }
-    }
-    let selected_index = selected_index?;
-
-    // The parse succeeded, so every question up to the selected one is
-    // whole: skip the earlier ones (name, type, class).
-    let mut offset = 12;
-    for _ in 0..selected_index {
-        offset = packet_name_end(wire, offset)? + 4;
-    }
-    let name_end = packet_name_end(wire, offset)?;
-    let type_end = name_end + 2;
+    let mut matching = message.questions.iter().filter(|q| {
+        q.name.display().trim_end_matches('.') == name.trim_end_matches('.')
+            && rtype_label(q.rtype) == rtype_str
+    });
+    // Two equal questions: no telling which one is meant.
+    let (Some(question), None) = (matching.next(), matching.next()) else {
+        return None;
+    };
+    let type_end = question.name_end + 2;
     let class_end = type_end + 2;
     Some(vec![
-        record_field("QNAME", offset, name_end),
-        record_field("QTYPE", name_end, type_end),
+        record_field("QNAME", question.start, question.name_end),
+        record_field("QTYPE", question.name_end, type_end),
         record_field("QCLASS / QU", type_end, class_end),
     ])
 }
 
-pub(super) fn record_field(label: &str, start: usize, end: usize) -> RecordField {
+fn record_field(label: &str, start: usize, end: usize) -> RecordField {
     RecordField {
         label: label.to_string(),
         start,
@@ -694,41 +449,20 @@ pub(crate) fn wire_rdata_len(wire: &[u8]) -> Option<usize> {
     Some(usize::from(u16::from_be_bytes([rdlen[0], rdlen[1]])))
 }
 
+/// End of the name at `start` in a standalone record, where names are
+/// written out in full: a compression pointer ends the walk.
 pub(super) fn wire_name_end(wire: &[u8], start: usize) -> Option<usize> {
-    wire_name_end_with_pointers(wire, start, false)
-}
-
-pub(super) fn packet_name_end(wire: &[u8], start: usize) -> Option<usize> {
-    wire_name_end_with_pointers(wire, start, true)
-}
-
-pub(super) fn wire_name_end_with_pointers(
-    wire: &[u8],
-    start: usize,
-    allow_compression_pointers: bool,
-) -> Option<usize> {
     let mut offset = start;
     loop {
         let length = *wire.get(offset)?;
-        match length & 0xc0 {
-            0 => {
-                offset = offset.checked_add(1)?;
-                if length == 0 {
-                    return Some(offset);
-                }
-                offset = offset.checked_add(length as usize)?;
-                wire.get(start..offset)?;
-            }
-            0xc0 if allow_compression_pointers => {
-                let pointer_end = offset.checked_add(2)?;
-                let pointer = wire.get(offset..pointer_end)?;
-                let target = (usize::from(pointer[0] & 0x3f) << 8) | usize::from(pointer[1]);
-                if target >= offset || target >= wire.len() {
-                    return None;
-                }
-                return Some(pointer_end);
-            }
-            _ => return None,
+        // 0x40 and 0x80 are reserved (RFC 6891 §5), 0xc0 is a pointer.
+        if length & 0xc0 != 0 {
+            return None;
+        }
+        offset += 1 + usize::from(length);
+        wire.get(start..offset)?;
+        if length == 0 {
+            return Some(offset);
         }
     }
 }
@@ -878,50 +612,4 @@ pub(crate) fn rtype_from_str(s: &str) -> Option<u16> {
         .iter()
         .find_map(|&(code, name)| (name == s).then_some(code))
         .or_else(|| s.strip_prefix("TYPE").and_then(|n| n.parse().ok()))
-}
-
-pub(super) fn rdata_label(data: &RData) -> String {
-    match data {
-        RData::A(a) => Ipv4Addr::from(a.address).to_string(),
-        RData::AAAA(a) => Ipv6Addr::from(a.address).to_string(),
-        RData::SRV(srv) => {
-            format!(
-                "{} {} {} {}",
-                srv.priority,
-                srv.weight,
-                srv.port,
-                display_name(&srv.target)
-            )
-        }
-        RData::TXT(txt) => txt
-            .iter_raw()
-            .map(|(k, v)| {
-                let key = String::from_utf8_lossy(k).into_owned();
-                match v {
-                    Some(val) => format!("{key}={}", String::from_utf8_lossy(val)),
-                    None => key,
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("; "),
-        RData::PTR(n) => display_name(n),
-        RData::CNAME(n) => display_name(n),
-        RData::NS(n) => display_name(n),
-        RData::HINFO(h) => {
-            format!("{} {}", h.cpu, h.os)
-        }
-        RData::NSEC(nsec) => {
-            let types = nsec
-                .types()
-                .map(|t| rtype_label(t.into()))
-                .collect::<Vec<_>>();
-            let name = display_name(&nsec.next_name);
-            if types.is_empty() {
-                name
-            } else {
-                format!("{name} {}", types.join(" "))
-            }
-        }
-        _ => String::new(),
-    }
 }

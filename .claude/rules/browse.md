@@ -34,6 +34,11 @@ paths:
   counter.
   Only in-scope types (`anomalies::is_mdns_answer_type` /
   `is_mdns_question_type`) are decoded or named; every other record keeps
-  just `rdlength=<n>` (on-wire RDLENGTH) and renders as `TYPEnn`; the
-  packet walk relabels them opaque before `Packet::parse`, so their rdata
-  is never decoded. EDNS0 OPT pseudo-records are skipped entirely.
+  just `rdlength=<n>` (on-wire RDLENGTH) and renders as `TYPEnn`.
+  Received packets are decoded by mex's own parser
+  (`src/browse/wire/decode.rs`, #781), so mex decides which malformed
+  packets it accepts: names stay raw label bytes (non-UTF-8 ones are a
+  finding, not an error), out-of-scope and OPT rdata is skipped by
+  RDLENGTH unread, and anything else malformed drops the whole packet as
+  malformed. simple-dns only builds what mex sends. EDNS0 OPT
+  pseudo-records are skipped entirely.
