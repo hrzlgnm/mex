@@ -1452,12 +1452,20 @@ const VALID_RDATA: &[(u16, &[u8])] = &[
 
 #[test]
 fn a_packet_cut_off_anywhere_is_dropped() {
-    let mut body = Vec::new();
+    let answers = VALID_RDATA.len();
+    // One question, every in-scope type as an answer, then a record
+    // named by a pointer in Authority and an OPT with one empty option
+    // in Additional.
+    let mut raw = vec![0, 0, 0x84, 0, 0, 1, 0, answers as u8, 0, 1, 0, 1];
+    raw.extend_from_slice(b"\x04host\x05local\x00\x00\x01\x00\x01");
     for (rtype, rdata) in VALID_RDATA {
-        body.extend(record(*rtype, 1, rdata.len() as u16, rdata));
+        raw.extend(record(*rtype, 1, rdata.len() as u16, rdata));
     }
-    let raw = response(VALID_RDATA.len() as u16, &body);
-    assert_eq!(parse(&raw).unwrap().answers.len(), VALID_RDATA.len());
+    raw.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 10, 0, 0, 2]);
+    raw.extend([0, 0, 41, 0x05, 0xa0, 0, 0, 0, 0, 0, 4, 0, 1, 0, 0]);
+    let whole = parse(&raw).unwrap();
+    assert_eq!(whole.answers.len(), answers + 1);
+    assert_eq!(whole.answers[answers].name, "host.local.");
     for len in 0..raw.len() {
         assert!(parse(&raw[..len]).is_none(), "cut to {len} bytes");
     }
