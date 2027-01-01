@@ -37,6 +37,20 @@ cargo crap --lcov coverage/lcov.info --summary
 
 The summary line reads `Analyzed: … · Crappy: 0 (threshold 30)`.
 
+Fuzz the receive packet decoder after changing it (CI runs 60 s and blocks
+the pull request on a failure):
+
+```sh
+rustup toolchain install nightly                       # once
+cargo install --locked cargo-fuzz --version 0.13.2     # once, as CI
+fuzz/run.sh 600                                        # seconds
+cargo +nightly fuzz run decode fuzz/artifacts/decode/<file>   # reproduce
+```
+
+`fuzz/` is a crate of its own that includes the browse and anomalies modules
+by path, so a dependency they gain goes into `fuzz/Cargo.toml` too. Turn each
+failing input into a test in `src/browse/tests/wire.rs`.
+
 No codegen, no external commands. Multicast sockets need no root.
 Headless run (no TTY) logs to stderr.
 Every finding kind is reported by default; `--no-<kind>` (generated from
