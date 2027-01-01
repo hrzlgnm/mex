@@ -44,7 +44,9 @@ the pull request on a failure):
 rustup toolchain install nightly                       # once
 cargo install --locked cargo-fuzz --version 0.13.2     # once, as CI
 fuzz/run.sh 600                                        # seconds
-cargo +nightly fuzz run decode fuzz/artifacts/decode/<file>   # reproduce
+# reproduce a failure, with the limits of run.sh (a prebuilt cargo-fuzz
+# also needs `--target x86_64-unknown-linux-gnu`)
+cargo +nightly fuzz run decode fuzz/artifacts/decode/<file> -- -timeout=1 -rss_limit_mb=512
 ```
 
 `fuzz/` is a crate of its own that includes the browse and anomalies modules

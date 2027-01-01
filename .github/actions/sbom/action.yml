@@ -24,6 +24,8 @@ runs:
       env:
         SYFT_SOURCE_NAME: ${{ github.event.repository.name }}
         SYFT_SOURCE_VERSION: ${{ steps.get-version.outputs.version }}
+        # The fuzz crate's dependencies never ship.
+        SYFT_EXCLUDE: "./fuzz/**"
       with:
         format: "spdx-json"
         output-file: "sbom.spdx.json"

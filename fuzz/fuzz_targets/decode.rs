@@ -1,9 +1,9 @@
 // Copyright 2026 hrzlgnm
 // SPDX-License-Identifier: MIT
 
-//! Fuzzes the decoder for received packets through the entry point live
-//! capture and capture replay share. A rejected packet is fine; an
-//! accepted one must not contradict itself.
+//! Fuzzes the decoder for received packets through `parse_packet`, as live
+//! capture calls it; capture replay calls the `parse_packet_at` it wraps.
+//! A rejected packet is fine; an accepted one must not contradict itself.
 
 #![no_main]
 
