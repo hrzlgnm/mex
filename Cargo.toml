@@ -83,7 +83,7 @@ unicode-segmentation = "1.13"
 # DNS wire codec only (mex owns sockets/scheduling/suppression): mDNS is
 # first-class here — native cache-flush (§10.2) + unicast-response QU
 # (§5.4) fields, both pinned by browse tests
-simple-dns = "0.13"
+simple-dns = "1.0"
 socket2 = { version = "0.6", features = ["all"] }
 socket-pktinfo = "0.4"
 # One poll loop for both mDNS sockets (readiness only; reads stay on

@@ -1617,9 +1617,9 @@ dependencies = [
 
 [[package]]
 name = "simple-dns"
-version = "0.13.1"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7"
+checksum = "f30d76138b3705a799cdba3c859b3a8a8cfc861c6a391d807df0389df5c37730"
 dependencies = [
  "bitflags 2.13.4",
 ]
