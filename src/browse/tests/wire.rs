@@ -121,7 +121,7 @@ fn the_tc_bit_marks_a_query_not_a_response() {
         120,
     ));
     let ev = parse_packet(
-        &q.build_bytes_vec().unwrap(),
+        &mdns_bytes(&q),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -141,7 +141,7 @@ fn the_tc_bit_marks_a_query_not_a_response() {
         120,
     ));
     let ev = parse_packet(
-        &r.build_bytes_vec().unwrap(),
+        &mdns_bytes(&r),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -166,7 +166,7 @@ fn query_known_answers_are_not_filed_as_records() {
         120,
     ));
     let ev = parse_packet(
-        &q.build_bytes_vec().unwrap(),
+        &mdns_bytes(&q),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -190,7 +190,7 @@ fn query_known_answers_are_not_filed_as_records() {
         120,
     ));
     let ev = parse_packet(
-        &r.build_bytes_vec().unwrap(),
+        &mdns_bytes(&r),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -221,7 +221,7 @@ fn probe_authority_records_are_kept_apart_not_filed() {
         120,
     ));
     let ev = parse_packet(
-        &q.build_bytes_vec().unwrap(),
+        &mdns_bytes(&q),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -241,7 +241,7 @@ fn probe_authority_records_are_kept_apart_not_filed() {
         120,
     ));
     let ev = parse_packet(
-        &r.build_bytes_vec().unwrap(),
+        &mdns_bytes(&r),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -262,7 +262,7 @@ fn query_qu_bit_is_parsed() {
         true,
     ));
     let ev = parse_packet(
-        &q.build_bytes_vec().unwrap(),
+        &mdns_bytes(&q),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -311,7 +311,7 @@ fn query_ka_flush_bit_survives_parse() {
         .with_cache_flush(true),
     );
     let ev = parse_packet(
-        &q.build_bytes_vec().unwrap(),
+        &mdns_bytes(&q),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "",
@@ -420,7 +420,9 @@ fn out_of_scope_records_keep_only_rdlength() {
     ));
     // Compressed on the wire: the SOA's names shrink to pointers, so
     // its RDLENGTH differs from a re-encoded (expanded) record.
-    let raw = msg.build_bytes_vec_compressed().unwrap();
+    let raw = msg
+        .build_bytes_vec_with(WritingOptions::new().mdns(true).compression(true))
+        .unwrap();
     let ev = parse_packet(&raw, test_source(), std::net::IpAddr::V4(MDNS_V4), "br0", 3).unwrap();
     assert_eq!(ev.answers.len(), 3);
     let soa = &ev.answers[0];
@@ -498,7 +500,7 @@ fn opaque_records_carry_a_content_digest_only() {
         120,
     ));
     let ev = parse_packet(
-        &r.build_bytes_vec().unwrap(),
+        &mdns_bytes(&r),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "enx",
@@ -582,7 +584,7 @@ fn response_nsec_shows_resolved_name_and_iface() {
             &[TYPE::A],
         )),
     ));
-    let raw = msg.build_bytes_vec().unwrap();
+    let raw = mdns_bytes(&msg);
     let addr: SocketAddr = "192.168.178.5:5353".parse().unwrap();
     let ev = parse_packet(&raw, addr, std::net::IpAddr::V4(MDNS_V4), "br0", 3).unwrap();
     assert_eq!(ev.answers.len(), 1);
@@ -605,7 +607,7 @@ fn nsec_wire_round_trip_preserves_types() {
             &[TYPE::A, TYPE::TXT],
         )),
     ));
-    let raw = msg.build_bytes_vec().unwrap();
+    let raw = mdns_bytes(&msg);
     let ev = parse_packet(&raw, test_source(), std::net::IpAddr::V4(MDNS_V4), "br0", 3).unwrap();
     assert_eq!(ev.answers[0].rdata, "host.local. A TXT");
 }
@@ -622,7 +624,7 @@ fn non_utf8_owner_and_question_names_are_flagged() {
         }),
     ));
     let ev = parse_packet(
-        &msg.build_bytes_vec().unwrap(),
+        &mdns_bytes(&msg),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "br0",
@@ -640,7 +642,7 @@ fn non_utf8_owner_and_question_names_are_flagged() {
         false,
     ));
     let ev = parse_packet(
-        &q.build_bytes_vec().unwrap(),
+        &mdns_bytes(&q),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "br0",
@@ -661,7 +663,7 @@ fn non_utf8_rdata_names_are_flagged_and_valid_utf8_is_clean() {
         RData::PTR(target.into()),
     ));
     let ev = parse_packet(
-        &msg.build_bytes_vec().unwrap(),
+        &mdns_bytes(&msg),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "br0",
@@ -678,7 +680,7 @@ fn non_utf8_rdata_names_are_flagged_and_valid_utf8_is_clean() {
         120,
     ));
     let ev = parse_packet(
-        &ok.build_bytes_vec().unwrap(),
+        &mdns_bytes(&ok),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "br0",
@@ -706,7 +708,7 @@ fn response_questions_are_ignored_per_rfc6762_s6() {
         120,
     ));
     let ev = parse_packet(
-        &msg.build_bytes_vec().unwrap(),
+        &mdns_bytes(&msg),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "br0",
@@ -727,7 +729,7 @@ fn packet_context_tags_section_and_destination() {
         .push(known_answer("b.local.", "x.local.", 120));
     msg.additional_records
         .push(known_answer("c.local.", "x.local.", 120));
-    let raw = msg.build_bytes_vec().unwrap();
+    let raw = mdns_bytes(&msg);
     let mcast = IpAddr::V4(MDNS_V4);
     let ev = parse_packet(&raw, test_source(), mcast, "br0", 3).unwrap();
     assert_eq!(
@@ -747,7 +749,7 @@ fn packet_context_tags_section_and_destination() {
 #[test]
 fn response_code_is_kept_for_responses_not_queries() {
     let reply = Packet::new_reply(0);
-    let mut raw = reply.build_bytes_vec().unwrap();
+    let mut raw = mdns_bytes(&reply);
     raw[3] = (raw[3] & 0xf0) | 3;
     let response =
         parse_packet(&raw, test_source(), std::net::IpAddr::V4(MDNS_V4), "br0", 3).unwrap();
@@ -798,7 +800,7 @@ fn flush_response(flush: bool) -> Event {
         .with_cache_flush(flush),
     );
     parse_packet(
-        &msg.build_bytes_vec().unwrap(),
+        &mdns_bytes(&msg),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "",
@@ -872,7 +874,7 @@ fn inconsistent_record_wire_is_one_whole_field() {
 
 fn parse_response(msg: &Packet<'_>) -> Event {
     parse_packet(
-        &msg.build_bytes_vec().unwrap(),
+        &mdns_bytes(msg),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "br0",
@@ -999,7 +1001,7 @@ fn question_fields_refuse_a_response() {
         QCLASS::CLASS(CLASS::IN),
         false,
     ));
-    let wire = msg.build_bytes_vec().unwrap();
+    let wire = mdns_bytes(&msg);
     assert!(question_fields(&wire, "_http._tcp.local", "PTR").is_none());
 }
 
@@ -1014,7 +1016,7 @@ fn question_fields_find_a_later_question() {
             false,
         ));
     }
-    let wire = q.build_bytes_vec().unwrap();
+    let wire = mdns_bytes(&q);
     // 12-byte header, then "a.local." (9 bytes) and its type and class.
     let fields = question_fields(&wire, "bb.local", "A").unwrap();
     let spans: Vec<_> = fields.iter().map(|f| (f.start, f.end)).collect();
@@ -1175,7 +1177,7 @@ fn a_query_s_aa_bit_is_exposed_on_the_event() {
     // RFC 6762 §18.4: AA must be zero in queries (#423).
     let parse = |pkt: &Packet| {
         parse_packet(
-            &pkt.build_bytes_vec().unwrap(),
+            &mdns_bytes(pkt),
             test_source(),
             std::net::IpAddr::V4(MDNS_V4),
             "enx",
@@ -1370,7 +1372,7 @@ fn parse_packet_at_stamps_the_supplied_receive_time_on_every_row() {
         120,
     ));
     let ev = parse_packet_at(
-        &q.build_bytes_vec().unwrap(),
+        &mdns_bytes(&q),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "capture",
@@ -1389,7 +1391,7 @@ fn parse_packet_at_stamps_the_supplied_receive_time_on_every_row() {
         120,
     ));
     let ev = parse_packet_at(
-        &r.build_bytes_vec().unwrap(),
+        &mdns_bytes(&r),
         test_source(),
         std::net::IpAddr::V4(MDNS_V4),
         "capture",
@@ -1405,7 +1407,7 @@ fn parse_packet_at_stamps_the_supplied_receive_time_on_every_row() {
 fn received(rec: &ResourceRecord<'static>) -> RawRecord {
     let mut msg = Packet::new_reply(0);
     msg.answers.push(rec.clone());
-    let raw = msg.build_bytes_vec().unwrap();
+    let raw = mdns_bytes(&msg);
     parse(&raw).unwrap().answers.remove(0)
 }
 

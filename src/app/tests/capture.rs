@@ -50,7 +50,7 @@ fn announcement_with(instance: &str, port: u16, ttl: u32) -> Vec<u8> {
     );
     a.cache_flush = true;
     p.additional_records.push(a);
-    p.build_bytes_vec().unwrap()
+    crate::browse::mdns_bytes(&p)
 }
 
 /// An Ethernet/IPv4/UDP frame to the mDNS group from 192.168.1.7.

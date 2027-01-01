@@ -29,7 +29,7 @@ fn subtype_keeps_non_utf8_octets_and_escapes_them_in_service_dump() {
             simple_dns::Name::new_unchecked("Test._http._tcp.local.").into(),
         ),
     ));
-    let bytes = packet.build_bytes_vec().unwrap();
+    let bytes = crate::browse::mdns_bytes(&packet);
     let event = browse::parse_packet(
         &bytes,
         test_source(),

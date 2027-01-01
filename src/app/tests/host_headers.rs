@@ -51,7 +51,7 @@ pub(super) fn query_knowing(name: &'static str, known: ResourceRecord<'static>) 
         false,
     ));
     p.answers.push(known);
-    p.build_bytes_vec().unwrap()
+    crate::browse::mdns_bytes(&p)
 }
 
 /// An out-of-scope MX record owned by `host`: a sighting, never a row.

@@ -307,8 +307,9 @@ pub(super) fn known_answers_for_iface<'a>(
 /// are two names. Labels go in as raw bytes, so instance names with
 /// spaces and punctuation encode fine. `None` means the name cannot go
 /// on the wire: an empty or over-long label, or a name longer than
-/// `MAX_NAME_OCTETS` (labels are built unchecked, so simple-dns would
-/// write it out anyway, as a malformed packet).
+/// `MAX_NAME_OCTETS` (labels are built unchecked, and simple-dns refuses
+/// only the over-long label: it would write the other two out as a
+/// malformed packet).
 pub(super) fn wire_name(name: &str) -> Option<simple_dns::Name<'static>> {
     let parts = presentation_labels(name);
     let mut labels = Vec::with_capacity(parts.len());
@@ -739,7 +740,9 @@ fn write_packet(
     pkt: Packet<'static>,
     first: Option<&WireQuestion>,
 ) -> Option<Vec<u8>> {
-    match pkt.write_compressed_to(&mut sink) {
+    // Without the mDNS option the QU bit is left out.
+    let options = WritingOptions::new().mdns(true).compression(true);
+    match pkt.write_to_with(&mut sink, options) {
         Ok(()) => Some(sink.take_bytes()),
         Err(e) => {
             let first = first.map(|q| q.qname.to_string()).unwrap_or_default();

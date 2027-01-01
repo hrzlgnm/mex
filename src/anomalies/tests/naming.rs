@@ -230,7 +230,7 @@ fn enumeration_subtype_validates_raw_octets_not_lossy_display() {
         4500,
         simple_dns::rdata::RData::PTR(simple_dns::Name::new_with_labels(labels).into()),
     ));
-    let bytes = packet.build_bytes_vec().unwrap();
+    let bytes = crate::browse::mdns_bytes(&packet);
     let event = crate::browse::parse_packet(
         &bytes,
         test_source(),

@@ -104,7 +104,7 @@ pub(super) fn reverse_nsec(name: &'static str) -> ResourceRecord<'static> {
 pub(super) fn response(answers: Vec<ResourceRecord<'static>>) -> Vec<u8> {
     let mut p = Packet::new_reply(0);
     p.answers = answers;
-    p.build_bytes_vec().unwrap()
+    crate::browse::mdns_bytes(&p)
 }
 
 pub(super) fn query(name: &'static str, qtype: TYPE) -> Vec<u8> {
@@ -115,7 +115,7 @@ pub(super) fn query(name: &'static str, qtype: TYPE) -> Vec<u8> {
         QCLASS::CLASS(CLASS::IN),
         false,
     ));
-    p.build_bytes_vec().unwrap()
+    crate::browse::mdns_bytes(&p)
 }
 
 /// A probe (RFC 6762 §8.1): an ANY question with the proposed records
@@ -129,7 +129,7 @@ pub(super) fn probe(name: &'static str, proposed: Vec<ResourceRecord<'static>>) 
         false,
     ));
     p.name_servers = proposed;
-    p.build_bytes_vec().unwrap()
+    crate::browse::mdns_bytes(&p)
 }
 
 /// Replay `packets` (offset ms, source, payload) all at once, the last

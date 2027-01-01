@@ -40,5 +40,6 @@ paths:
   packets it accepts: names stay raw label bytes (non-UTF-8 ones are a
   finding, not an error), out-of-scope and OPT rdata is skipped by
   RDLENGTH unread, and anything else malformed drops the whole packet as
-  malformed. simple-dns only builds what mex sends. EDNS0 OPT
-  pseudo-records are skipped entirely.
+  malformed. simple-dns only builds what mex sends, with its mDNS option
+  on (without it the QU bit is dropped). EDNS0 OPT pseudo-records are
+  skipped entirely.
