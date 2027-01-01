@@ -372,7 +372,7 @@ impl<'a> Reader<'a> {
                     end.get_or_insert(self.at);
                     self.at = target;
                 }
-                // 0x40 and 0x80 are reserved (RFC 6891 §5).
+                // 0x40 and 0x80 are reserved (RFC 1035 §4.1.4).
                 _ => return None,
             }
         }

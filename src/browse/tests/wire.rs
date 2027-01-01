@@ -1023,7 +1023,7 @@ fn question_fields_find_a_later_question() {
 
 #[test]
 fn bad_name_encodings_end_the_walk() {
-    // Label types 0x40 and 0x80 are reserved (RFC 6891 §5 retired 0x40).
+    // Label types 0x40 and 0x80 are reserved (RFC 1035 §4.1.4).
     assert_eq!(wire_name_end(&[0x40], 0), None);
     assert_eq!(wire_name_end(&[0x80], 0), None);
     // Standalone records never carry compression pointers.
@@ -1548,7 +1548,7 @@ fn compression_pointers_only_lead_backwards() {
     // A name that runs into a pointer back to its own start.
     let looping = [&[1, b'a'][..], &pointer(own)].concat();
     assert_eq!(name_through(&looping, pointer(own)), None, "loop");
-    // Reserved label types (RFC 6891 §5).
+    // Reserved label types (RFC 1035 §4.1.4).
     for length in [0x40, 0x80] {
         assert_eq!(name_through(&[length, 0], pointer(own)), None);
     }

@@ -300,7 +300,7 @@ pub(super) fn known_answers_for_iface<'a>(
 }
 
 /// Wire name for a name as mex keys it: presentation form
-/// (`display_name`, `instance_name`), split on unescaped dots with each
+/// (`Name::display`, `instance_name`), split on unescaped dots with each
 /// escape dropped, so `\.` stays inside its label (#386). Every owner
 /// mex queries for comes from a parsed name or an `instance_name`, so
 /// the split is exact: `a\.b._x._tcp.local` and `a.b._x._tcp.local`

@@ -45,7 +45,7 @@ fn identity(r: &RawRecord) -> RecordIdentity {
 /// already knows in its query's Additional section instead of the
 /// Answer section (RFC 6762 §7.1) suppresses nothing, so every responder
 /// answers anyway and each answer renews every cache on the link. EDNS0
-/// OPT never counts (the packet walk drops it), and probes are left out:
+/// OPT never counts (the decoder drops it), and probes are left out:
 /// their records sit in the Authority section. A record counts only for
 /// the question it answers, so a query asking two things marks only the
 /// rows its misplaced records answer. Each finding goes on the querier's

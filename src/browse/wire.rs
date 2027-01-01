@@ -455,7 +455,7 @@ pub(super) fn wire_name_end(wire: &[u8], start: usize) -> Option<usize> {
     let mut offset = start;
     loop {
         let length = *wire.get(offset)?;
-        // 0x40 and 0x80 are reserved (RFC 6891 §5), 0xc0 is a pointer.
+        // 0x40 and 0x80 are reserved (RFC 1035 §4.1.4), 0xc0 is a pointer.
         if length & 0xc0 != 0 {
             return None;
         }
