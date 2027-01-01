@@ -1,5 +1,44 @@
 # Changelog
 
+## [3.14.0](https://github.com/hrzlgnm/mex/compare/v3.13.2...v3.14.0) (2027-01-01)
+
+
+### Features
+
+* parse received packets in mex instead of simple-dns ([#782](https://github.com/hrzlgnm/mex/issues/782)) ([7249bc1](https://github.com/hrzlgnm/mex/commit/7249bc1f90e71397adedef7b1b2fb9c9164a9cdf))
+
+
+### Dependencies
+
+* lock file maintenance ([#765](https://github.com/hrzlgnm/mex/issues/765)) ([26310a6](https://github.com/hrzlgnm/mex/commit/26310a6568fae24f7dfb25aef54348c61048349d))
+* lock file maintenance ([#769](https://github.com/hrzlgnm/mex/issues/769)) ([0f2e578](https://github.com/hrzlgnm/mex/commit/0f2e578434ef9b8388ad5cb65442062348315497))
+* lock file maintenance ([#775](https://github.com/hrzlgnm/mex/issues/775)) ([71ac0d1](https://github.com/hrzlgnm/mex/commit/71ac0d19e96a4f2cf90ae120af3f41e94060d98a))
+* lock file maintenance ([#787](https://github.com/hrzlgnm/mex/issues/787)) ([f2dcd05](https://github.com/hrzlgnm/mex/commit/f2dcd05d2e4f9a7bdcc6dcb7ea6072f33ae92335))
+* update dependency cargo-nextest to v0.9.155 ([#770](https://github.com/hrzlgnm/mex/issues/770)) ([4542a73](https://github.com/hrzlgnm/mex/commit/4542a73fbf46c5cf79577b78f0e4a18a2622f4c9))
+* update ghcr.io/hrzlgnm/tauri-builder-arch-aur:v1 docker digest to 2901aa1 ([#767](https://github.com/hrzlgnm/mex/issues/767)) ([36745b2](https://github.com/hrzlgnm/mex/commit/36745b2de5ef1008fdbeb9978b2ccffd766709bf))
+* update hrzlgnm/actions action to v2.17.0 ([#762](https://github.com/hrzlgnm/mex/issues/762)) ([9a11c7a](https://github.com/hrzlgnm/mex/commit/9a11c7a2523c0f6e3605b51044f3b38b40f70ea1))
+* update rust crate anyhow to v1.0.106 ([#778](https://github.com/hrzlgnm/mex/issues/778)) ([b70fb4b](https://github.com/hrzlgnm/mex/commit/b70fb4b29bd70b32e2b81c2037e01f685bae0297))
+* update rust crate jiff to v1.2.0 ([#777](https://github.com/hrzlgnm/mex/issues/777)) ([217d11f](https://github.com/hrzlgnm/mex/commit/217d11f1394b90f2d2032ad231452c8df91cbe45))
+* update rust crate serde_json to v1.0.158 ([#771](https://github.com/hrzlgnm/mex/issues/771)) ([77ccfde](https://github.com/hrzlgnm/mex/commit/77ccfde55ca9c68467f0e8da48f57fa964152e20))
+* update rust crate simple-dns to v1 ([#783](https://github.com/hrzlgnm/mex/issues/783)) ([bd007aa](https://github.com/hrzlgnm/mex/commit/bd007aa00da2c8d6a91805c3e3e6089ecffe16fe))
+* update taiki-e/install-action action to v2.91.11 ([#764](https://github.com/hrzlgnm/mex/issues/764)) ([c73e14a](https://github.com/hrzlgnm/mex/commit/c73e14ae5c44e60a2caadc69fe0ac9540f39ecff))
+* update taiki-e/install-action action to v2.91.12 ([#766](https://github.com/hrzlgnm/mex/issues/766)) ([988d4e3](https://github.com/hrzlgnm/mex/commit/988d4e3a454c54b87302339ed8f02d2a54afc1f7))
+* update taiki-e/install-action action to v2.91.13 ([#768](https://github.com/hrzlgnm/mex/issues/768)) ([2a35b93](https://github.com/hrzlgnm/mex/commit/2a35b9385a88dc4b35fbcd0c95b50f9cd4e495c7))
+* update taiki-e/install-action action to v2.91.14 ([#773](https://github.com/hrzlgnm/mex/issues/773)) ([b8fbe23](https://github.com/hrzlgnm/mex/commit/b8fbe23d92cd03b060bb4eadac81d1bff32dd3da))
+* update taiki-e/install-action action to v2.91.15 ([#776](https://github.com/hrzlgnm/mex/issues/776)) ([a6956df](https://github.com/hrzlgnm/mex/commit/a6956df5544677c1b0e680cffdc83b9c2c58c94b))
+* update taiki-e/install-action action to v2.91.16 ([#779](https://github.com/hrzlgnm/mex/issues/779)) ([bef3d17](https://github.com/hrzlgnm/mex/commit/bef3d174fea739ab2f286dd1c47db27785f6bdcb))
+
+
+### Tests
+
+* fuzz the receive packet decoder ([#786](https://github.com/hrzlgnm/mex/issues/786)) ([194fc46](https://github.com/hrzlgnm/mex/commit/194fc46a031b83f815482b9d861128557899a1cb))
+
+
+### Continuous Integration
+
+* anchor the release title match at its end ([#774](https://github.com/hrzlgnm/mex/issues/774)) ([0717cc2](https://github.com/hrzlgnm/mex/commit/0717cc23ca40d2abc023cb69c413ea62c5c414d5))
+* require the full release title to skip CI ([#772](https://github.com/hrzlgnm/mex/issues/772)) ([9626ae6](https://github.com/hrzlgnm/mex/commit/9626ae640ab9af601c519358c0bbc2247e3f5d53))
+
 ## [3.13.2](https://github.com/hrzlgnm/mex/compare/v3.13.1...v3.13.2) (2026-12-26)
 
 
