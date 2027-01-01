@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use simple_dns::Question;
 
 #[test]
 fn v6_dest_carries_interface_scope() {

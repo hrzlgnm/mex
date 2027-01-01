@@ -236,7 +236,7 @@ impl App {
     /// `handle_srv` moves them over on promotion. Passive mode sends nothing.
     pub(super) fn route_own_question(&mut self, name: &str, rtype: u16, qu: bool) {
         // Display in the same fully-qualified form as observed questions
-        // (`display_name` adds the root dot); match on the dot-less key.
+        // (`Name::display` adds the root dot); match on the dot-less key.
         let bare = name.trim_end_matches('.');
         let display = format!("{bare}.");
         let key = bare.to_ascii_lowercase();
