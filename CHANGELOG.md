@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.1](https://github.com/hrzlgnm/mex/compare/v3.14.0...v3.14.1) (2027-01-02)
+
+
+### Dependencies
+
+* update rust crate anyhow to v1.0.107 ([#788](https://github.com/hrzlgnm/mex/issues/788)) ([2a0cb11](https://github.com/hrzlgnm/mex/commit/2a0cb11ee6c83dc2e1e7322e2d9f881a26d12630))
+
 ## [3.14.0](https://github.com/hrzlgnm/mex/compare/v3.13.2...v3.14.0) (2027-01-01)
 
 
